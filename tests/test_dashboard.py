@@ -356,6 +356,91 @@ class WeekPreviewTests(unittest.TestCase):
         self.assertIn("| Mo 23.11. | 07:30 | 0 | – | – nicht nötig | – |", self._render(self._card("de")[0], {"horizon": old}))
 
 
+class WallboxStartTests(unittest.TestCase):
+    """0.10.2: a next-trip wallbox starts by itself; its expected start is shown next to Plugwhen's latest start (display only)."""
+
+    def test_week_preview_shows_the_wallbox_start(self):
+        days = [dict(WeekPreviewTests.HORIZON["days"][1], wallbox_start="2026-11-24T06:20:00+01:00"),
+                dict(WeekPreviewTests.HORIZON["days"][0], wallbox_start="2026-11-23T07:00:00+01:00")]   # nothing needed: not shown
+        h = {"status": "ok", "days": days, "precharge": []}
+        de = WeekPreviewTests._render(WeekPreviewTests._card("de")[0], {"horizon": h})
+        self.assertIn("| Di 05:10 (Wallbox 06:20) |", de)
+        self.assertNotIn("07:00)", de)
+        en = WeekPreviewTests._render(WeekPreviewTests._card("en")[0], {"horizon": h})
+        self.assertIn("| Tue 05:10 (wallbox 06:20) |", en)
+        old = WeekPreviewTests._render(WeekPreviewTests._card("de")[0], {"horizon": WeekPreviewTests.HORIZON})
+        self.assertNotIn("Wallbox", old)   # without the learned power: as before
+
+    @staticmethod
+    def _plan_card(lang):
+        views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+        return [c["content"] for s in views[0]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"]][0]
+
+    def _render(self, content, attrs):
+        import jinja2
+        from datetime import datetime
+
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters.update(as_datetime=datetime.fromisoformat, as_local=lambda v: v, urlencode=lambda v: v)
+        return env.from_string(content).render(state_attr=lambda e, a: attrs.get(a))
+
+    def test_plan_note(self):
+        card = self._plan_card("de")
+        learned = {"wallbox_decides": True, "wallbox_start": {"assumed_kw": 7.6, "charges": 7, "needed": 3,
+                                                              "expected_start": "2026-11-21T08:33:00+01:00"}}
+        self.assertIn("Die Wallbox rechnet mit etwa 7.6 kW und beginnt voraussichtlich 08:33.", self._render(card, learned))
+        few = {"wallbox_decides": True, "wallbox_start": {"assumed_kw": None, "charges": 1, "needed": 3, "expected_start": None}}
+        self.assertIn("noch zu wenige Ladungen im Abfahrtsmodus (1/3).", self._render(card, few))
+        self.assertNotIn("rechnet", self._render(card, {"wallbox_decides": True, "wallbox_start": None}))
+        self.assertEqual(self._render(card, {}), "")
+        self.assertIn("plans with about 7.6 kW", self._render(self._plan_card("en"), learned))
+
+
+class SunShareCardTests(unittest.TestCase):
+    """0.10.2: the card 'Sun share of charging' in the details (tab Details, section sun): only with data, strictly rendered."""
+
+    OK = {"status": "ok", "can_measure": True, "charges": 3, "log_days": 12,
+          "last": {"s": "2026-11-21T10:00:00+01:00", "e": "2026-11-21T12:00:00+01:00", "kwh": 4.0, "sun_kwh": 1.0, "grid_kwh": 3.0, "sun_pct": 25},
+          "week": {"days": 7, "charges": 3, "kwh": 18.0, "measured": 2, "sun_kwh": 5.0, "grid_kwh": 5.0, "sun_pct": 50},
+          "month": {"days": 30, "charges": 4, "kwh": 28.0, "measured": 3, "sun_kwh": 15.0, "grid_kwh": 5.0, "sun_pct": 75},
+          "windows": [{"d": "2026-11-21", "f": "2026-11-21T10:00:00+01:00", "t": "2026-11-21T14:00:00+01:00", "plan": 5.4, "ist": 0.71,
+                       "ratio": 0.13, "pv": 4.8, "house_kw": 1.02, "cov": 1.0}]}
+
+    @staticmethod
+    def _card(lang):
+        views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+        found = [c for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown" and "car_sun_share" in c.get("content", "")]
+        return found
+
+    def test_one_card_in_the_details_that_hides_when_empty(self):
+        views = build_views([{"name": "Car", "ids": ids("car")}], "de")
+        details = json.dumps(views[2])
+        self.assertIn("car_sun_share", details)
+        self.assertNotIn("car_sun_share", json.dumps(views[0]))
+        cards = self._card("de")
+        self.assertEqual(len(cards), 1)
+        self.assertIs(cards[0]["show_empty"], False)
+
+    def test_render(self):
+        for lang, title, none in (("de", "Sonnenanteil beim Laden", "keine Messung"), ("en", "Sun share of charging", "no measurement")):
+            content = self._card(lang)[0]["content"]
+            ok = WeekPreviewTests._render(content, self.OK, "25")
+            self.assertIn(title, ok)
+            self.assertIn("| 4.0 | 1.0 | 3.0 | 25 |", ok)
+            self.assertIn("| 18.0 | 5.0 | 5.0 | 50 |", ok)
+            self.assertIn("| 28.0 | 15.0 | 5.0 | 75 |", ok)
+            self.assertIn("5.4 kWh", ok)
+            self.assertIn("0.71 kWh (0.13)", ok)
+            self.assertIn("12", ok)
+            self.assertIn(none, WeekPreviewTests._render(content, {"status": "no_measurement"}, "unknown"))
+            for attrs in ({"status": "no_data"}, {}, {"restored": True}):
+                self.assertEqual(WeekPreviewTests._render(content, attrs, "unknown"), "", attrs)
+            self.assertEqual(WeekPreviewTests._render(content, self.OK, "unavailable"), "")
+            # an older or partial state: no error
+            partial = {"status": "ok", "last": None, "week": None, "month": {}, "windows": [{"f": None}]}
+            self.assertIn(title, WeekPreviewTests._render(content, partial, "unknown"))
+
+
 class MissingSensorTests(unittest.TestCase):
     """18.11.2026: right after a restart the dashboard drew before the sensors were back - 'None' has no attribute 'attributes'
     in the log. Every attribute access must be safe while the entity does not exist."""

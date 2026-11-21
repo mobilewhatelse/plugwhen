@@ -200,5 +200,33 @@ class SelectOptionsTests(unittest.TestCase):
         self.assertNotIn("(Liste: ", src)
 
 
+class LocalLogTests(unittest.TestCase):
+    """0.10.2: the local charging and forecast log stays at home. The report says only how many days it covers."""
+
+    def test_only_the_number_of_days(self):
+        self.assertEqual(fb.log_days_text(87), "87 Tage")
+        for bad in (None, "x", -3):
+            self.assertEqual(fb.log_days_text(bad), "0 Tage")
+
+    def test_no_row_of_the_log_in_the_report(self):
+        autos = [{"betriebsart": "direct", "ladeprotokoll": fb.log_days_text(87)}]
+        b = fb.bericht("0.10.2", "2026.11.1", {}, autos, [], {}, [], [])
+        s = json.dumps(b, ensure_ascii=False)
+        self.assertIn("87 Tage", s)
+        for bad in ("sun_kwh", "trip_dep", "2026-11-21T", "07:30"):
+            self.assertNotIn(bad, s)
+
+    def test_the_coordinator_puts_only_the_count_in(self):
+        src = (Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen" / "coordinator.py").read_text(encoding="utf-8")
+        start = src.index("def build_report")
+        body = src[start:src.index("\n    def ", start + 10)]
+        self.assertIn("fb.log_days_text(self.protokoll.days_count(v.sub_id)", body)
+        for bad in ("protokoll.to_dict", "protokoll.charges", "protokoll.windows", ".rows"):
+            self.assertNotIn(bad, body)
+        diag = (Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen" / "diagnostics.py")
+        if diag.exists():
+            self.assertNotIn("protokoll", diag.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,11 +23,12 @@ from .const import (
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, O_SOLAR, O_SOLAR_DEDUCT, DEFAULT_SOLAR_DEDUCT, SOLAR_REFRESH, O_WAECHTER, POTENTIAL_DAYS, POTENTIAL_FIXED_KW, POTENTIAL_INTERVAL, POTENTIAL_QUARTER_ADD_KW, SUBENTRY_VEHICLE, UPDATE_INTERVAL, V_CAPACITY, V_CHARGE_MAX,
     V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED,
     V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
-    O_OUTDOOR_TEMP, O_WEATHER, WEATHER_REFRESH,
+    O_OUTDOOR_TEMP, O_WEATHER, WEATHER_REFRESH, O_GRID_POWER, O_PV_POWER,
 )
 from dataclasses import replace
 
 from . import direct_stats, fehlerbericht as fb, flotte
+from . import ladeprotokoll as lp
 from . import rueckmeldung as rm
 
 from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_connection, live_vehicle, loadpoint_index, note_loadpoint_mode
@@ -195,6 +196,12 @@ class Plugwhen:
         self._shadow_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.shadow")
         self._calib_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.calib")
         self._evcc_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.evcc")   # the plans Plugwhen wrote into evcc
+        # the local charging and forecast log (ladeprotokoll.py): stays in this Home Assistant, never sent
+        self._proto_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.protokoll")
+        self.protokoll = lp.Protokoll()
+        self._unsub_meter = None
+        self._meter_cache: dict[str, tuple[datetime, dict[str, str]]] = {}   # per car the power sensors found (refreshed hourly)
+        self._counter_kw: dict[str, tuple[datetime, float, float | None]] = {}   # per car (time, counter kWh, power from it)
         self._written: dict[str, dict] = {}
         self._routes: dict[str, dict] = {}   # destination -> {"km", "at"} from the route service (one way)
         self._direct: dict[str, dict] = {}   # per car: entity -> {"set", "orig"} what the mode 'direct' set on the wallbox
@@ -258,6 +265,14 @@ class Plugwhen:
         watched.discard(None)
         if watched:  # react when the car is plugged in, starts charging or a departure is set, not only every five minutes
             self._unsub_states = async_track_state_change_event(self.hass, list(watched), self._state_changed)
+        try:   # the local log: a store that cannot be read starts empty, it must never stop Plugwhen
+            self.protokoll = lp.Protokoll(await self._proto_store.async_load())
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Plugwhen: local log not readable, starts empty: %s", err)
+            self.protokoll = lp.Protokoll()
+        power = self._meter_watch()
+        if power:   # the power sensors are integrated on every change (time-weighted), not only every five minutes
+            self._unsub_meter = async_track_state_change_event(self.hass, power, self._meter_changed)
         self.entry.async_create_background_task(self.hass, self._tick(), f"{DOMAIN} first run")
 
     def evcc_session(self) -> Any:
@@ -274,13 +289,18 @@ class Plugwhen:
         if self._evcc_session is not None and not self._evcc_session.closed:
             await self._evcc_session.close()
         self._evcc_session = None
-        for unsub in (self._unsub, self._unsub_states, self._pending):
+        for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None)):
             if unsub:
                 unsub()
         for cancel in list(self._watches.values()):   # open reply watches must not write after unloading
             cancel()
         self._watches.clear()
-        self._unsub = self._unsub_states = self._pending = None
+        self._unsub = self._unsub_states = self._pending = self._unsub_meter = None
+        if getattr(self, "_proto_store", None) is not None:   # a reload (changed settings) must not lose the running charge
+            try:
+                await self._proto_store.async_save(self.protokoll.to_dict())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Plugwhen: local log not saved: %s", err)
 
     def _state_changed(self, _event) -> None:
         """Compute again shortly after a watched entity changed (several changes at once count as one)."""
@@ -368,12 +388,229 @@ class Plugwhen:
             if v.history_at is None or now - v.history_at >= HISTORY_INTERVAL:
                 await self._load_history(v, now)
         self._compute(None, now)
+        self._protokoll_step(now)
         for v in self.vehicles.values():
             if v.potential_at is None or now - v.potential_at >= POTENTIAL_INTERVAL:
                 v.potential_at = now
                 self.entry.async_create_background_task(self.hass, self._potential_and_tell(v), f"{DOMAIN} potential")
         async_dispatcher_send(self.hass, self.signal)
         await self._send_and_act(now)
+
+    # ---------- the local log (ladeprotokoll.py): charges, sun share, sun windows, the forecast per day ----------
+    # Only written into a store of this Home Assistant. Nothing here is sent, switched or used by the planning.
+
+    def _meter_ids(self, v: Vehicle, now: datetime | None = None) -> dict[str, str]:
+        """The power sensors for the sun share: found on the device of the car's wallbox (charging power, the Wattpilot's PV and grid
+        power); for PV and grid the settings come first, the guard's grid power last. Looked up again every hour."""
+        now = now or dt_util.now()
+        cache = getattr(self, "_meter_cache", None)
+        if cache is None:
+            cache = self._meter_cache = {}
+        hit = cache.get(v.sub_id)
+        if hit and timedelta(0) <= now - hit[0] < timedelta(hours=1):
+            return hit[1]
+        found: dict[str, str] = {}
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            reg = er.async_get(self.hass)
+            device = None
+            for eid in (self.wallbox_now(v), v.cfg.get(V_CHARGING), v.cfg.get(V_PLUGGED)):
+                ent = reg.async_get(eid or "")
+                if ent is not None and ent.device_id:
+                    device = ent.device_id
+                    break
+            if device is not None:
+                cands = []
+                for e in er.async_entries_for_device(reg, device):
+                    st = self.hass.states.get(e.entity_id)
+                    unit = (st.attributes.get("unit_of_measurement") if st else None) or getattr(e, "unit_of_measurement", None)
+                    cands.append({"entity_id": e.entity_id, "domain": e.domain, "unit": unit})
+                found = lp.meter_entities(cands)
+        except Exception as err:  # noqa: BLE001 - without them there is simply no measurement
+            _LOGGER.debug("Plugwhen: power sensors of %s not found: %s", v.name, err)
+        o = self.entry.options
+        ids = {"charge": found.get("charge"), "phases": found.get("phases"), "pv": o.get(O_PV_POWER) or found.get("pv"),
+               "grid": o.get(O_GRID_POWER) or found.get("grid") or self._waechter_cfg().get("grid_power")}
+        out = {k: x for k, x in ids.items() if isinstance(x, str) and x}
+        cache[v.sub_id] = (now, out)
+        return out
+
+    def _meter_watch(self) -> list[str]:
+        ids: set[str] = set()
+        for v in self.vehicles.values():
+            m = self._meter_ids(v)
+            ids |= {m[k] for k in ("charge", "pv", "grid") if m.get(k)}
+        return sorted(ids)
+
+    @callback
+    def _meter_changed(self, _event) -> None:
+        self._meter_step(dt_util.now(), forecast=False)
+
+    def _power(self, eid: str | None) -> float | None:
+        return lp.power_kw(self._float(eid), self._unit(eid)) if eid else None
+
+    def _charge_power(self, v: Vehicle, ids: dict[str, str], now: datetime) -> tuple[float | None, float | None]:
+        """(charging power kW, wallbox counter kWh). Without a power sensor the power comes from the rise of the energy counter."""
+        wb = self.wallbox_now(v)
+        counter = to_kwh(self._float(wb), self._unit(wb)) if wb else None
+        c = self._power(ids.get("charge"))
+        if c is None and counter is not None:
+            seen = getattr(self, "_counter_kw", None)
+            if seen is None:
+                seen = self._counter_kw = {}
+            prev = seen.get(v.sub_id)
+            if prev is None or counter < prev[1]:
+                seen[v.sub_id] = (now, counter, None)
+            else:
+                dt = (now - prev[0]).total_seconds()
+                if dt >= 60:
+                    c = (counter - prev[1]) / dt * 3600.0
+                    seen[v.sub_id] = (now, counter, c)
+                else:
+                    c = prev[2]
+        return c, counter
+
+    def _charge_info(self, v: Vehicle, now: datetime) -> dict[str, Any]:
+        """What is noted at the start of a charge: the departure and need Plugwhen planned for, its mode, the wallbox's mode, and for a
+        wallbox in its own next-trip mode (variant trip) its departure and energy settings: then the wallbox decides the start itself."""
+        iso = lambda t: t.isoformat(timespec="minutes") if isinstance(t, datetime) else None  # noqa: E731
+        info: dict[str, Any] = {"mode": v.mode, "dep": iso(v.departure),
+                                "need": round(v.need.charge_kwh, 1) if v.need and v.need.charge_kwh is not None else None,
+                                "ls": iso((v.charge_plan or {}).get("latest_start"))}
+        caps = self.wallbox_control(v)
+        st = self._state(caps.get("mode"))
+        if st is not None and st.state not in _BAD:
+            info["wb_mode"] = str(st.state)[:40]
+        if caps.get("variant") == "trip" and caps.get("mode_trip") and info.get("wb_mode") == caps.get("mode_trip"):
+            info["trip"] = True
+            tt = self._state(caps.get("trip_time"))
+            info["trip_dep"] = iso(lp.next_time(now, tt.state)) if tt is not None else None
+            e = self._float(caps.get("trip_energy"))
+            if e is not None:
+                kwh = e / 1000.0 if (caps.get("trip_energy_unit") or "").lower() == "wh" else e
+                info["trip_kwh"] = round(kwh, 1)
+        return info
+
+    def _raw_solar_kwh(self, a: datetime, b: datetime) -> float | None:
+        """The raw PV forecast (before the learned factor and the deduction) between a and b in kWh."""
+        if not self._solar:
+            return None
+        return sum(kw * 0.25 for t, kw in self._solar.items() if a <= t < b)
+
+    def _meter_step(self, now: datetime, forecast: bool = True) -> None:
+        """Integrate the powers once more (on every change of a power sensor and in every run): the charges of every car and the sun
+        windows of the plan. `forecast` False: the windows of the plan are not looked at again (only the measurement goes on)."""
+        proto = getattr(self, "protokoll", None)
+        if proto is None:
+            return
+        try:
+            pv = grid = None
+            for v in self.vehicles.values():
+                ids = self._meter_ids(v, now)
+                pv = pv if pv is not None else self._power(ids.get("pv"))
+                grid = grid if grid is not None else self._power(ids.get("grid"))
+            total, counted, busy = None, set(), False
+            for v in self.vehicles.values():
+                ids = self._meter_ids(v, now)
+                c, counter = self._charge_power(v, ids, now)
+                key = ids.get("charge") or self.wallbox_now(v) or v.sub_id
+                if c is not None and key not in counted:   # a wallbox two cars share counts once for the house
+                    total = (total or 0.0) + max(0.0, c)
+                    counted.add(key)
+                active = (c >= lp.MIN_CHARGE_KW) if c is not None else bool(v.charging)
+                if v.plugged is False:   # not this car (another one at a shared wallbox)
+                    active = False
+                ph_state = self._state(ids.get("phases"))
+                ph = lp.phases_of(ph_state.state) if ph_state is not None else None
+                charges, _days = proto.car(v.sub_id)
+                row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph)
+                busy = busy or row is not None or charges.open is not None
+            windows = None
+            if forecast:
+                windows = next((x.horizon.get("sun_windows") for x in self.vehicles.values() if x.horizon), None) or []
+            # Measured for the display and the review only: the planning still uses the daily factor (solar_factor) and the
+            # deduction (solar_deduct_kw) and does NOT learn from these windows yet.
+            done = proto.windows.step(now, windows, total, pv, grid, self._raw_solar_kwh,
+                                      {"factor": self.solar_factor(), "deduct": round(self.solar_deduct_kw(), 2)})
+            busy = busy or bool(done) or bool(proto.windows.active) or bool(proto.windows.pending)
+            if busy:
+                self._save_protokoll(now)
+        except Exception as err:  # noqa: BLE001 - the log must never disturb Plugwhen
+            _LOGGER.debug("Plugwhen: local log step failed: %s", err)
+
+    def _protokoll_step(self, now: datetime) -> None:
+        """In every run: measure, note the forecast of the coming departure and what happened today, trim once a day."""
+        proto = getattr(self, "protokoll", None)
+        if proto is None:
+            return
+        self._meter_step(now)
+        try:
+            changed = False
+            for v in self.vehicles.values():
+                _charges, days = proto.car(v.sub_id)
+                sun = None
+                if v.departure is not None and v.horizon:
+                    day = v.departure.date()
+                    sun = sum(float(w.get("sun_kwh") or 0.0) for w in v.horizon.get("sun_windows") or []
+                              if (dt_util.parse_datetime(str(w.get("from") or "")) or now).date() == day) or None
+                need = v.need_must.charge_kwh if v.need_must is not None else None
+                changed |= days.forecast(now, v.departure, v.departure_source, v.plan.km_typical if v.plan else None, need, sun)
+                odo = v.cfg.get(V_ODOMETER)
+                changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, v.soc)
+            if getattr(self, "_proto_trimmed", None) != now.date():
+                self._proto_trimmed = now.date()
+                proto.trim(now)
+                changed = True
+            if changed:
+                self._save_protokoll(now)
+        except Exception as err:  # noqa: BLE001 - the log must never disturb Plugwhen
+            _LOGGER.debug("Plugwhen: local log (days) failed: %s", err)
+
+    def _save_protokoll(self, now: datetime) -> None:
+        """At most one write in five minutes; a write stays scheduled, so Home Assistant writes it when it stops."""
+        due = getattr(self, "_proto_due", None)
+        if due is not None and now < due:
+            return
+        self._proto_due = now + timedelta(minutes=5)
+        self._proto_store.async_delay_save(self.protokoll.to_dict, 300)
+
+    def sun_share(self, v: Vehicle) -> dict[str, Any]:
+        """For the sensor 'Sun share charging': last charge, week, month; status no_measurement without a grid power sensor."""
+        charges, _days = self.protokoll.car(v.sub_id)
+        out = lp.sun_share(charges.rows, dt_util.now(), bool(self._meter_ids(v).get("grid")))
+        out["windows"] = [{k: r.get(k) for k in ("d", "f", "t", "plan", "ist", "ratio", "pv", "house_kw", "cov")}
+                          for r in self.protokoll.windows.rows[-5:]][::-1]
+        out["log_days"] = self.protokoll.days_count(v.sub_id)
+        return out
+
+    def wallbox_start(self, v: Vehicle) -> dict[str, Any] | None:
+        """A wallbox with its own next-trip mode (variant trip) decides the start itself: the power it plans with, learned from its
+        own starts, and when it will start for the coming departure. None for other wallboxes; `kw` None while too few charges
+        are known (then everything stays as it was). Only shown: nothing is switched and no mode is changed with it."""
+        if self.wallbox_control(v).get("variant") != "trip":
+            return None
+        charges, _days = self.protokoll.car(v.sub_id)
+        learned = lp.trip_power(charges.rows, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)))
+        start = None
+        if learned["kw"] and v.departure is not None and v.need is not None:
+            start = lp.expected_start(v.departure, v.need.charge_kwh, learned["kw"])
+        return {"assumed_kw": learned["kw"], "charges": learned["charges"], "needed": learned["needed"],
+                "expected_start": start.isoformat() if start else None}
+
+    def _note_wallbox_start(self, v: Vehicle) -> None:
+        """The look-ahead gets the expected start of a next-trip wallbox per departure (`wallbox_start`) next to `latest_start`."""
+        try:
+            if not v.horizon or getattr(self, "protokoll", None) is None:
+                return
+            ws = self.wallbox_start(v)
+            if not ws or not ws.get("assumed_kw"):
+                return
+            for d in v.horizon.get("days") or []:
+                s = lp.expected_start(d.get("departure"), d.get("need_kwh"), ws["assumed_kw"]) if (d.get("need_kwh") or 0) >= 0.2 else None
+                d["wallbox_start"] = s.isoformat() if s else None
+        except Exception as err:  # noqa: BLE001 - only a display
+            _LOGGER.debug("Plugwhen: wallbox start of %s not estimated: %s", v.name, err)
 
     # ---------- evcc (optional, read only) ----------
 
@@ -660,6 +897,8 @@ class Plugwhen:
                 a["bedarf"] = (f"Ziel {v.need.target_soc:.0f} %, {v.need.charge_kwh:.1f} kWh laden, Quelle {v.need.source}"
                                + ("" if v.need.reachable else ", nicht erreichbar"))
             a["ladeplan"] = fb.windows_text(v.charge_plan, now)
+            # the local log itself never goes into the report (clock times of departures and charges): only how many days it covers
+            a["ladeprotokoll"] = fb.log_days_text(self.protokoll.days_count(v.sub_id) if getattr(self, "protokoll", None) else 0)
             if v.decision:
                 a["entscheidung"] = f"{v.decision.action} ({v.decision.reason})"
             if v.evcc_live:
@@ -2013,6 +2252,7 @@ class Plugwhen:
         v.need_must = v.need   # the next trip alone (with the weekly full charge): what is promised and warned about
         self._look_ahead(v, now, avail, max_kw)
         v.horizon = self._horizon(v, now, avail, max_kw)
+        self._note_wallbox_start(v)   # only shown next to latest_start: the planning does not use it
         self._evening_before(v, now)
         plan_departure = v.departure or (vl.evening(v.weekly_day, now.tzinfo) if v.weekly_active and v.weekly_day else None)
         if v.pre_evening:   # charged by the departure the car has enough for, not by the later one it is needed for

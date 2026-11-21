@@ -38,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddC
             ChargingHabitSensor(plug, v),
             WeekPlanSensor(plug, v),
             SwitchReadySensor(plug, v),
+            SunShareSensor(plug, v),
         ], config_subentry_id=sub_id)
 
 
@@ -175,6 +176,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "evening_before": v.pre_evening,
             # a wallbox with a "next trip" mode gets the departure and the energy and decides itself when to charge
             "wallbox_decides": v.mode == "direct" and self.plug.wallbox_control(v).get("variant") == "trip",
+            # such a wallbox plans its start with a power of its own: learned from its starts, only shown (None for other wallboxes)
+            "wallbox_start": self._wallbox_start(),
             "horizon": v.horizon, "horizon_chart": chart_horizon(v.horizon, self.hass.config.language),
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),
@@ -192,6 +195,12 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
                 return evening_text(self.hass.config.language, v.pre_evening, v.name)
             return ahead_text(self.hass.config.language, a, v.name, float(v.cfg.get("charge_kw_pref") or 4.0), today=now.date())[1]
         except Exception:  # noqa: BLE001 - a tip must never break the plan sensor
+            return None
+
+    def _wallbox_start(self) -> dict[str, Any] | None:
+        try:
+            return self.plug.wallbox_start(self.vehicle)
+        except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return None
 
     def _evcc_plan(self) -> dict[str, Any] | None:
@@ -383,6 +392,37 @@ class ChargingHabitSensor(PlugwhenEntity, SensorEntity):
         h = self.vehicle.habit or {"status": "no_data"}
         keys = ("status", "days", "total_kwh", "day_share_pct", "night_share_pct", "weekend_share_pct", "weekdays_night_share_pct")
         return {**{k: h.get(k) for k in keys}, "by_weekday": h.get("weekday"), "chart": chart_habit(h, self.hass.config.language)}
+
+
+class SunShareSensor(PlugwhenEntity, SensorEntity):
+    """Sun share of charging: the share of the last measured charge that came from the house's own surplus (charging power minus
+    grid power, at most the PV power). Attributes: `status` (ok, no_measurement, no_data), `last`, `week`, `month` (7 and 30 days),
+    the latest sun windows (forecast against measured surplus) and how many days the local log covers. From the local log only;
+    nothing of it is sent."""
+
+    _unrecorded_attributes = frozenset({"last", "week", "month", "windows"})
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 0
+    _attr_icon = "mdi:solar-power-variant"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "sun_share")
+
+    def _data(self) -> dict[str, Any]:
+        try:
+            return self.plug.sun_share(self.vehicle)
+        except Exception:  # noqa: BLE001 - a missing sensor or an old store: no value, no error
+            return {"status": "no_data"}
+
+    @property
+    def native_value(self) -> int | None:
+        last = self._data().get("last")
+        return last.get("sun_pct") if isinstance(last, dict) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        d = self._data()
+        return {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days")}
 
 
 class SwitchReadySensor(PlugwhenEntity, SensorEntity):

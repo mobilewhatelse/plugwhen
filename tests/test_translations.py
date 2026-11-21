@@ -1,0 +1,52 @@
+"""strings.json, translations/de.json and translations/en.json have the same keys and the same placeholders."""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"
+FILES = {"strings": ROOT / "strings.json", "en": ROOT / "translations" / "en.json", "de": ROOT / "translations" / "de.json"}
+
+
+def flat(node, prefix=""):
+    out = {}
+    if isinstance(node, dict):
+        for k, v in node.items():
+            out.update(flat(v, f"{prefix}.{k}" if prefix else k))
+    else:
+        out[prefix] = node
+    return out
+
+
+class TranslationKeyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = {k: flat(json.loads(p.read_text(encoding="utf-8"))) for k, p in FILES.items()}
+
+    def test_same_keys(self):
+        base = set(self.t["strings"])
+        for name in ("en", "de"):
+            with self.subTest(file=name):
+                self.assertEqual(sorted(set(self.t[name]) ^ base), [])
+
+    def test_same_placeholders(self):
+        for key, text in self.t["strings"].items():
+            want = sorted(re.findall(r"\{[a-z_]+\}", str(text)))
+            for name in ("en", "de"):
+                with self.subTest(file=name, key=key):
+                    self.assertEqual(sorted(re.findall(r"\{[a-z_]+\}", str(self.t[name].get(key, "")))), want)
+
+    def test_new_texts_of_0_10_2(self):
+        for name, t in self.t.items():
+            for key in ("options.step.init.data.pv_power_entity", "options.step.init.data.grid_power_entity",
+                        "options.step.init.data_description.pv_power_entity", "options.step.init.data_description.grid_power_entity",
+                        "entity.sensor.sun_share.name"):
+                with self.subTest(file=name, key=key):
+                    self.assertTrue(t.get(key))
+        self.assertEqual(self.t["de"]["entity.sensor.sun_share.name"], "Sonnenanteil Laden")
+        self.assertEqual(self.t["en"]["entity.sensor.sun_share.name"], "Sun share charging")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -148,6 +148,8 @@
           "use_solar_forecast": "Use the solar forecast of the Energy dashboard",
           "solar_deduct_kw": "Deduction from the solar forecast",
           "grid_energy_entity": "Grid import energy counter",
+          "pv_power_entity": "PV power",
+          "grid_power_entity": "Grid power",
           "price_low": "Demand charge per kW and year",
           "price_high": "Demand charge above the threshold",
           "price_threshold": "Threshold",
@@ -166,6 +168,8 @@
           "use_solar_forecast": "Charge with the expected solar surplus first, spread the rest. Uses the solar forecast of the Energy dashboard.",
           "solar_deduct_kw": "kW taken off the solar forecast first, for what the house and a home battery use. Empty: learned from the night-time base load of the grid import counter (default 0.5 kW until then).",
           "grid_energy_entity": "For the potential calculator: the meter's import counter (Wh or kWh, with long-term statistics). Taken from the quarter-hour peak guard if it is chosen.",
+          "pv_power_entity": "Optional, for the sun share of charging: the PV power (W or kW). Empty: found on the wallbox's device (e.g. Wattpilot PV power).",
+          "grid_power_entity": "Optional, for the sun share of charging: the grid power (W or kW, import positive, export negative). Empty: the wallbox's device, otherwise the peak guard's.",
           "price_low": "For the potential calculator, in your currency per kW and year (up to the threshold). Empty: taken from the peak guard, otherwise only kW are shown.",
           "price_high": "Price per kW and year above the threshold. Empty: the same price.",
           "price_threshold": "kW from which the higher price applies. 0 = one price.",
@@ -375,6 +379,9 @@
           "not_reachable": "Not reachable",
           "unknown": "Unknown"
         }
+      },
+      "sun_share": {
+        "name": "Sun share charging"
       },
       "switch_ready": {
         "name": "Ready to switch",

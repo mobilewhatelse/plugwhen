@@ -33,6 +33,14 @@ class UnrecordedTests(unittest.TestCase):
         """The dashboard reads them (state_attr ... 'recent'): only the recorder leaves them out."""
         self.assertIn('{"recent": self.plug.recent_messages(self.vehicle)}', (PKG / "switch.py").read_text(encoding="utf-8"))
 
+    def test_sun_share_keeps_its_tables_out_of_the_database(self):
+        """0.10.2: last charge, week, month and the sun windows change with every charge; the recorder keeps only the percent."""
+        self.assertEqual(unrecorded("sensor.py", "SunShareSensor"), {"last", "week", "month", "windows"})
+        src = (PKG / "sensor.py").read_text(encoding="utf-8")
+        self.assertIn("SunShareSensor(plug, v),", src)
+        for key in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days"):
+            self.assertIn(f'"{key}"', src)
+
 
 if __name__ == "__main__":
     unittest.main()

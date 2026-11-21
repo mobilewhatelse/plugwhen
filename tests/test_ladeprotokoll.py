@@ -1,0 +1,563 @@
+"""The local charging and forecast log (ladeprotokoll.py): time integration, charges across a restart, missing sensors, the
+sun share, the sun windows (forecast against measured), the wallbox's own planning power, the 400 days and the store size."""
+
+import json
+import re
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
+
+import ladeprotokoll as lp  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+
+
+def at(day: int, hour: int, minute: int = 0, month: int = 11) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=TZ)
+
+
+class PowerTests(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(lp.power_kw("1500", "W"), 1.5)
+        self.assertEqual(lp.power_kw(2.5, "kW"), 2.5)
+        self.assertEqual(lp.power_kw(0.001, "MW"), 1.0)
+        for unit in (None, "", "kWh", "A", "%"):
+            self.assertIsNone(lp.power_kw(5, unit), unit)
+        for value in (None, "unknown", "unavailable", "nan", "inf"):
+            self.assertIsNone(lp.power_kw(value, "W"), value)
+
+    def test_car_split(self):
+        self.assertEqual(lp.car_split(4.0, -1.0), (4.0, 0.0))          # export the whole time: all sun
+        self.assertEqual(lp.car_split(4.0, 1.0), (3.0, 1.0))           # 1 kW from the grid
+        self.assertEqual(lp.car_split(4.0, 5.0), (0.0, 4.0))           # house and car from the grid
+        self.assertEqual(lp.car_split(4.0, 0.0, pv_kw=2.5), (2.5, 1.5))  # a home battery helps: only the PV counts as sun
+        self.assertEqual(lp.car_split(-0.1, 0.5), (0.0, 0.0))
+        self.assertIsNone(lp.car_split(4.0, None))
+        self.assertIsNone(lp.car_split(None, 1.0))
+
+    def test_surplus(self):
+        self.assertEqual(lp.surplus_kw(0.0, -2.0), 2.0)                # no charging: the feed-in
+        self.assertEqual(lp.surplus_kw(3.0, 1.0), 2.0)
+        self.assertEqual(lp.surplus_kw(0.0, 1.0), 0.0)
+        self.assertEqual(lp.surplus_kw(3.0, -1.0, pv_kw=2.0), 2.0)
+        self.assertIsNone(lp.surplus_kw(3.0, None))
+
+    def test_next_time(self):
+        now = at(21, 9, 0)
+        self.assertEqual(lp.next_time(now, "12:00"), at(21, 12, 0))
+        self.assertEqual(lp.next_time(now, "07:30:00"), at(22, 7, 30))
+        self.assertEqual(lp.next_time(now, "09:00"), at(22, 9, 0))     # the same minute is tomorrow
+        for bad in (None, "", "unknown", "25:00", "12:61", "12"):
+            self.assertIsNone(lp.next_time(now, bad), bad)
+
+    def test_phases(self):
+        for value, n in (("3", 3), ("3.0", 3), (3, 3), ("1", 1), ("three", 3), ("dreiphasig", 3), ("Einphasig", 1), ("2", 2)):
+            self.assertEqual(lp.phases_of(value), n, value)
+        for value in (None, "", "unknown", "4", "0"):
+            self.assertIsNone(lp.phases_of(value), value)
+
+
+class IntegratorTests(unittest.TestCase):
+    def test_sample_and_hold(self):
+        i = lp.Integrator()
+        i.add(at(21, 10, 0), 4.0, 5.0, -1.0)
+        i.add(at(21, 10, 15), 4.0, 5.0, -1.0)    # 15 min at 4 kW
+        i.add(at(21, 10, 30), 4.0, 2.0, 2.0)     # the first value held: 15 min more
+        self.assertAlmostEqual(i.s["charge"], 2.0)
+        self.assertAlmostEqual(i.s["sun"], 2.0)
+        self.assertAlmostEqual(i.s["car_grid"], 0.0)
+        self.assertAlmostEqual(i.s["pv"], 2.5)
+        self.assertAlmostEqual(i.s["house"], 0.0)   # 5 - 1 - 4
+        i.add(at(21, 10, 45), 0.0, 0.0, 0.0)     # 4 kW, PV 2, grid 2: sun 2, grid 2 for 15 min
+        self.assertAlmostEqual(i.s["sun"], 2.5)
+        self.assertAlmostEqual(i.s["car_grid"], 0.5)
+        self.assertAlmostEqual(i.s["span_s"], 2700)
+
+    def test_a_long_gap_is_counted_not_filled(self):
+        i = lp.Integrator()
+        i.add(at(21, 10, 0), 11.0, 0.0, 11.0)
+        i.add(at(21, 12, 0), 11.0, 0.0, 11.0)    # two hours silent (a restart)
+        self.assertEqual(i.s["charge"], 0.0)
+        self.assertEqual(i.s["gap_s"], 7200)
+        i.add(at(21, 12, 6), 0.0, 0.0, 0.0)
+        self.assertAlmostEqual(i.s["charge"], 1.1)
+
+    def test_out_of_order_and_same_time(self):
+        i = lp.Integrator()
+        i.add(at(21, 10, 0), 4.0, None, None)
+        i.add(at(21, 9, 50), 9.0, None, None)    # older: ignored
+        i.add(at(21, 10, 0), 4.0, None, None)    # the same time: nothing
+        i.add(at(21, 10, 6), 4.0, None, None)
+        self.assertAlmostEqual(i.s["charge"], 0.4)
+
+    def test_without_a_grid_sensor_no_split(self):
+        i = lp.Integrator()
+        i.add(at(21, 10, 0), 4.0, 3.0, None)
+        i.add(at(21, 11, 0) - timedelta(minutes=45), 4.0, 3.0, None)
+        self.assertEqual(i.s["sun"], 0.0)
+        self.assertEqual(i.s["meas_s"], 0.0)
+        self.assertGreater(i.s["charge"], 0.0)
+
+    def test_round_trip(self):
+        i = lp.Integrator()
+        i.add(at(21, 10, 0), 4.0, 5.0, -1.0)
+        i.add(at(21, 10, 10), 4.0, 5.0, -1.0)
+        j = lp.Integrator(json.loads(json.dumps(i.to_dict())))
+        j.add(at(21, 10, 20), 0.0, 0.0, 0.0)
+        self.assertAlmostEqual(j.s["charge"], 4.0 * 20 / 60, places=3)
+        self.assertEqual(lp.Integrator({"last": ["kaputt", 1, 2, 3]}).last, None)
+
+
+def charge(log: lp.ChargeLog, start: datetime, minutes: int, kw: float, pv: float | None, grid: float | None, every: int = 5,
+           info=None, counter0: float | None = None):
+    """Samples every `every` minutes for `minutes`, then inactive until the charge ends; the ended rows."""
+    done = []
+    for m in range(0, minutes + 1, every):
+        t = start + timedelta(minutes=m)
+        counter = None if counter0 is None else counter0 + kw * m / 60.0
+        r = log.step(t, True, kw, pv, grid, counter_kwh=counter, info=info, phases=3)
+        if r:
+            done.append(r)
+    end = start + timedelta(minutes=minutes)
+    for m in (1, 10, 16):
+        r = log.step(end + timedelta(minutes=m), False, 0.0, pv, grid)
+        if r:
+            done.append(r)
+    return done
+
+
+class ChargeLogTests(unittest.TestCase):
+    def test_one_charge_with_sun_and_grid(self):
+        log = lp.ChargeLog()
+        rows = charge(log, at(21, 11, 0), 60, 6.0, 4.0, 2.0, info={"mode": "direct", "dep": "2026-11-21T12:00", "need": 26.2, "x": None})
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["s"], "2026-11-21T11:00+01:00")
+        self.assertEqual(r["e"], "2026-11-21T12:00+01:00")
+        self.assertAlmostEqual(r["kwh"], 6.0, delta=0.15)   # the last value holds until the next sample (one minute)
+        self.assertAlmostEqual(r["avg_kw"], 6.0, delta=0.15)
+        self.assertEqual(r["max_kw"], 6.0)
+        self.assertEqual(r["ph"], 3)
+        self.assertEqual(r["sun_pct"], 67)
+        self.assertAlmostEqual(r["sun_kwh"] + r["grid_kwh"], r["kwh"], places=1)
+        self.assertEqual(r["mode"], "direct")
+        self.assertNotIn("x", r)      # None is not kept
+        self.assertIsNone(log.open)
+
+    def test_a_short_pause_stays_one_charge(self):
+        log = lp.ChargeLog()
+        log.step(at(21, 10, 0), True, 5.0, None, None)
+        log.step(at(21, 10, 30), True, 5.0, None, None)
+        self.assertIsNone(log.step(at(21, 10, 40), False, 0.0, None, None))   # the Wattpilot plans again
+        log.step(at(21, 10, 50), True, 5.0, None, None)
+        log.step(at(21, 11, 0), True, 5.0, None, None)
+        self.assertIsNone(log.step(at(21, 11, 10), False, 0.0, None, None))
+        r = log.step(at(21, 11, 20), False, 0.0, None, None)
+        self.assertIsNotNone(r)
+        self.assertEqual(len(log.rows), 1)
+        self.assertEqual(r["e"], "2026-11-21T11:00+01:00")   # the last sign of life, not the moment it was noticed
+        self.assertNotIn("sun_pct", r)                        # no grid sensor: no measurement, no guess
+
+    def test_the_counter_counts_before_the_integral(self):
+        log = lp.ChargeLog()
+        rows = charge(log, at(21, 10, 0), 60, 4.0, None, None, counter0=1000.0)
+        self.assertAlmostEqual(rows[0]["kwh"], 4.0, places=1)
+        log2 = lp.ChargeLog()
+        log2.step(at(21, 10, 0), True, 4.0, None, None, counter_kwh=500.0)
+        log2.step(at(21, 10, 30), True, 4.0, None, None, counter_kwh=503.3)
+        log2.step(at(21, 11, 0), True, 0.0, None, None, counter_kwh=506.6)
+        r = log2.step(at(21, 11, 20), False, 0.0, None, None, counter_kwh=506.6)
+        self.assertEqual(r["kwh"], 6.6)
+
+    def test_a_counter_reset_starts_counting_again(self):
+        log = lp.ChargeLog()
+        log.step(at(21, 10, 0), True, 4.0, None, None, counter_kwh=50.0)
+        log.step(at(21, 10, 30), True, 4.0, None, None, counter_kwh=1.0)   # reset of the session counter
+        log.step(at(21, 11, 0), True, 4.0, None, None, counter_kwh=3.0)
+        r = log.step(at(21, 11, 20), False, 0.0, None, None, counter_kwh=3.0)
+        self.assertEqual(r["kwh"], 2.0)
+
+    def test_restart_in_the_middle_of_a_charge(self):
+        log = lp.ChargeLog()
+        for m in range(0, 31, 5):
+            log.step(at(21, 10, 0) + timedelta(minutes=m), True, 6.0, 6.0, 0.0, info={"mode": "learn"})
+        stored = json.loads(json.dumps(log.to_dict()))       # what the store keeps
+        again = lp.ChargeLog(stored)
+        self.assertIsNotNone(again.open)
+        for m in range(32, 61, 5):                            # two minutes later Home Assistant is back
+            again.step(at(21, 10, 0) + timedelta(minutes=m), True, 6.0, 6.0, 0.0, info={"mode": "other"})
+        again.step(at(21, 11, 0), False, 0.0, 6.0, -6.0)
+        r = again.step(at(21, 11, 20), False, 0.0, 6.0, -6.0)
+        self.assertEqual(len(again.rows), 1)
+        self.assertEqual(r["s"], "2026-11-21T10:00+01:00")
+        self.assertEqual(r["mode"], "learn")                  # read once, at the start
+        self.assertAlmostEqual(r["kwh"], 6.0, delta=0.05)        # the two minutes of the restart are held, not lost
+        self.assertEqual(r["sun_pct"], 100)
+        self.assertNotIn("gap_min", r)
+
+    def test_a_long_restart_ends_the_charge_at_its_last_sign_of_life(self):
+        log = lp.ChargeLog()
+        for m in range(0, 61, 5):
+            log.step(at(21, 10, 0) + timedelta(minutes=m), True, 6.0, None, 1.0)
+        again = lp.ChargeLog(json.loads(json.dumps(log.to_dict())))
+        r = again.step(at(21, 15, 0), False, 0.0, None, 0.5)    # back after four hours, not charging
+        self.assertIsNotNone(r)
+        self.assertEqual(r["e"], "2026-11-21T11:00+01:00")
+        self.assertNotIn("gap_min", r)   # silent while it did not charge: the end of the charge, not a measuring gap
+        self.assertAlmostEqual(r["kwh"], 6.0, delta=0.05)
+
+    def test_a_restart_while_still_charging_counts_the_gap(self):
+        log = lp.ChargeLog()
+        for m in range(0, 31, 5):
+            log.step(at(21, 10, 0) + timedelta(minutes=m), True, 6.0, None, None)
+        for m in range(90, 121, 5):                               # an hour without values
+            log.step(at(21, 10, 0) + timedelta(minutes=m), True, 6.0, None, None)
+        log.step(at(21, 12, 5), False, 0.0, None, None)
+        r = log.step(at(21, 12, 20), False, 0.0, None, None)
+        self.assertEqual(r["gap_min"], 60)
+        self.assertEqual(r["e"], "2026-11-21T12:00+01:00")
+        self.assertAlmostEqual(r["kwh"], 6.5, places=1)          # 30 + 35 minutes at 6 kW, the hour is not filled in
+
+    def test_a_tiny_charge_is_not_kept(self):
+        log = lp.ChargeLog()
+        log.step(at(21, 10, 0), True, 1.0, None, None)
+        log.step(at(21, 10, 5), True, 1.0, None, None)
+        self.assertIsNone(log.step(at(21, 10, 30), False, 0.0, None, None))
+        self.assertEqual(log.rows, [])
+        self.assertIsNone(log.open)
+
+    def test_missing_sensors_do_not_break(self):
+        log = lp.ChargeLog()
+        for m in range(0, 61, 5):
+            log.step(at(21, 10, 0) + timedelta(minutes=m), True, None, None, None, counter_kwh=10.0 + m / 10.0)
+        r = log.step(at(21, 11, 20), False, None, None, None)
+        self.assertEqual(r["kwh"], 6.0)
+        self.assertNotIn("sun_pct", r)
+        self.assertNotIn("max_kw", r)
+
+    def test_info_as_function_read_once(self):
+        calls = []
+        log = lp.ChargeLog()
+        charge(log, at(21, 10, 0), 30, 4.0, None, None, info=lambda: calls.append(1) or {"mode": "direct"})
+        self.assertEqual(calls, [1])
+
+    def test_a_broken_store_starts_empty(self):
+        for data in (None, [], {"rows": "x"}, {"rows": [{"s": "kaputt"}, 5], "open": {"s": None}}):
+            log = lp.ChargeLog(data)
+            self.assertEqual(log.rows, [])
+            self.assertIsNone(log.open)
+
+
+class SunShareTests(unittest.TestCase):
+    NOW = at(21, 18, 0)
+
+    def rows(self):
+        return [   # in the order they were logged
+            {"s": "2026-09-01T02:00+01:00", "kwh": 8.0, "sun_kwh": 0.0, "grid_kwh": 8.0, "sun_pct": 0},
+            {"s": "2026-11-05T10:00+01:00", "kwh": 10.0, "sun_kwh": 10.0, "grid_kwh": 0.0, "sun_pct": 100},
+            {"s": "2026-11-20T11:00+01:00", "kwh": 6.0, "sun_kwh": 4.0, "grid_kwh": 2.0, "sun_pct": 67},
+            {"s": "2026-11-21T02:00+01:00", "kwh": 8.0},          # charged at night without a measurement
+            {"s": "2026-11-21T10:00+01:00", "kwh": 4.0, "sun_kwh": 1.0, "grid_kwh": 3.0, "sun_pct": 25},
+        ]
+
+    def test_week_and_month(self):
+        w = lp.summary(self.rows(), self.NOW, 7)
+        self.assertEqual((w["charges"], w["measured"], w["kwh"], w["sun_kwh"], w["grid_kwh"], w["sun_pct"]), (3, 2, 18.0, 5.0, 5.0, 50))
+        m = lp.summary(self.rows(), self.NOW, 30)
+        self.assertEqual((m["charges"], m["sun_pct"]), (4, 75))
+
+    def test_status(self):
+        ok = lp.sun_share(self.rows(), self.NOW, True)
+        self.assertEqual(ok["status"], "ok")
+        self.assertEqual(ok["last"]["sun_pct"], 25)          # the newest measured charge (the row order)
+        self.assertEqual(lp.sun_share([], self.NOW, True)["status"], "no_data")
+        self.assertEqual(lp.sun_share([], self.NOW, False)["status"], "no_measurement")
+        unmeasured = lp.sun_share([{"s": "2026-11-21T02:00+01:00", "kwh": 8.0}], self.NOW, True)
+        self.assertEqual(unmeasured["status"], "no_measurement")
+        self.assertIsNone(unmeasured["last"])
+        self.assertIsNone(unmeasured["week"]["sun_pct"])
+
+    def test_attribute_names_are_snake_case(self):
+        out = lp.sun_share(self.rows(), self.NOW, True)
+        keys = list(out) + list(out["last"]) + list(out["week"])
+        for k in keys:
+            self.assertRegex(k, r"^[a-z][a-z0-9_]*$")
+
+
+class TripPowerTests(unittest.TestCase):
+    """A Wattpilot in its next-trip mode plans with a power of its own; from its starts: trip energy / (trip departure - start)."""
+
+    @staticmethod
+    def row(start: datetime, dep: datetime, kwh: float, trip: bool = True):
+        return {"s": start.isoformat(timespec="minutes"), "trip": trip, "trip_dep": dep.isoformat(timespec="minutes"), "trip_kwh": kwh}
+
+    def cases(self):
+        # seven charges in the next-trip mode: 7.3 .. 7.9 kW
+        out = []
+        for i, kw in enumerate((7.5, 7.6, 7.9, 7.3, 7.6, 7.7, 7.4)):
+            dep = at(10 + i, 12, 0)
+            hours = 26.0 / kw
+            out.append(self.row(dep - timedelta(hours=hours), dep, 26.0))
+        return out
+
+    def test_median_of_the_starts(self):
+        p = lp.trip_power(self.cases(), 11.0)
+        self.assertEqual(p, {"kw": 7.6, "charges": 7, "needed": 3})
+
+    def test_too_few_charges_keep_everything_as_it_was(self):
+        p = lp.trip_power(self.cases()[:2], 11.0)
+        self.assertIsNone(p["kw"])
+        self.assertEqual(p["charges"], 2)
+        self.assertIsNone(lp.trip_power([], 11.0)["kw"])
+
+    def test_outliers_are_left_out(self):
+        dep = at(20, 12, 0)
+        noise = [
+            self.row(dep - timedelta(hours=2), dep, 22.0),                   # 11 kW = full power: a start at once
+            self.row(dep - timedelta(hours=30), dep, 30.0),                  # longer than a day
+            self.row(dep - timedelta(minutes=5), dep, 1.0),                  # five minutes
+            self.row(dep - timedelta(hours=10), dep, 5.0),                   # 0.5 kW
+            self.row(dep - timedelta(hours=3), dep, 15.0, trip=False),       # not in the next-trip mode
+            {"s": "2026-11-20T08:00+01:00", "trip": True, "trip_dep": None, "trip_kwh": 20},
+            {"s": "kaputt", "trip": True, "trip_dep": "2026-11-20T12:00", "trip_kwh": 20},
+        ]
+        self.assertEqual(lp.trip_power(self.cases() + noise, 11.0)["kw"], 7.6)
+        self.assertIsNone(lp.trip_power(noise, 11.0)["kw"])
+
+    def test_only_the_latest_count(self):
+        old = [self.row(at(1, 12) - timedelta(hours=26 / 4.0), at(1, 12), 26.0) for _ in range(20)]
+        p = lp.trip_power(old + self.cases(), 11.0)
+        self.assertEqual(p["charges"], lp.TRIP_KEEP)
+        self.assertAlmostEqual(p["kw"], 7.35, delta=0.06)   # 5 x 4.0 and the seven: the median of twelve, older ones fade
+
+    def test_expected_start(self):
+        s = lp.expected_start(at(21, 12, 0), 26.2, 7.6)   # 21.11.: departure 12:00, 26.2 kWh
+        self.assertEqual(s.strftime("%H:%M"), "08:33")
+        self.assertEqual(lp.expected_start("2026-11-21T12:00:00+01:00", 26.2, 7.6), s)
+        for args in ((None, 26.2, 7.6), (at(21, 12), 0, 7.6), (at(21, 12), None, 7.6), (at(21, 12), 26.2, None), (at(21, 12), 26.2, 0)):
+            self.assertIsNone(lp.expected_start(*args), args)
+
+
+class WindowLogTests(unittest.TestCase):
+    """21.11.2026: the plan expected 5.4 kWh of sun in 10:00-14:00, the house measured 0.71 kWh surplus."""
+
+    WINDOWS = [{"from": "2026-11-21T10:00:00+01:00", "to": "2026-11-21T14:00:00+01:00", "sun_kwh": 5.4, "purpose": "direct"}]
+
+    def test_forecast_against_measured(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 8, 0), self.WINDOWS, 0.0, 0.2, 0.3, forecast=lambda a, b: 9.1, extra={"factor": 0.8, "deduct": 0.5})
+        self.assertIn("2026-11-21T10:00+01:00|2026-11-21T14:00+01:00", wl.pending)
+        done = []
+        t = at(21, 10, 0)
+        while t <= at(21, 14, 10):
+            # 0.18 kW of feed-in all the time (0.71 kWh in four hours), PV 1.2 kW, no charging
+            done += wl.step(t, self.WINDOWS, 0.0, 1.2, -0.1775, forecast=lambda a, b: 9.1)
+            t += timedelta(minutes=5)
+        self.assertEqual(len(done), 1)
+        r = done[0]
+        self.assertEqual((r["plan"], r["fc"], r["factor"], r["deduct"]), (5.4, 9.1, 0.8, 0.5))
+        self.assertAlmostEqual(r["ist"], 0.71, places=2)
+        self.assertAlmostEqual(r["ratio"], 0.13, places=2)
+        self.assertAlmostEqual(r["pv"], 4.8, places=1)
+        self.assertAlmostEqual(r["house_kw"], 1.02, places=2)   # 1.2 - 0.18: the house load in the day
+        self.assertEqual(r["cov"], 1.0)
+        self.assertEqual(r["d"], "2026-11-21")
+        self.assertEqual(wl.active, {})
+
+    def test_the_newest_forecast_before_the_start_counts(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 6, 0), [dict(self.WINDOWS[0], sun_kwh=8.0)], None, None, None)
+        wl.step(at(21, 9, 55), self.WINDOWS, None, None, None)
+        self.assertEqual(list(wl.pending.values())[0]["plan"], 5.4)
+        wl.step(at(21, 10, 5), [dict(self.WINDOWS[0], sun_kwh=1.0)], 0.0, 1.0, -0.5)   # started: no longer changed
+        self.assertEqual(list(wl.active.values())[0]["info"]["plan"], 5.4)
+
+    def test_a_window_that_vanished_is_dropped(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 6, 0), self.WINDOWS, None, None, None)
+        wl.step(at(21, 7, 0), [], None, None, None)
+        self.assertEqual(wl.pending, {})
+        wl.step(at(21, 6, 0), self.WINDOWS, None, None, None)
+        wl.step(at(21, 7, 0), None, 0.0, 1.0, -0.5)   # only measuring: the forecast stays
+        self.assertEqual(len(wl.pending), 1)
+
+    def test_restart_inside_the_window(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 9, 0), self.WINDOWS, None, None, None)
+        for m in range(0, 61, 5):
+            wl.step(at(21, 10, 0) + timedelta(minutes=m), self.WINDOWS, 0.0, 2.0, -1.0)
+        again = lp.WindowLog(json.loads(json.dumps(wl.to_dict())))
+        done = []
+        for m in range(90, 250, 5):   # half an hour down
+            done += again.step(at(21, 10, 0) + timedelta(minutes=m), self.WINDOWS, 0.0, 2.0, -1.0)
+        r = done[0]
+        self.assertAlmostEqual(r["cov"], 0.88, places=2)
+        self.assertAlmostEqual(r["ist"], 4.0, places=1)   # scaled up to the four hours (coverage above half)
+
+    def test_missed_window_and_no_grid_sensor(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 9, 0), self.WINDOWS, None, None, None)
+        self.assertEqual(wl.step(at(21, 15, 0), self.WINDOWS, 0.0, 1.0, -0.5), [])   # down the whole window
+        self.assertEqual(wl.rows, [])
+        wl.step(at(21, 9, 0), self.WINDOWS, None, None, None)
+        done = []
+        t = at(21, 10, 0)
+        while t <= at(21, 14, 0):
+            done += wl.step(t, None, 0.0, 1.0, None)
+            t += timedelta(minutes=10)
+        self.assertEqual(len(done), 1)
+        self.assertNotIn("ist", done[0])
+        self.assertNotIn("ratio", done[0])
+        self.assertEqual(done[0]["cov"], 0.0)
+
+    def test_bad_windows_are_ignored(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 9, 0), [None, {}, {"from": "x", "to": "y"}, {"from": "2026-11-21T12:00+01:00", "to": "2026-11-21T11:00+01:00"}],
+                None, None, None)
+        self.assertEqual(wl.pending, {})
+
+    def test_a_failing_forecast_does_not_break(self):
+        wl = lp.WindowLog()
+        wl.step(at(21, 9, 0), self.WINDOWS, None, None, None, forecast=lambda a, b: 1 / 0)
+        self.assertNotIn("fc", list(wl.pending.values())[0])
+
+
+class DayLogTests(unittest.TestCase):
+    def test_evening_and_morning_forecast(self):
+        dl = lp.DayLog()
+        dep = at(22, 7, 30)
+        self.assertFalse(dl.forecast(at(21, 18, 0), dep, "learned", 40, 6.2))   # too early
+        self.assertTrue(dl.forecast(at(21, 21, 5), dep, "learned", 40.4, 6.24, 1.0))
+        self.assertFalse(dl.forecast(at(21, 22, 0), dep, "learned", 80, 12.0))    # the first one of the evening stays
+        self.assertFalse(dl.forecast(at(22, 1, 0), dep, "learned", 80, 12.0))     # still the evening slot
+        self.assertTrue(dl.forecast(at(22, 3, 0), dep, "calendar", 80, 12.0))
+        row = dl.rows["2026-11-22"]
+        self.assertEqual(row["ev"], {"dep": "07:30", "src": "learned", "km": 40.0, "kwh": 6.2, "sun": 1.0})
+        self.assertEqual(row["mo"]["src"], "calendar")
+        self.assertFalse(dl.forecast(at(22, 8, 0), dep, "x", 1, 1))   # departed
+        self.assertFalse(dl.forecast(at(22, 8, 0), None, "x", 1, 1))
+
+    def test_actual(self):
+        dl = lp.DayLog()
+        dl.actual(at(22, 2, 0), True, 1000.0, 80)
+        self.assertFalse(dl.actual(at(22, 2, 30), False, 1000.0, 80) and "out" in dl.rows["2026-11-22"])   # before 03:00: not the trip
+        dl.actual(at(22, 6, 0), True, 1000.0, 80)
+        self.assertTrue(dl.actual(at(22, 7, 32), False, 1000.0, 79))
+        dl.actual(at(22, 9, 0), True, 1040.4, 60)
+        dl.actual(at(22, 17, 0), False, 1040.4, 60)    # the second unplugging of the day does not overwrite
+        row = dl.rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["o0"], row["o1"]), ("07:32", 79, 1000.0, 1040.4))
+
+    def test_after_a_restart_the_first_state_does_not_count(self):
+        dl = lp.DayLog(json.loads(json.dumps({"rows": {"2026-11-22": {"o0": 1.0}}})))
+        dl.actual(at(22, 7, 0), False, None, None)   # unknown before: no unplugging
+        self.assertNotIn("out", dl.rows["2026-11-22"])
+
+
+class ProtokollTests(unittest.TestCase):
+    def test_round_trip_and_days(self):
+        p = lp.Protokoll()
+        charges, days = p.car("sub1")
+        charge(charges, at(20, 11, 0), 60, 6.0, 4.0, 2.0)
+        days.forecast(at(21, 21, 30), at(22, 7, 30), "learned", 40, 6.0)
+        again = lp.Protokoll(json.loads(json.dumps(p.to_dict())))
+        self.assertEqual(again.days_count("sub1"), 2)
+        self.assertEqual(again.days_count("other"), 0)
+        self.assertEqual(len(again.car("sub1")[0].rows), 1)
+
+    def test_a_newer_or_broken_store_is_not_read(self):
+        self.assertEqual(lp.Protokoll({"version": 99, "cars": {"a": {"charges": {"rows": [{"s": "2026-11-20T10:00"}]}}}}).charges, {})
+        for data in (None, [], {"cars": "x"}, {"cars": {"a": None}}, {"version": "1"}):
+            p = lp.Protokoll(data)
+            self.assertEqual(p.to_dict()["cars"], {})
+
+    def test_400_days(self):
+        p = lp.Protokoll()
+        charges, days = p.car("sub1")
+        start = at(1, 12, 0, month=1) - timedelta(days=400)
+        for i in range(500):
+            t = start + timedelta(days=i)
+            charges.rows.append({"s": t.isoformat(timespec="minutes"), "kwh": 6.0})
+            days.rows[t.date().isoformat()] = {"o0": 1.0}
+            p.windows.rows.append({"f": t.isoformat(timespec="minutes"), "d": t.date().isoformat()})
+        now = start + timedelta(days=499)
+        p.trim(now)
+        oldest = now.date() - timedelta(days=lp.KEEP_DAYS)
+        self.assertEqual(len(charges.rows), 401)
+        self.assertGreaterEqual(min(r["s"][:10] for r in charges.rows), oldest.isoformat())
+        self.assertEqual(len(days.rows), 401)
+        self.assertEqual(len(p.windows.rows), 401)
+
+    def test_store_size_for_400_days(self):
+        """Four charges and five sun windows a day for 400 days, with every field: well under a megabyte."""
+        p = lp.Protokoll()
+        charges, days = p.car("0123456789abcdef0123456789abcdef")
+        start = at(1, 0, 0, month=1)
+        for i in range(400):
+            day = start + timedelta(days=i)
+            for k in range(4):
+                s = day + timedelta(hours=1 + 5 * k)
+                charges.rows.append({"s": s.isoformat(timespec="minutes"), "e": (s + timedelta(hours=2)).isoformat(timespec="minutes"),
+                                     "kwh": 12.3, "avg_kw": 6.2, "max_kw": 7.4, "ph": 3, "sun_kwh": 4.56, "grid_kwh": 7.74,
+                                     "sun_pct": 37, "meas_pct": 98, "gap_min": 12, "mode": "direct",
+                                     "dep": "2026-11-21T12:00+01:00", "need": 26.2, "ls": "2026-11-21T08:10+01:00",
+                                     "wb_mode": "next_trip", "trip": True, "trip_dep": "2026-11-21T12:00+01:00", "trip_kwh": 26.2})
+            days.rows[day.date().isoformat()] = {"ev": {"dep": "07:30", "src": "learned", "km": 40.0, "kwh": 6.2, "sun": 1.0},
+                                                 "mo": {"dep": "07:30", "src": "calendar", "km": 80.0, "kwh": 12.0, "sun": 0.5},
+                                                 "o0": 12345.6, "o1": 12400.1, "out": "07:32", "soc": 79}
+            for k in range(5):
+                f = day + timedelta(hours=9 + k)
+                p.windows.rows.append({"f": f.isoformat(timespec="minutes"), "t": (f + timedelta(hours=1)).isoformat(timespec="minutes"),
+                                       "plan": 5.4, "purpose": "direct", "fc": 9.1, "factor": 0.8, "deduct": 0.5, "d": f.date().isoformat(),
+                                       "ist": 0.71, "ratio": 0.13, "pv": 4.82, "house": 4.11, "house_kw": 1.03, "cov": 1.0})
+        size = len(json.dumps(p.to_dict(), separators=(",", ":")))
+        self.assertLess(size, 1_200_000)
+        self.assertGreater(size, 100_000)
+
+    def test_no_personal_names_in_the_rows(self):
+        """Rows carry times and numbers; the bug report gets only the day count (see test_fehlerbericht)."""
+        log = lp.ChargeLog()
+        r = charge(log, at(21, 11, 0), 60, 6.0, 4.0, 2.0, info={"mode": "direct"})[0]
+        for k in r:
+            self.assertRegex(k, r"^[a-z][a-z0-9_]*$")
+
+
+class MeterEntityTests(unittest.TestCase):
+    def test_wattpilot_device(self):
+        ents = [
+            {"entity_id": "sensor.wattpilot_ladeleistung", "domain": "sensor", "unit": "W"},
+            {"entity_id": "sensor.wattpilot_solar_wattpilot_pv_leistung", "domain": "sensor", "unit": "W"},
+            {"entity_id": "sensor.wattpilot_netzleistung", "domain": "sensor", "unit": "kW"},
+            {"entity_id": "sensor.wattpilot_leistung_l1", "domain": "sensor", "unit": "W"},
+            {"entity_id": "sensor.wattpilot_max_leistung", "domain": "sensor", "unit": "kW"},
+            {"entity_id": "sensor.wattpilot_phasen", "domain": "sensor", "unit": None},
+            {"entity_id": "sensor.wattpilot_energie", "domain": "sensor", "unit": "kWh"},
+            {"entity_id": "number.wattpilot_ladeleistung_grenze", "domain": "number", "unit": "kW"},
+        ]
+        self.assertEqual(lp.meter_entities(ents), {"charge": "sensor.wattpilot_ladeleistung",
+                                                   "pv": "sensor.wattpilot_solar_wattpilot_pv_leistung",
+                                                   "grid": "sensor.wattpilot_netzleistung", "phases": "sensor.wattpilot_phasen"})
+
+    def test_generic_power_as_charge(self):
+        ents = [{"entity_id": "sensor.box_power", "domain": "sensor", "unit": "W"}]
+        self.assertEqual(lp.meter_entities(ents), {"charge": "sensor.box_power"})
+        self.assertEqual(lp.meter_entities([]), {})
+        self.assertEqual(lp.meter_entities([{"entity_id": None}]), {})
+
+
+class NotSentTests(unittest.TestCase):
+    def test_the_log_is_not_in_the_sending_modules(self):
+        """No module that sends anything reads the log (anonymous data, feedback)."""
+        base = Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"
+        for name in ("flotte.py", "rueckmeldung.py"):
+            p = base / name
+            if p.exists():
+                text = p.read_text(encoding="utf-8")
+                self.assertIsNone(re.search(r"ladeprotokoll|protokoll\.", text), name)
+
+
+if __name__ == "__main__":
+    unittest.main()

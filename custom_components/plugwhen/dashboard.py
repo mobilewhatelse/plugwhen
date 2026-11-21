@@ -14,7 +14,7 @@ ENTITY_KEYS = {
     "departure": "sensor", "need_charge": "sensor", "need_range": "sensor", "target_soc": "sensor", "charge_plan": "sensor",
     "readiness": "sensor", "potential": "sensor", "week_plan": "sensor", "reserve_km": "number", "learn_km": "switch",
     "mode": "select", "would_switch": "sensor", "learning_check": "sensor", "habit": "sensor",
-    "notice_enabled": "switch", "switch_ready": "sensor",
+    "notice_enabled": "switch", "switch_ready": "sensor", "sun_share": "sensor",
     "weekly_full": "switch", "weekly_target": "number", "days_ahead": "number", "daily_cap": "number",
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
@@ -110,6 +110,12 @@ TEXT = {
         tr_km_event="aus dem Termin", tr_km_route="Strecke über Waze, hin und zurück", tr_km_route1="Strecke über Waze, einfach", tr_km_none="Kilometer unbekannt, gelernter Tag zählt",
         tr_range="Ziel bei Abfahrt", tr_why_res="Reserve", tr_why_km="Strecke + 15 %", tr_err="Kalender nicht lesbar",
         v_overview="Übersicht", v_learning="Lernen", v_details="Details", sun_h="Sonne und gelernte Werte",
+        ss_title="Sonnenanteil beim Laden", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage", ss_sun="Sonne",
+        ss_grid="Netz", ss_charges="Ladungen", ss_none="keine Messung (dafür braucht es einen Sensor für die Netzleistung, wählbar in den Einstellungen von Plugwhen)",
+        ss_win="Letztes Sonnenfenster", ss_fc="Prognose", ss_ist="gemessen", ss_log="Protokoll", ss_days="Tage",
+        ss_note="Nur zur Anzeige: die Planung bleibt wie bisher.",
+        wb_assumed="Die Wallbox rechnet mit etwa", wb_starts="und beginnt voraussichtlich", wb_few="Leistung der Wallbox: noch zu wenige Ladungen im Abfahrtsmodus",
+        wk_wallbox="Wallbox",
         rd_h="Bereit zum Schalten?", rd_trips="Fahrten gelernt", rd_cmp="Tage mit Vergleich (Lernmodus)", rd_agree="Gleich entschieden",
         rd_solar="Sonnenprognose geprüft", rd_days="Tage", rd_wd="Wochentage", rd_est="voraussichtlich ab",
         rd_ready="Bereit: Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit. Ohne evcc kann jetzt die Betriebsart „Direkt“ (Plugwhen schaltet die Wallbox) gewählt werden.",
@@ -219,6 +225,12 @@ TEXT = {
         tr_km_event="from the event", tr_km_route="route via Waze, there and back", tr_km_route1="route via Waze, one way", tr_km_none="kilometres unknown, the learned day counts",
         tr_range="target at departure", tr_why_res="reserve", tr_why_km="trip + 15 %", tr_err="calendar not readable",
         v_overview="Overview", v_learning="Learning", v_details="Details", sun_h="Sun and learned values",
+        ss_title="Sun share of charging", ss_last="Last charge", ss_week="7 days", ss_month="30 days", ss_sun="sun",
+        ss_grid="grid", ss_charges="charges", ss_none="no measurement (this needs a sensor of the grid power, to be chosen in the settings of Plugwhen)",
+        ss_win="Last sun window", ss_fc="forecast", ss_ist="measured", ss_log="Log", ss_days="days",
+        ss_note="Only shown: the planning stays as it was.",
+        wb_assumed="The wallbox plans with about", wb_starts="and is expected to start", wb_few="Power of the wallbox: too few charges in the next-trip mode yet",
+        wk_wallbox="wallbox",
         rd_h="Ready to switch?", rd_trips="Trips learned", rd_cmp="Days with a comparison (learn mode)", rd_agree="Decided the same",
         rd_solar="Solar forecast checked", rd_days="days", rd_wd="weekdays", rd_est="expected from",
         rd_ready="Ready: Plugwhen decided like reality often enough. Without evcc the mode \u201cdirect\u201d (Plugwhen switches the wallbox) can be chosen now.",
@@ -340,7 +352,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "| {{ wd[dp.weekday()] }} {{ dp.strftime('%d.%m.') }} | {{ dp.strftime('%H:%M') }} | {{ need }} | "
         "{% if d.get('window_start') %}{% set ws = d.get('window_start') | as_datetime | as_local %}{{ wd[ws.weekday()] }} {{ ws.strftime('%H:%M') }}{% else %}–{% endif %} | "
         "{% set ls = d.get('latest_start_pref') or d.get('latest_start') %}"
-        "{% if need > 0 and ls %}{% set l = ls | as_datetime | as_local %}{{ wd[l.weekday()] }} {{ l.strftime('%H:%M') }}{% else %}– @NOTNEEDED@{% endif %} | "
+        "{% if need > 0 and ls %}{% set l = ls | as_datetime | as_local %}{{ wd[l.weekday()] }} {{ l.strftime('%H:%M') }}{% else %}– @NOTNEEDED@{% endif %}"
+        # a wallbox with its own next-trip mode starts by itself: when, learned from its starts (only shown)
+        "{% if need > 0 and d.get('wallbox_start') %}{% set wbs = d.get('wallbox_start') | as_datetime | as_local %} (@WALLBOX@ {{ wbs.strftime('%H:%M') }}){% endif %} | "
         "{% if need > 0 %}@SUN@ {{ d.get('sun_direct_kwh') or 0 }} · @GRID@ {{ d.get('grid_kwh') or 0 }}"
         "{% if (d.get('precharge_kwh') or 0) > 0 %} · @PREIN@ {{ d.get('precharge_kwh') }}{% endif %}{% endif %}"
         # charging ahead with the sun in this window for a later departure (horizon.precharge, same window start)
@@ -354,7 +368,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
     for key, text in (("@TITLE@", t["wk_title"]), ("@DAY@", t["wk_day"]), ("@DEP@", t["wk_dep"]), ("@NEED@", t["wk_need"]),
                       ("@PLUG@", t["wk_plug"]), ("@LATEST@", t["wk_latest"]), ("@SUNGRID@", t["wk_sungrid"]), ("@SUN@", t["wk_sun"]),
                       ("@GRID@", t["wk_grid"]), ("@PREIN@", t["wk_pre_in"]), ("@NOTNEEDED@", t["wk_not_needed"]), ("@PRE@", t["hz_pre"]),
-                      ("@FOR@", t["hz_for"]), ("@NOTE@", t["wk_note"]), ("@NONEED@", t["wk_no_need"]), ("@NONE@", t["wk_none"])):
+                      ("@FOR@", t["hz_for"]), ("@NOTE@", t["wk_note"]), ("@NONEED@", t["wk_no_need"]), ("@NONE@", t["wk_none"]),
+                      ("@WALLBOX@", t["wk_wallbox"])):
         wk_tpl = wk_tpl.replace(key, text)
     hb_id = ids["habit"]
     habit_line = (
@@ -432,6 +447,34 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         + "{% if a.estimate %} " + t["rd_est"] + " **{{ (a.estimate | as_datetime).strftime('%d.%m.') }}**.{% elif cd and cd.ok %} "
         + t["rd_low"] + "{% endif %}{% endif %}"
     )
+    # the power a next-trip wallbox plans with and its expected start (charge_plan.wallbox_start, only shown, 0.10.2)
+    wb_note = (
+        "{% set ws = state_attr('" + ids["charge_plan"] + "', 'wallbox_start') %}"
+        "{% if ws and ws.get('assumed_kw') %}{% set es = ws.get('expected_start') %}"
+        " " + t["wb_assumed"] + " {{ ws.get('assumed_kw') }} kW"
+        "{% if es %} " + t["wb_starts"] + " {{ (es | as_datetime | as_local).strftime('%H:%M') }}{% endif %}."
+        "{% elif ws %} " + t["wb_few"] + " ({{ ws.get('charges') or 0 }}/{{ ws.get('needed') or 0 }}).{% endif %}"
+    )
+    # sun share of charging: shown only once there is something (show_empty False); without a grid power sensor 'no measurement'
+    ss_md = ""
+    if ids.get("sun_share"):
+        ss_md = (
+            "{% set a = " + _attrs(ids["sun_share"]) + " %}{% set st = a.get('status') %}"
+            "{% if st == 'ok' %}{% set l = a.get('last') or {} %}{% set w = a.get('week') or {} %}{% set m = a.get('month') or {} %}"
+            "**" + t["ss_title"] + "**\n\n| | kWh | " + t["ss_sun"] + " | " + t["ss_grid"] + " | % |\n|---|---:|---:|---:|---:|\n"
+            "{% if l.get('s') %}| " + t["ss_last"] + " {{ (l.get('s') | as_datetime | as_local).strftime('%d.%m.') }} | {{ l.get('kwh') }} | "
+            "{{ l.get('sun_kwh') }} | {{ l.get('grid_kwh') }} | {{ l.get('sun_pct') }} |\n{% endif %}"
+            "| " + t["ss_week"] + " ({{ w.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ w.get('kwh') or 0 }} | {{ w.get('sun_kwh') or 0 }} | "
+            "{{ w.get('grid_kwh') or 0 }} | {{ w.get('sun_pct') if w.get('sun_pct') is not none else '–' }} |\n"
+            "| " + t["ss_month"] + " ({{ m.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ m.get('kwh') or 0 }} | {{ m.get('sun_kwh') or 0 }} | "
+            "{{ m.get('grid_kwh') or 0 }} | {{ m.get('sun_pct') if m.get('sun_pct') is not none else '–' }} |\n"
+            "{% set win = (a.get('windows') or []) | first %}{% if win and win.get('f') and win.get('ist') is not none %}"
+            "{% set wf = win.get('f') | as_datetime | as_local %}{% set wt = (win.get('t') or win.get('f')) | as_datetime | as_local %}"
+            "\n**" + t["ss_win"] + "** {{ wf.strftime('%d.%m. %H:%M') }}–{{ wt.strftime('%H:%M') }}: " + t["ss_fc"]
+            + " {{ win.get('plan') }} kWh, " + t["ss_ist"] + " {{ win.get('ist') }} kWh{% if win.get('ratio') is not none %} ({{ win.get('ratio') }}){% endif %}\n"
+            "{% endif %}\n_" + t["ss_note"] + " " + t["ss_log"] + ": {{ a.get('log_days') or 0 }} " + t["ss_days"] + "._"
+            "{% elif st == 'no_measurement' %}**" + t["ss_title"] + ":** " + t["ss_none"] + "{% endif %}"
+        )
     head = (lambda h: f"{name} · {h}") if multi else (lambda h: h)
     overview = [
         {"type": "grid", "cards": [   # what matters now: ready for the next departure?
@@ -442,7 +485,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "markdown", "content": status},
             {"type": "heading", "heading": head(t["plan_h"]), "icon": "mdi:calendar-clock"},
             {"type": "markdown", "content": _chart(ids["charge_plan"])
-             + "{% if state_attr('" + ids["charge_plan"] + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + "_{% endif %}"},
+             + "{% if state_attr('" + ids["charge_plan"] + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}"},
             {"type": "heading", "heading": head(t["rd_h"]), "icon": "mdi:clipboard-check-outline"},
             {"type": "tile", "entity": ids["switch_ready"], "name": t["rd_h"]},
             {"type": "markdown", "content": rd},
@@ -513,6 +556,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "heading", "heading": head(t["sun_h"]), "icon": "mdi:white-balance-sunny"},
             {"type": "markdown", "content": _chart(ids["charge_plan"], "sun_chart")},
             {"type": "markdown", "content": calib_line},
+            *([{"type": "markdown", "content": ss_md, "show_empty": False}] if ss_md else []),
         ]},
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["src_h"]), "icon": "mdi:source-branch"},

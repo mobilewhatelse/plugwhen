@@ -148,6 +148,8 @@
           "use_solar_forecast": "Solarprognose des Energie-Dashboards nutzen",
           "solar_deduct_kw": "Abzug von der Solarprognose",
           "grid_energy_entity": "Energiezähler Netzbezug",
+          "pv_power_entity": "PV-Leistung",
+          "grid_power_entity": "Netzleistung",
           "price_low": "Leistungspreis je kW und Jahr",
           "price_high": "Leistungspreis über der Schwelle",
           "price_threshold": "Schwelle",
@@ -166,6 +168,8 @@
           "use_solar_forecast": "Zuerst mit dem erwarteten Sonnenüberschuss laden, den Rest verteilen. Nutzt die Solarprognose des Energie-Dashboards.",
           "solar_deduct_kw": "kW, die zuerst von der Solarprognose abgehen, für Haus und Hausakku. Leer: aus der nächtlichen Grundlast des Bezugszählers gelernt (bis dahin 0,5 kW).",
           "grid_energy_entity": "Für den Potenzialrechner: der Bezugszähler (Wh oder kWh, mit Langzeitstatistik). Wird vom Viertelstunden-Wächter übernommen, wenn er gewählt ist.",
+          "pv_power_entity": "Optional, für den Sonnenanteil beim Laden: die PV-Leistung (W oder kW). Leer: wird am Gerät der Wallbox gesucht (z. B. PV-Leistung des Wattpilot).",
+          "grid_power_entity": "Optional, für den Sonnenanteil beim Laden: die Netzleistung (W oder kW, Bezug positiv, Einspeisung negativ). Leer: vom Gerät der Wallbox, sonst vom Wächter.",
           "price_low": "Für den Potenzialrechner, in Ihrer Währung je kW und Jahr (bis zur Schwelle). Leer: vom Wächter übernommen, sonst werden nur kW gezeigt.",
           "price_high": "Preis je kW und Jahr über der Schwelle. Leer: derselbe Preis.",
           "price_threshold": "kW, ab denen der höhere Preis gilt. 0 = ein Preis.",
@@ -375,6 +379,9 @@
           "not_reachable": "Nicht erreichbar",
           "unknown": "Unbekannt"
         }
+      },
+      "sun_share": {
+        "name": "Sonnenanteil Laden"
       },
       "switch_ready": {
         "name": "Bereit zum Schalten",

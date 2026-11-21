@@ -186,6 +186,15 @@ def windows_text(plan: dict[str, Any] | None, now: datetime, limit: int = 4) -> 
     return head + ("; " + "; ".join(out) if out else "; keine Fenster")
 
 
+def log_days_text(days: Any) -> str:
+    """The local charging and forecast log in the report: only the number of days ('87 Tage'), never a row of it."""
+    try:
+        n = max(0, int(days))
+    except (TypeError, ValueError):
+        n = 0
+    return f"{n} Tage"
+
+
 def ago(t: Any) -> str:
     """A log line's time (seconds since the epoch) as 'vor 2.0 h'; anything else is masked."""
     if isinstance(t, (int, float)):

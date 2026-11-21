@@ -26,6 +26,8 @@ O_DIRECT_EARLY = "direct_early"            # offer the mode "direct" before the 
 O_ROUTE_WAZE = "route_waze"                # kilometres of calendar trips from the Waze travel time integration (sends home and destination to Waze)
 O_EVCC_PASSWORD = "evcc_password"          # optional: only if evcc asks for one
 O_GRID_ENERGY = "grid_energy_entity"       # grid import energy counter (for the potential calculator); taken from the guard if chosen
+O_PV_POWER = "pv_power_entity"             # optional: PV power (W/kW) for the sun share of charging; empty = found on the wallbox's device
+O_GRID_POWER = "grid_power_entity"         # optional: grid power (W/kW, import positive); empty = the wallbox's device, else the guard's
 O_PRICE_LOW = "price_low"                  # demand charge per kW and year (up to the threshold); taken from the guard if empty
 O_PRICE_HIGH = "price_high"                # ... above the threshold
 O_PRICE_THRESHOLD = "price_threshold"      # kW, 0 = one price
