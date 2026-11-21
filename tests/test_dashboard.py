@@ -397,7 +397,7 @@ class WallboxStartTests(unittest.TestCase):
 
 
 class SunShareCardTests(unittest.TestCase):
-    """0.10.2: the card 'Sun share of charging' in the details (tab Details, section sun): only with data, strictly rendered."""
+    """0.10.2: the card 'Sun share of charging' in the details (tab Details, section sun): always visible, strictly rendered."""
 
     OK = {"status": "ok", "can_measure": True, "charges": 3, "log_days": 12,
           "last": {"s": "2026-11-21T10:00:00+01:00", "e": "2026-11-21T12:00:00+01:00", "kwh": 4.0, "sun_kwh": 1.0, "grid_kwh": 3.0, "sun_pct": 25},
@@ -412,14 +412,50 @@ class SunShareCardTests(unittest.TestCase):
         found = [c for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown" and "car_sun_share" in c.get("content", "")]
         return found
 
-    def test_one_card_in_the_details_that_hides_when_empty(self):
+    def test_one_card_in_the_details_that_stays_visible(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
         details = json.dumps(views[2])
         self.assertIn("car_sun_share", details)
         self.assertNotIn("car_sun_share", json.dumps(views[0]))
         cards = self._card("de")
         self.assertEqual(len(cards), 1)
-        self.assertIs(cards[0]["show_empty"], False)
+        self.assertIsNot(cards[0].get("show_empty"), False)
+
+    @staticmethod
+    def _render_missing(content):
+        """The sensor does not exist (yet): `states.sensor.x` is None."""
+        import jinja2
+
+        class States:
+            def __call__(self, eid):
+                return "unknown"
+
+            def __getattr__(self, domain):
+                return type("D", (), {"__getattr__": lambda self, name: None})()
+
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        return env.from_string(content).render(states=States(), state_attr=lambda e, a: None)
+
+    def test_lines_without_data(self):
+        """0.10.2: no charge yet and no measurement each show a short line instead of an empty (hidden) card."""
+        texts = {"de": ("**Sonnenanteil beim Laden:** Noch keine Ladung gemessen. Der Sonnenanteil erscheint nach der nächsten Ladung.",
+                        "**Sonnenanteil beim Laden:** keine Messung, es fehlt die PV- oder die Netzleistung. Einstellbar in den "
+                        "Einstellungen von Plugwhen unter „PV-Leistung“ und „Netzleistung“."),
+                 "en": ("**Sun share of charging:** No charge measured yet. The sun share appears after the next charge.",
+                        "**Sun share of charging:** no measurement, the PV or the grid power is missing. To be set in the settings "
+                        "of Plugwhen under “PV power” and “Grid power”.")}
+        for lang, (wait, none) in texts.items():
+            content = self._card(lang)[0]["content"]
+            render = WeekPreviewTests._render
+            self.assertEqual(render(content, {"status": "no_data", "can_measure": True}, "unknown"), wait)
+            self.assertEqual(render(content, {"status": "no_data", "can_measure": None}, "unknown"), wait)
+            for attrs in ({}, {"restored": True}, {"status": "no_data"}):
+                self.assertEqual(render(content, attrs, "unknown"), wait, attrs)
+            self.assertEqual(render(content, {"status": "no_measurement", "can_measure": False}, "unknown"), none)
+            self.assertEqual(render(content, {"status": "no_measurement", "can_measure": True, "charges": 2}, "unknown"), none)
+            self.assertEqual(render(content, {"status": "no_data", "can_measure": False}, "unknown"), none)
+            self.assertEqual(self._render_missing(content), "")
+            self.assertEqual(render(content, {"status": "no_data", "can_measure": True}, "unavailable"), "")
 
     def test_render(self):
         for lang, title, none in (("de", "Sonnenanteil beim Laden", "keine Messung"), ("en", "Sun share of charging", "no measurement")):
@@ -433,8 +469,6 @@ class SunShareCardTests(unittest.TestCase):
             self.assertIn("0.71 kWh (0.13)", ok)
             self.assertIn("12", ok)
             self.assertIn(none, WeekPreviewTests._render(content, {"status": "no_measurement"}, "unknown"))
-            for attrs in ({"status": "no_data"}, {}, {"restored": True}):
-                self.assertEqual(WeekPreviewTests._render(content, attrs, "unknown"), "", attrs)
             self.assertEqual(WeekPreviewTests._render(content, self.OK, "unavailable"), "")
             # an older or partial state: no error
             partial = {"status": "ok", "last": None, "week": None, "month": {}, "windows": [{"f": None}]}

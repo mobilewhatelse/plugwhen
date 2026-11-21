@@ -111,7 +111,9 @@ TEXT = {
         tr_range="Ziel bei Abfahrt", tr_why_res="Reserve", tr_why_km="Strecke + 15 %", tr_err="Kalender nicht lesbar",
         v_overview="Übersicht", v_learning="Lernen", v_details="Details", sun_h="Sonne und gelernte Werte",
         ss_title="Sonnenanteil beim Laden", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage", ss_sun="Sonne",
-        ss_grid="Netz", ss_charges="Ladungen", ss_none="keine Messung (dafür braucht es einen Sensor für die Netzleistung, wählbar in den Einstellungen von Plugwhen)",
+        ss_grid="Netz", ss_charges="Ladungen",
+        ss_none="keine Messung, es fehlt die PV- oder die Netzleistung. Einstellbar in den Einstellungen von Plugwhen unter „PV-Leistung“ und „Netzleistung“.",
+        ss_wait="Noch keine Ladung gemessen. Der Sonnenanteil erscheint nach der nächsten Ladung.",
         ss_win="Letztes Sonnenfenster", ss_fc="Prognose", ss_ist="gemessen", ss_log="Protokoll", ss_days="Tage",
         ss_note="Nur zur Anzeige: die Planung bleibt wie bisher.",
         wb_assumed="Die Wallbox rechnet mit etwa", wb_starts="und beginnt voraussichtlich", wb_few="Leistung der Wallbox: noch zu wenige Ladungen im Abfahrtsmodus",
@@ -226,7 +228,9 @@ TEXT = {
         tr_range="target at departure", tr_why_res="reserve", tr_why_km="trip + 15 %", tr_err="calendar not readable",
         v_overview="Overview", v_learning="Learning", v_details="Details", sun_h="Sun and learned values",
         ss_title="Sun share of charging", ss_last="Last charge", ss_week="7 days", ss_month="30 days", ss_sun="sun",
-        ss_grid="grid", ss_charges="charges", ss_none="no measurement (this needs a sensor of the grid power, to be chosen in the settings of Plugwhen)",
+        ss_grid="grid", ss_charges="charges",
+        ss_none="no measurement, the PV or the grid power is missing. To be set in the settings of Plugwhen under “PV power” and “Grid power”.",
+        ss_wait="No charge measured yet. The sun share appears after the next charge.",
         ss_win="Last sun window", ss_fc="forecast", ss_ist="measured", ss_log="Log", ss_days="days",
         ss_note="Only shown: the planning stays as it was.",
         wb_assumed="The wallbox plans with about", wb_starts="and is expected to start", wb_few="Power of the wallbox: too few charges in the next-trip mode yet",
@@ -455,7 +459,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% if es %} " + t["wb_starts"] + " {{ (es | as_datetime | as_local).strftime('%H:%M') }}{% endif %}."
         "{% elif ws %} " + t["wb_few"] + " ({{ ws.get('charges') or 0 }}/{{ ws.get('needed') or 0 }}).{% endif %}"
     )
-    # sun share of charging: shown only once there is something (show_empty False); without a grid power sensor 'no measurement'
+    # sun share of charging: always visible once the sensor exists (0.10.2, the user did not find it while it hid without data);
+    # no charge yet: a short line; without a PV or grid power sensor: 'no measurement' and where to set it
     ss_md = ""
     if ids.get("sun_share"):
         ss_md = (
@@ -473,7 +478,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             "\n**" + t["ss_win"] + "** {{ wf.strftime('%d.%m. %H:%M') }}–{{ wt.strftime('%H:%M') }}: " + t["ss_fc"]
             + " {{ win.get('plan') }} kWh, " + t["ss_ist"] + " {{ win.get('ist') }} kWh{% if win.get('ratio') is not none %} ({{ win.get('ratio') }}){% endif %}\n"
             "{% endif %}\n_" + t["ss_note"] + " " + t["ss_log"] + ": {{ a.get('log_days') or 0 }} " + t["ss_days"] + "._"
-            "{% elif st == 'no_measurement' %}**" + t["ss_title"] + ":** " + t["ss_none"] + "{% endif %}"
+            "{% elif st == 'no_measurement' or a.get('can_measure') == false %}**" + t["ss_title"] + ":** " + t["ss_none"]
+            + "{% else %}**" + t["ss_title"] + ":** " + t["ss_wait"] + "{% endif %}"
         )
     head = (lambda h: f"{name} · {h}") if multi else (lambda h: h)
     overview = [
@@ -556,7 +562,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "heading", "heading": head(t["sun_h"]), "icon": "mdi:white-balance-sunny"},
             {"type": "markdown", "content": _chart(ids["charge_plan"], "sun_chart")},
             {"type": "markdown", "content": calib_line},
-            *([{"type": "markdown", "content": ss_md, "show_empty": False}] if ss_md else []),
+            *([{"type": "markdown", "content": ss_md, "show_empty": True}] if ss_md else []),
         ]},
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["src_h"]), "icon": "mdi:source-branch"},
