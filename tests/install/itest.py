@@ -219,7 +219,7 @@ def main():
 
     time.sleep(15)
     ents = states_like("testauto")
-    log(len(ents) == 27, "entities of the vehicle exist (27 with 'ready to switch', the weekly full charge, its seven day switches and the two settings of charging for several days)",
+    log(len(ents) == 28, "entities of the vehicle exist (28 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days and the sun share of charging)",
         f"{len(ents)}: " + ", ".join(sorted(e["entity_id"].split(".")[1] for e in ents)))
     wf = find("switch", "once_a_week_full")
     wt = find("number", "target_of_the_weekly")
