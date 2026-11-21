@@ -5,7 +5,7 @@
 A Home Assistant integration that works out **when your electric car should charge**, so it is ready when you
 leave, with as little grid power as possible and without a load peak.
 
-> **Deutsch:** [docs/ANLEITUNG.md](docs/ANLEITUNG.md) · **Full manual (English):** [docs/MANUAL.md](docs/MANUAL.md)
+> **Deutsch:** [docs/ANLEITUNG.md](docs/ANLEITUNG.md) · **Full manual (English):** [docs/MANUAL.md](docs/MANUAL.md) · **Compatibility / Kompatibilität:** [English](docs/COMPATIBILITY.md) · [Deutsch](docs/KOMPATIBILITAET.md)
 
 ## What is this for?
 
