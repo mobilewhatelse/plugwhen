@@ -11,6 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
+from . import applied
 from .const import DOMAIN, PLATFORMS, POTENTIAL_DAYS
 from .coordinator import Plugwhen
 
@@ -156,7 +157,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: PlugwhenEntry) -> bool:
 
 async def _reload(hass: HomeAssistant, entry: PlugwhenEntry) -> None:
     plug = getattr(entry, "runtime_data", None)
-    if plug is not None and plug.quiet_updates > 0:   # a number on the dashboard wrote the car's settings: already applied
-        plug.quiet_updates -= 1
+    # only reload for something the running Plugwhen does not use yet: a number on the dashboard wrote and applied a car's
+    # setting itself (compared, not counted: a call that never comes swallows no later change)
+    if plug is not None and not applied.needs_reload(getattr(plug, "applied_settings", None), entry):
         return
     await hass.config_entries.async_reload(entry.entry_id)

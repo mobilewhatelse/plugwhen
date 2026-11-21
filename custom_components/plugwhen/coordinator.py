@@ -27,7 +27,7 @@ from .const import (
 )
 from dataclasses import replace
 
-from . import direct_stats, fehlerbericht as fb, flotte
+from . import applied, direct_stats, fehlerbericht as fb, flotte
 from . import ladeprotokoll as lp
 from . import rueckmeldung as rm
 
@@ -170,7 +170,9 @@ class Plugwhen:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.quiet_updates = 0   # settings written by a number entity: the next update listener call reloads nothing
+        # the settings this Plugwhen uses: the update listener reloads only for something else (applied.py; a number on the
+        # dashboard notes what it applied itself)
+        self.applied_settings = applied.snapshot(entry)
         self.signal = f"{DOMAIN}_{entry.entry_id}_update"
         self.share_usage = bool(entry.options.get("share_usage"))   # voluntary anonymous usage statistics (default off, rueckmeldung.py)
         self.feedback_text = ""

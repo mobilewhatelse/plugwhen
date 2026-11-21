@@ -8,7 +8,7 @@ from homeassistant.const import PERCENTAGE, UnitOfLength
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import PlugwhenEntry
+from . import PlugwhenEntry, applied
 from . import vollladen as vl
 from . import voraus
 from .const import V_DAILY_CAP, V_DAYS_AHEAD
@@ -95,9 +95,9 @@ class _CarSetting(PlugwhenEntity, NumberEntity):
         entry = self.plug.entry
         sub = entry.subentries.get(self.vehicle.sub_id)
         if sub is not None and sub.data.get(self._cfg_key) != value:
-            self.plug.quiet_updates += 1      # the update listener would reload the whole integration for one number
-            if not self.hass.config_entries.async_update_subentry(entry, sub, data={**sub.data, self._cfg_key: value}):
-                self.plug.quiet_updates -= 1
+            # applied here: the update listener compares and does not reload the whole integration for one number
+            applied.note(self.plug.applied_settings, self.vehicle.sub_id, self._cfg_key, value)
+            self.hass.config_entries.async_update_subentry(entry, sub, data={**sub.data, self._cfg_key: value})
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 
