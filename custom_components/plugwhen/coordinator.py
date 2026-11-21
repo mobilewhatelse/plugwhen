@@ -38,7 +38,8 @@ from .direct import detect as detect_wallbox, in_grid_window, next_action, trip_
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
 from .freshness import soc_is_stale
-from .calibrate import QuarterAddModel, SolarAccuracy, base_load_from_hourly, efficiency_from_records, quarter_add_samples
+from .calibrate import (QuarterAddModel, SolarAccuracy, base_load_from_hourly, day_load_from_windows, efficiency_from_records,
+                        quarter_add_samples, solar_deduct)
 from .habit import charging_habit
 from .history import records_from_hourly, to_km, to_kwh
 from .insight import learning_check
@@ -529,8 +530,8 @@ class Plugwhen:
             windows = None
             if forecast:
                 windows = next((x.horizon.get("sun_windows") for x in self.vehicles.values() if x.horizon), None) or []
-            # Measured for the display and the review only: the planning still uses the daily factor (solar_factor) and the
-            # deduction (solar_deduct_kw) and does NOT learn from these windows yet.
+            # The planning learns only the house load in the day from these windows (solar_deduct_kw); the forecast against the
+            # surplus is for the display and the review, the daily factor (solar_factor) does not learn from them.
             done = proto.windows.step(now, windows, total, pv, grid, self._raw_solar_kwh,
                                       {"factor": self.solar_factor(), "deduct": round(self.solar_deduct_kw(), 2)})
             busy = busy or bool(done) or bool(proto.windows.active) or bool(proto.windows.pending)
@@ -1914,17 +1915,38 @@ class Plugwhen:
 
         return add
 
+    def _day_load(self) -> tuple[float | None, int]:
+        """The house load in the day from the measured sun windows of the local log (kW, windows), cached until a window is added
+        or the day changes. The log lives in its own store, so the value is back right after a restart."""
+        proto = getattr(self, "protokoll", None)
+        rows = proto.windows.rows if proto is not None else []
+        today = dt_util.now().date()
+        key = (len(rows), rows[-1].get("t") if rows else None, today)
+        cached = getattr(self, "_day_load_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        value = day_load_from_windows(rows, today)
+        self._day_load_cache = (key, value)
+        return value
+
     def solar_deduct_kw(self) -> float:
-        """What the house takes off the solar forecast first: the setting if given, else the learned night-time base load, else the default."""
-        explicit = self.entry.options.get(O_SOLAR_DEDUCT)
-        if explicit not in (None, ""):
-            return float(explicit)
-        return float(self._calib.get("base_load_kw") or DEFAULT_SOLAR_DEDUCT)
+        """What the house (and a home battery) takes off the solar forecast first. The setting if given. Else learned from the house
+        load in the day (PV + grid - wallbox in the measured sun windows, `calibrate.day_load_from_windows`), from 3 windows on and
+        softly blended with the old value. The old value - the learned night-time base load, else the default 0.5 kW - stays
+        while there are too few windows. (Until 0.10.1 only the night-time base load was used: the lowest net import of the night
+        is no house load in the day and was far too small, 0.27 against about 1 kW on 21.11.2026.)"""
+        return solar_deduct(self.entry.options.get(O_SOLAR_DEDUCT), self._calib.get("base_load_kw"), self._day_load(),
+                            DEFAULT_SOLAR_DEDUCT)[0]
 
     def solar_deduct_source(self) -> str:
-        if self.entry.options.get(O_SOLAR_DEDUCT) not in (None, ""):
-            return "setting"
-        return "learned" if self._calib.get("base_load_kw") else "default"
+        """setting, learned_day (house load in the day), learned (night-time base load) or default."""
+        return solar_deduct(self.entry.options.get(O_SOLAR_DEDUCT), self._calib.get("base_load_kw"), self._day_load(),
+                            DEFAULT_SOLAR_DEDUCT)[1]
+
+    def solar_deduct_info(self) -> dict[str, Any]:
+        """For the sensor: the night value, the day value and on how many sun windows it rests."""
+        day_kw, n = self._day_load()
+        return {"solar_deduct_night_kw": self._calib.get("base_load_kw"), "solar_deduct_day_kw": day_kw, "solar_deduct_windows": n}
 
     def solar_factor(self) -> float | None:
         return self._solar_acc.factor()

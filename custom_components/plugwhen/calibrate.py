@@ -7,8 +7,13 @@ Every number here has a default that works everywhere and an override in the set
   loaded hours several. The hours are collected for good (the recorder keeps 5-minute values for about ten days).
 * (older) `quarter_add_kw`: how far the highest quarter hour of an hour lies above the hour's mean. From the 5-minute means of the
   grid import (short-term statistics, about 10 days). Used by the potential calculator instead of a fixed 0.7 kW.
-* `base_load_kw`: the night-time base load of the house (median of the hours 1 to 5). Taken off the solar forecast instead of a
-  fixed 0.5 kW: what the house itself uses before the car can have the surplus.
+* `base_load_kw`: the night-time base load of the house (median of the hours 1 to 5). Until 0.10.1 it was taken off the solar
+  forecast. It is the lowest net import of the night, not the house load in the day (21.11.2026: learned 0.27 kW, about 1 kW
+  measured from 9 to 12): it is only the fallback now.
+* `day_load_from_windows`: the house load in the day (PV + grid - wallbox, a home battery included), the median of the sun
+  windows measured in the local log (`ladeprotokoll.WindowLog`) of the last 14 days, from 3 windows on. `blend_deduct` moves
+  softly from the old value (night base load or default) to it: the more windows, the more it counts (all from 6 on). This is
+  what is taken off the solar forecast first.
 * `efficiency`: the share of the wallbox energy that reaches the battery, from days with home charging only (state of charge
   rise times capacity divided by the wallbox energy).
 * `SolarAccuracy`: how good the solar forecast is in this place: per day the predicted energy against the measured one, the
@@ -72,6 +77,77 @@ def base_load_from_hourly(hourly_kwh: dict[datetime, float]) -> float | None:
     if len(days) < MIN_DAYS_BASE:
         return None
     return round(min(3.0, max(0.1, median(days))), 2)
+
+
+DAY_LOAD_DAYS = 14               # sun windows of the last days that count for the house load in the day
+MIN_WINDOWS_DAY_LOAD = 3         # fewer measured windows: the old value stays
+FULL_WINDOWS_DAY_LOAD = 6        # from this many windows on the day value counts alone (in between: a soft transition)
+MIN_WINDOW_MINUTES = 30          # shorter windows say little
+MIN_WINDOW_COVER = 0.5           # at least half of the window measured
+DAY_LOAD_RANGE = (0.1, 3.0)      # kW
+
+
+def _iso_dt(value: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def day_load_from_windows(rows: list[dict[str, Any]], today: date) -> tuple[float | None, int]:
+    """(house load in the day in kW, number of windows it rests on) from the measured sun windows of the local log: rows with
+    `house_kw`, at least `MIN_WINDOW_MINUTES` long, at least half measured (`hcov`, older rows `cov`), of the last
+    `DAY_LOAD_DAYS` days. The median, limited to `DAY_LOAD_RANGE`; None below `MIN_WINDOWS_DAY_LOAD` windows."""
+    vals: list[float] = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        try:
+            kw = float(r.get("house_kw"))
+        except (TypeError, ValueError):
+            continue
+        if kw != kw or kw < 0:   # NaN or nonsense
+            continue
+        a, b = _iso_dt(r.get("f")), _iso_dt(r.get("t"))
+        if a is None or b is None or (b - a).total_seconds() < MIN_WINDOW_MINUTES * 60:
+            continue
+        if not 0 <= (today - a.date()).days < DAY_LOAD_DAYS:
+            continue
+        cover = r.get("hcov", r.get("cov"))
+        try:
+            if cover is None or float(cover) < MIN_WINDOW_COVER:
+                continue
+        except (TypeError, ValueError):
+            continue
+        vals.append(kw)
+    if len(vals) < MIN_WINDOWS_DAY_LOAD:
+        return None, len(vals)
+    lo, hi = DAY_LOAD_RANGE
+    return round(min(hi, max(lo, median(vals))), 2), len(vals)
+
+
+def blend_deduct(old_kw: float, day_kw: float | None, windows: int) -> float:
+    """The deduction from the solar forecast: from the old value (night base load or default) softly to the house load in the day.
+    Weight windows / `FULL_WINDOWS_DAY_LOAD` (at most 1); without a day value the old value."""
+    if day_kw is None or windows < MIN_WINDOWS_DAY_LOAD:
+        return round(old_kw, 2)
+    w = min(1.0, windows / FULL_WINDOWS_DAY_LOAD)
+    return round(old_kw + (day_kw - old_kw) * w, 2)
+
+
+def solar_deduct(option: Any, night_kw: float | None, day: tuple[float | None, int], default: float) -> tuple[float, str]:
+    """(deduction in kW, source). The user's setting comes first ("setting"); else the house load in the day blended with the old
+    value ("learned_day"); else the night-time base load ("learned"); else the default ("default")."""
+    if option not in (None, ""):
+        try:
+            return float(option), "setting"
+        except (TypeError, ValueError):
+            pass
+    old = float(night_kw) if night_kw else float(default)
+    day_kw, n = day
+    if day_kw is not None and n >= MIN_WINDOWS_DAY_LOAD:
+        return blend_deduct(old, day_kw, n), "learned_day"
+    return old, ("learned" if night_kw else "default")
 
 
 def efficiency_from_records(records: list[DayRecord]) -> float | None:

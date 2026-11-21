@@ -45,7 +45,7 @@ TEXT = {
         lc_note="Geprüft wird Tag für Tag an Ihrem eigenen Verlauf, wobei an jedem Tag nur die Tage davor bekannt sind.",
         shadow_chart_h="Plan gegen Wirklichkeit",
         cal_sun="Sonne", cal_factor="Prognose ×", cal_learned="bei Ihnen gelernt", cal_unchecked="Prognose noch ungeprüft",
-        cal_deduct="Abzug fürs Haus", cal_src_learned="gelernt", cal_src_setting="eingestellt", cal_src_default="Vorgabe",
+        cal_deduct="Abzug fürs Haus", cal_src_learned="gelernt", cal_src_day="gelernt aus Tageswerten", cal_src_night="gelernt aus der Nacht", cal_src_setting="eingestellt", cal_src_default="Vorgabe",
         cal_loss="Ladeverluste", cal_floor="verteilt ab",
         hb_h="Wann laden Sie?", hb_tile="Nachts geladen", hb_a="Nachts (20–7 Uhr) wurden", hb_b="Prozent der Energie geladen, tagsüber (9–17 Uhr)",
         hb_c="Prozent, am Wochenende", hb_d="Prozent. Mo bis Fr nachts:", hb_few="Noch zu wenig Daten für die Ladegewohnheit (28 Tage nötig).",
@@ -162,7 +162,7 @@ TEXT = {
         lc_note="It is checked day by day against your own history, and on each day only the days before it are known.",
         shadow_chart_h="Plan against reality",
         cal_sun="Sun", cal_factor="forecast ×", cal_learned="learned here", cal_unchecked="forecast not checked yet",
-        cal_deduct="deduction for the house", cal_src_learned="learned", cal_src_setting="setting", cal_src_default="default",
+        cal_deduct="deduction for the house", cal_src_learned="learned", cal_src_day="learned from the day", cal_src_night="learned from the night", cal_src_setting="setting", cal_src_default="default",
         cal_loss="charging losses", cal_floor="spread from",
         hb_h="When do you charge?", hb_tile="Charged at night", hb_a="At night (20 to 7 h)", hb_b="percent of the energy were charged, during the day (9 to 17 h)",
         hb_c="percent, at the weekend", hb_d="percent. Mon to Fri at night:", hb_few="Too little data for the charging habit yet (28 days needed).",
@@ -322,7 +322,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% set a = " + _attrs(ids["charge_plan"]) + " %}{% set n = " + need + " %}"
         "{% if a.get('solar_deduct_kw') is not none %}"
         f"{t['cal_sun']}: {{% if a.get('solar_factor') %}}{t['cal_factor']} {{{{ a.get('solar_factor') }}}} ({t['cal_learned']}){{% else %}}{t['cal_unchecked']}{{% endif %}} · "
-        f"{t['cal_deduct']} {{{{ a.get('solar_deduct_kw') }}}} kW ({{{{ {{'learned': '{t['cal_src_learned']}', 'setting': '{t['cal_src_setting']}', 'default': '{t['cal_src_default']}'}}.get(a.get('solar_deduct_source'), '') }}}}) · "
+        f"{t['cal_deduct']} {{{{ a.get('solar_deduct_kw') }}}} kW ({{{{ {{'learned_day': '{t['cal_src_day']}', 'learned': '{t['cal_src_night']}', 'setting': '{t['cal_src_setting']}', 'default': '{t['cal_src_default']}'}}.get(a.get('solar_deduct_source'), '') }}}}) · "
         f"{t['cal_loss']} {{{{ ((1 - (n.get('efficiency') or 0.89)) * 100) | round(0) | int }}}} % ({{{{ '{t['cal_src_learned']}' if n.get('efficiency_learned') else '{t['cal_src_default']}' }}}})"
         f"{{% if a.get('spread_floor_kw') %}} · {t['cal_floor']} {{{{ a.get('spread_floor_kw') }}}} kW{{% endif %}}{{% endif %}}"
     )

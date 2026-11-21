@@ -166,7 +166,7 @@
           "outdoor_temp_entity": "Optional. With an outdoor temperature Plugwhen plans a cold morning with more energy. Empty: taken from the Wächter.",
           "weather_entity": "Optional: the temperature expected at departure. Empty: taken from the Wächter.",
           "use_solar_forecast": "Charge with the expected solar surplus first, spread the rest. Uses the solar forecast of the Energy dashboard.",
-          "solar_deduct_kw": "kW taken off the solar forecast first, for what the house and a home battery use. Empty: learned from the night-time base load of the grid import counter (default 0.5 kW until then).",
+          "solar_deduct_kw": "kW taken off the solar forecast first, for what the house and a home battery use. Empty: learned from the house load in the day measured in the sun windows (from 3 windows on), until then from the night-time base load of the grid import counter (else 0.5 kW).",
           "grid_energy_entity": "For the potential calculator: the meter's import counter (Wh or kWh, with long-term statistics). Taken from the quarter-hour peak guard if it is chosen.",
           "pv_power_entity": "Optional, for the sun share of charging: the PV power (W or kW). Empty: found on the wallbox's device (e.g. Wattpilot PV power).",
           "grid_power_entity": "Optional, for the sun share of charging: the grid power (W or kW, import positive, export negative). Empty: the wallbox's device, otherwise the peak guard's.",

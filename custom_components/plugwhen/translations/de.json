@@ -166,7 +166,7 @@
           "outdoor_temp_entity": "Optional. Mit einer Außentemperatur plant Plugwhen einen kalten Morgen mit mehr Energie. Leer: vom Wächter übernommen.",
           "weather_entity": "Optional: die Temperatur, die zur Abfahrt erwartet wird. Leer: vom Wächter übernommen.",
           "use_solar_forecast": "Zuerst mit dem erwarteten Sonnenüberschuss laden, den Rest verteilen. Nutzt die Solarprognose des Energie-Dashboards.",
-          "solar_deduct_kw": "kW, die zuerst von der Solarprognose abgehen, für Haus und Hausakku. Leer: aus der nächtlichen Grundlast des Bezugszählers gelernt (bis dahin 0,5 kW).",
+          "solar_deduct_kw": "kW, die zuerst von der Solarprognose abgehen, für Haus und Hausakku. Leer: aus der in den Sonnenfenstern gemessenen Hauslast am Tag gelernt (ab 3 Fenstern), bis dahin aus der nächtlichen Grundlast des Bezugszählers (sonst 0,5 kW).",
           "grid_energy_entity": "Für den Potenzialrechner: der Bezugszähler (Wh oder kWh, mit Langzeitstatistik). Wird vom Viertelstunden-Wächter übernommen, wenn er gewählt ist.",
           "pv_power_entity": "Optional, für den Sonnenanteil beim Laden: die PV-Leistung (W oder kW). Leer: wird am Gerät der Wallbox gesucht (z. B. PV-Leistung des Wattpilot).",
           "grid_power_entity": "Optional, für den Sonnenanteil beim Laden: die Netzleistung (W oder kW, Bezug positiv, Einspeisung negativ). Leer: vom Gerät der Wallbox, sonst vom Wächter.",

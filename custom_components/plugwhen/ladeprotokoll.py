@@ -14,7 +14,8 @@ times of departures and charges tell when somebody leaves home. The log is kept 
   for, and whether the wallbox decided the start itself in its own next-trip mode). A charge that runs across a restart stays
   one charge; one that ended while Home Assistant was down ends at its last sign of life.
 * `WindowLog`: per sun window of the plan (`horizon.sun_windows`) the forecast as it was before the window began against the
-  surplus measured in it (and the PV, the house load). Only for the display and the review: the planning does not use it.
+  surplus measured in it (and the PV, the house load). The planning uses only the house load in the day from it (the deduction
+  from the solar forecast, `calibrate.day_load_from_windows`); forecast and surplus are for the display and the review.
 * `DayLog`: per car and day the forecast (departure, km, need) in the evening before and early on the day, and what happened
   (unplugged at, odometer).
 * `trip_power`: the power a wallbox with its own next-trip mode plans with, learned from its own starts (median). Only shown
@@ -418,6 +419,7 @@ class WindowLog:
         if s["house_s"] > 0:
             row["house"] = _r(s["house"], 2)
             row["house_kw"] = _r(s["house"] / (s["house_s"] / 3600.0), 2)
+            row["hcov"] = _r(min(1.0, s["house_s"] / span), 2)   # how much of the window the house load rests on
         row["cov"] = _r(cov, 2)
         self.rows.append({k: v for k, v in row.items() if v is not None})
         return self.rows[-1]

@@ -164,7 +164,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "load_forecast_used": v.load_used, "load_entity": self.plug._load_entity(), "availability_used": v.availability_used,
             "availability_source": v.availability_source,
             "solar_factor": self.plug.solar_factor(), "solar_check": self.plug.solar_check or None, "solar_deduct_kw": self.plug.solar_deduct_kw(),
-            "solar_deduct_source": self.plug.solar_deduct_source(), "spread_floor_kw": p.get("spread_floor_kw"),
+            "solar_deduct_source": self.plug.solar_deduct_source(), **self.plug.solar_deduct_info(),
+            "spread_floor_kw": p.get("spread_floor_kw"),
             "pref_kw": float(v.cfg.get("charge_kw_pref") or 4.0),
             # several cars: the wallbox this car is at, and the energy other cars planned before it (it plans around them)
             "wallbox": self.plug.wallbox_now(v),
