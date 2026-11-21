@@ -30,6 +30,12 @@ TEXTS = {
         "ahead_sun": "Morgen ({day}) lohnt Vorladen mit Sonne: von {from} bis {to} Uhr etwa {kwh} kWh. Das ersetzt Netzstrom vor der Abfahrt {dep_day} {dep}.",
         "ahead_sun_today": "Heute lohnt Vorladen mit Sonne: von {from} bis {to} Uhr etwa {kwh} kWh. Das ersetzt Netzstrom vor der Abfahrt {dep_day} {dep}.",
         "weekdays": ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+        "route_title": "{name}: Termin ohne Strecke",
+        "route_msg": "Für den Termin „{title}“ am {day} {dep} wurde keine Strecke gefunden, Plugwhen rechnet mit dem Üblichen. {hint}",
+        "route_hint": "Ort prüfen oder Kilometer in den Titel schreiben.",
+        "route_hint_no_location": "Ort eintragen oder Kilometer in den Titel schreiben.",
+        "route_hint_route_off": "Kilometer in den Titel schreiben oder die Route über Waze einschalten.",
+        "no_title": "ohne Titel",
     },
     "en": {
         "title": "{name}: not ready for tomorrow",
@@ -50,6 +56,12 @@ TEXTS = {
         "ahead_sun": "Tomorrow ({day}) it pays to charge ahead with the sun: from {from} to {to} about {kwh} kWh. That replaces grid energy before the departure {dep_day} {dep}.",
         "ahead_sun_today": "Today it pays to charge ahead with the sun: from {from} to {to} about {kwh} kWh. That replaces grid energy before the departure {dep_day} {dep}.",
         "weekdays": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        "route_title": "{name}: event without a route",
+        "route_msg": "No route was found for the event “{title}” on {day} {dep}, Plugwhen counts the usual. {hint}",
+        "route_hint": "Check the location or write the kilometres into the title.",
+        "route_hint_no_location": "Enter a location or write the kilometres into the title.",
+        "route_hint_route_off": "Write the kilometres into the title or switch on the route via Waze.",
+        "no_title": "no title",
     },
 }
 
@@ -98,6 +110,16 @@ def ahead_text(language: str, a: Ahead, name: str, pref_kw: float | None = None,
     values.update(start=when(a.latest_start), start_pref=when(a.latest_start_pref))
     key = "ahead_charge" if a.latest_start is not None and a.latest_start_pref is not None else "ahead_charge_nostart"
     return t["ahead_title"].format(**values), t[key].format(**values)
+
+
+def trip_route_text(language: str, trip: dict[str, Any], name: str) -> tuple[str, str]:
+    """(title, message) when a calendar trip has no route (notice.check_trip_routes): `departure` is a datetime."""
+    t = TEXTS["de" if (language or "").lower().startswith("de") else "en"]
+    dep = trip["departure"]
+    hint = t.get("route_hint_" + str(trip.get("km_missing") or ""), t["route_hint"])
+    msg = t["route_msg"].format(title=str(trip.get("title") or "").strip() or t["no_title"], day=t["weekdays"][dep.weekday()],
+                                dep=dep.strftime("%H:%M"), hint=hint)
+    return t["route_title"].format(name=name), msg
 
 
 def evening_text(language: str, pre: dict, name: str = "") -> str:

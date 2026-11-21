@@ -108,6 +108,11 @@ TEXT = {
         ep_write_err="Schreiben fehlgeschlagen", ep_mine="von Plugwhen geschrieben",
         tr_h="Eingetragene Fahrten", tr_none="Keine Fahrten im Kalender.", tr_nocal="Kein Kalender eingetragen. Fahrten können Sie in einem Kalender von Home Assistant eintragen (Titel z. B. „Linz 200 km“).",
         tr_km_event="aus dem Termin", tr_km_route="Strecke über Waze, hin und zurück", tr_km_route1="Strecke über Waze, einfach", tr_km_none="Kilometer unbekannt, gelernter Tag zählt",
+        tr_miss_not_found="Strecke nicht gefunden: Ort prüfen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
+        tr_miss_no_location="Kein Ort und keine Kilometer: Ort eintragen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
+        tr_miss_route_off="Keine Strecke, die Route über Waze ist aus: Kilometer in den Titel schreiben (z. B. „Büro 60 km“) oder in den Einstellungen „Kilometer von Kalender-Fahrten über Waze“ einschalten (dafür Waze Travel Time installieren).",
+        tr_miss_route_failed="Waze hat keine Strecke geliefert (wird erneut versucht): Ort prüfen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
+        tr_miss_usual="Plugwhen rechnet bis dahin mit dem Üblichen für diesen Wochentag.",
         tr_range="Ziel bei Abfahrt", tr_why_res="Reserve", tr_why_km="Strecke + 15 %", tr_err="Kalender nicht lesbar",
         v_overview="Übersicht", v_learning="Lernen", v_details="Details", sun_h="Sonne und gelernte Werte",
         ss_title="Sonnenanteil beim Laden", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage", ss_sun="Sonne",
@@ -225,6 +230,11 @@ TEXT = {
         ep_write_err="Writing failed", ep_mine="written by Plugwhen",
         tr_h="Planned trips", tr_none="No trips in the calendar.", tr_nocal="No calendar set. Trips can be entered in a calendar of Home Assistant (title e.g. \u201cLinz 200 km\u201d).",
         tr_km_event="from the event", tr_km_route="route via Waze, there and back", tr_km_route1="route via Waze, one way", tr_km_none="kilometres unknown, the learned day counts",
+        tr_miss_not_found="Route not found: check the location or write the kilometres into the title (e.g. “Office 60 km”).",
+        tr_miss_no_location="No location and no kilometres: enter a location or write the kilometres into the title (e.g. “Office 60 km”).",
+        tr_miss_route_off="No route, the route via Waze is off: write the kilometres into the title (e.g. “Office 60 km”) or switch on “Kilometres of calendar trips via Waze” in the settings (Waze Travel Time needs to be installed).",
+        tr_miss_route_failed="Waze gave no route (tried again): check the location or write the kilometres into the title (e.g. “Office 60 km”).",
+        tr_miss_usual="Until then Plugwhen counts the usual for this weekday.",
         tr_range="target at departure", tr_why_res="reserve", tr_why_km="trip + 15 %", tr_err="calendar not readable",
         v_overview="Overview", v_learning="Learning", v_details="Details", sun_h="Sun and learned values",
         ss_title="Sun share of charging", ss_last="Last charge", ss_week="7 days", ss_month="30 days", ss_sun="sun",
@@ -432,7 +442,10 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "- **{{ wd[d.weekday()] }} {{ d.strftime('%d.%m. %H:%M') }}** {{ x.title }}"
         "{% if x.km %} · {{ x.km | round(0) | int }} km ({{ {'event': '" + t["tr_km_event"] + "', 'route': ('" + t["tr_km_route1"]
         + "' if x.one_way else '" + t["tr_km_route"] + "')}.get(x.km_source, '') }}) · " + t["tr_range"] + " {{ x.range_km | round(0) | int }} km ({{ '" + t["tr_why_res"] + "' if (x.range_km | float(0)) > (x.km | float(0)) * 1.15 + 0.5 else '" + t["tr_why_km"] + "' }})"
-        "{% else %} · " + t["tr_km_none"] + "{% endif %}\n{% endfor %}{% endif %}"
+        "{% elif x.get('km_missing') %}{% set m = x.get('km_missing') %} · "   # 0.10.2: say why there is no route; older trips without the key: as before
+        "{% if m == 'no_location' %}" + t["tr_miss_no_location"] + "{% elif m == 'route_off' %}" + t["tr_miss_route_off"]
+        + "{% elif m == 'not_found' %}" + t["tr_miss_not_found"] + "{% else %}" + t["tr_miss_route_failed"] + "{% endif %} " + t["tr_miss_usual"]
+        + "{% else %} · " + t["tr_km_none"] + "{% endif %}\n{% endfor %}{% endif %}"
     )
     rd = (
         "{% set a = " + _attrs(ids["switch_ready"]) + " %}{% set checks = a.checks or [] %}"

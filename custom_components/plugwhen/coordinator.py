@@ -35,7 +35,7 @@ from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_con
 from .evcc_plan import decide_write, evcc_plan
 from .readiness import switch_readiness
 from .direct import detect as detect_wallbox, in_grid_window, next_action, trip_energy_due, trip_settings
-from .trips import (GEO_MISS, address_variants, coordinates, event_days, parse_geocode, range_for_trip, trip_km, trips_from_events,
+from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
 from .freshness import soc_is_stale
 from .calibrate import (QuarterAddModel, SolarAccuracy, base_load_from_hourly, day_load_from_windows, efficiency_from_records,
@@ -48,12 +48,13 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import PlugLog
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_text, notice_text
+from .messages import ahead_text, notice_text, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
 from .startwerte import charge_efficiency
-from .notice import Notice, ahead_key, check_ahead, check_ready, dedupe_key, remember_sent, reminder_key, should_check
+from .notice import (Notice, ahead_key, check_ahead, check_ready, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
+                     trip_route_key)
 from .plan import make_plan
 from . import vollladen as vl
 from . import sicherheit
@@ -639,10 +640,11 @@ class Plugwhen:
         v.trips_error = None
         out = []
         for t in trips_from_events(events, now):
-            route = await self._route_km(t.get("location"), now) if not t.get("km_given") else None
+            route, why = (None, None) if t.get("km_given") else await self._route_km(t.get("location"), now)
             km, src = trip_km(t, route)
             out.append({**t, "departure": t["departure"].isoformat(), "km": km, "km_source": src,
-                        "range_km": range_for_trip(km, v.reserve_km) if km else None})
+                        "range_km": range_for_trip(km, v.reserve_km) if km else None,
+                        "km_missing": km_missing(t, km, why)})   # new key (0.10.2): why there are no kilometres, else None
         v.trips = out
 
     async def _calendar_days(self, v: Vehicle, now: datetime) -> set:
@@ -658,18 +660,21 @@ class Plugwhen:
             return set()
         return event_days(((resp or {}).get(cal) or {}).get("events", []), now.tzinfo, )
 
-    async def _route_km(self, location: str | None, now: datetime) -> float | None:
-        """One-way kilometres from home to `location` (Waze travel time, only if switched on and installed); cached for a week."""
-        if not location or not self.entry.options.get(O_ROUTE_WAZE):
-            return None
+    async def _route_km(self, location: str | None, now: datetime) -> tuple[float | None, str | None]:
+        """(one-way kilometres from home to `location`, None) from Waze travel time (only if switched on and installed), cached for a
+        week; without kilometres (None, why): `no_location`, `route_off`, `not_found` (the address search had no hit) or `route_failed`."""
+        if not location:
+            return None, "no_location"
+        if not self.entry.options.get(O_ROUTE_WAZE):
+            return None, "route_off"
         hit = self._routes.get(location)
         if hit and hit.get("at") and now - datetime.fromisoformat(hit["at"]) < timedelta(days=7):
-            return hit.get("km")
+            return (hit["km"], None) if hit.get("km") else (None, "route_failed")
         if not self.hass.services.has_service("waze_travel_time", "get_travel_times"):
-            return None
+            return None, "route_off"
         dest = coordinates(location) or await self._geocode(location)   # Waze's own address search fails: coordinates work
-        if dest is None:
-            return None
+        if dest is None:   # a remembered miss = no hit; otherwise OpenStreetMap could not be asked (tried again next time)
+            return None, ("not_found" if geo_cached(self._geo.get(location), dt_util.utcnow())[0] == "miss" else "route_failed")
         try:
             resp = await self.hass.services.async_call("waze_travel_time", "get_travel_times", {
                 "origin": "zone.home", "destination": dest, "region": waze_region(self.hass.config.country)},
@@ -678,20 +683,21 @@ class Plugwhen:
             km = round(min(float(r["distance"]) for r in routes if r.get("distance")), 1) if routes else None
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Plugwhen: route to %s not found: %s", location, err)
-            return None
+            return None, "route_failed"
         if km:
             self._routes[location] = {"km": km, "at": now.isoformat()}
             self._evcc_store.async_delay_save(self._evcc_data, 10)
-        return km
+            return km, None
+        return None, "route_failed"
 
     async def _geocode(self, location: str) -> str | None:
         """Coordinates of a location text from OpenStreetMap (Nominatim), kept for good. Only the location goes there, not home.
         An address with door, staircase or floor ("Stiege 2") is not found as written: then the street alone, then postcode and
         town. A location found nowhere is not asked again for a week."""
-        known = self._geo.get(location)
-        if known and not known.startswith(GEO_MISS):
+        state, known = geo_cached(self._geo.get(location), dt_util.utcnow())   # keyed by the location text: a corrected one is asked at once
+        if state == "hit":
             return known
-        if known and dt_util.utcnow() - datetime.fromisoformat(known[len(GEO_MISS):]) < timedelta(days=7):
+        if state == "miss":
             return None
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -2544,7 +2550,28 @@ class Plugwhen:
     async def _maybe_send(self, v: Vehicle, now: datetime) -> None:
         await self._send_ready(v, now)
         await self._send_ahead(v, now)
+        await self._send_trip_routes(v, now)
         await self._send_switch_ready(v, now)
+
+    async def _send_trip_routes(self, v: Vehicle, now: datetime) -> None:
+        """Once per calendar event, the evening before: no route was found for it, so the learned usual day counts. Not when the usual
+        day is a real trip anyway (learned, driven often, with kilometres): there the usual is sensible and the dashboard says it."""
+        services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
+        if not services or not v.notice_enabled or not v.trips:
+            return
+
+        def real_trip(weekday: int) -> bool:
+            p = v.model.plan(weekday)
+            return p.samples >= MIN_SAMPLES and (p.drive_share or 0.0) >= MIN_DRIVE_SHARE and float(p.km_typical or 0.0) > 0
+
+        sent = self._sent.setdefault(v.sub_id, [])
+        for t in check_trip_routes(v.trips, now, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR)), real_trip):
+            key = trip_route_key(t)
+            if key in sent:
+                continue
+            title, message = trip_route_text(self.hass.config.language, t, v.name)
+            if await self._deliver(v, services, title, message, key):
+                _LOGGER.info("Plugwhen: event without a route told for %s (%s)", v.name, t.get("km_missing"))
 
     def switch_ready(self, v: Vehicle, now: datetime) -> dict[str, Any]:
         """Checklist: may Plugwhen switch the wallbox itself (mode 'direct', later)? Learned trips, days with a comparison in learn

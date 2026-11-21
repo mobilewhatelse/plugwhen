@@ -72,6 +72,20 @@ def trip_km(trip: dict[str, Any], route_km: float | None) -> tuple[float | None,
     return None, None
 
 
+KM_MISSING = ("no_location", "route_off", "not_found", "route_failed")
+
+
+def km_missing(trip: dict[str, Any], km: float | None, route_why: str | None) -> str | None:
+    """Why a calendar trip has no kilometres (None = it has some): `no_location` (no location and no km in the text), `route_off`
+    (route via Waze not switched on or not installed), `not_found` (the address search had no hit), `route_failed` (Waze gave no route,
+    or the address search could not be asked). Plugwhen then counts the learned usual day: this only makes that visible."""
+    if km:
+        return None
+    if not trip.get("location"):
+        return "no_location"
+    return route_why if route_why in KM_MISSING else "route_failed"
+
+
 def range_for_trip(km: float, reserve_km: float) -> float:
     """The range to have at the departure of a trip: its kilometres plus a margin, at least the reserve."""
     return round(max(reserve_km, km * TRIP_MARGIN), 1)
@@ -97,6 +111,23 @@ _POSTCODE = re.compile(r"\b\d{4,5}\b")
 
 
 GEO_MISS = "miss:"   # remembered location that OpenStreetMap did not find, followed by the time
+GEO_MISS_DAYS = 7
+
+
+def geo_cached(known: str | None, now_utc: datetime, days: int = GEO_MISS_DAYS) -> tuple[str, str | None]:
+    """What the remembered answer for one location text says: ("hit", 'lat,lon'), ("miss", None) for a miss younger than `days`, else
+    ("ask", None). The key is the location text itself, so a corrected location is a new key and is asked at once."""
+    if not known:
+        return "ask", None
+    if not known.startswith(GEO_MISS):
+        return "hit", known
+    try:
+        at = datetime.fromisoformat(known[len(GEO_MISS):])
+        if now_utc - at < timedelta(days=days):
+            return "miss", None
+    except (TypeError, ValueError):
+        pass
+    return "ask", None
 
 
 def address_variants(text: str | None) -> list[str]:

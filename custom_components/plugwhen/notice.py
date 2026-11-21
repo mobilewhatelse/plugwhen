@@ -155,6 +155,38 @@ def reminder_key(n: Notice, departure_day: date, now_hour: float, from_hour: flo
     return f"{departure_day.isoformat()}:plug_evening"
 
 
+ROUTE_NOTICE_DAYS = 2   # a calendar trip without a route is told only when it is this close
+
+
+def check_trip_routes(trips: list[dict[str, Any]] | None, now: datetime, from_hour: float, real_trip,
+                      days: int = ROUTE_NOTICE_DAYS) -> list[dict[str, Any]]:
+    """The calendar trips of tomorrow without kilometres (`km_missing` set) to tell the driver about this evening, from `from_hour` on and
+    only within `days`. Left out: a weekday on which the learned usual day is a real trip anyway (`real_trip(weekday)` True), because
+    there the usual is sensible (the dashboard still says it). Each one with `departure` as a datetime in the time zone of `now`."""
+    if now.hour + now.minute / 60.0 < from_hour:
+        return []
+    tomorrow = (now + timedelta(days=1)).date()
+    out = []
+    for t in trips or []:
+        if not isinstance(t, dict) or not t.get("km_missing") or t.get("km"):
+            continue
+        dep = _dt(t.get("departure"))
+        if dep is None:
+            continue
+        if dep.tzinfo is not None and now.tzinfo is not None:
+            dep = dep.astimezone(now.tzinfo)
+        if dep <= now or dep - now > timedelta(days=days) or dep.date() != tomorrow or real_trip(dep.weekday()):
+            continue
+        out.append({**t, "departure": dep})
+    return out
+
+
+def trip_route_key(trip: dict[str, Any]) -> str:
+    """Once per calendar event: its departure and title."""
+    dep = trip["departure"]
+    return f"route:{dep.strftime('%Y-%m-%dT%H:%M')}:{str(trip.get('title') or '')[:40]}"
+
+
 ONCE_KEYS = frozenset({"switch_ready"})   # messages sent once per car, never again
 
 
