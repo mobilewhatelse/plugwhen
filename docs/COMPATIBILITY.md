@@ -18,7 +18,7 @@ which entities its Home Assistant integration offers. This page lists what was c
 Users who switched on *Share anonymous data* send which integrations their car and wallbox come from (only the name of the integration,
 nothing else). As of 2026-11-21, from the first installations, these are in use with Plugwhen. **In use does not mean tested.**
 
-- **Cars:** Mercedes (`mbapi2020`), Ford (`fordpass`), BYD (`byd_vehicle`), Renault (`renault`)
+- **Cars:** Mercedes (`mbapi2020`), Ford (`fordpass`), BYD (`byd_vehicle`), Kia (`kia_uvo`), Renault (`renault`)
 - **Wallboxes and chargers:** Fronius Wattpilot, Anker SOLIX (`anker_solix`), a wallbox with start and stop buttons (variant *buttons*)
 
 ## Cars
@@ -30,6 +30,7 @@ Needs odometer and state of charge.
 | Mercedes (`mbapi2020`) | ✅ Author, on real hardware, since November 2026, Plugwhen 0.10.x and later, together with Fronius Wattpilot |
 | Ford (`fordpass`) | 🟡 in use, not tested |
 | BYD (`byd_vehicle`) | 🟡 in use, not tested |
+| Kia (`kia_uvo`) | 🟡 in use, not tested |
 | Renault (`renault`) | 🟡 in use, not tested |
 | other cars | ❔ not checked, please report |
 

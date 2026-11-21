@@ -18,7 +18,7 @@ Community brauchen. *Stand: 21.11.2026.*
 Wer *Anonyme Daten teilen* eingeschaltet hat, sendet, aus welchen Integrationen sein Auto und seine Wallbox kommen (nur der Name der Integration,
 sonst nichts). Stand 21.11.2026, aus den ersten Installationen, sind diese mit Plugwhen im Einsatz. **Im Einsatz heißt nicht getestet.**
 
-- **Autos:** Mercedes (`mbapi2020`), Ford (`fordpass`), BYD (`byd_vehicle`), Renault (`renault`)
+- **Autos:** Mercedes (`mbapi2020`), Ford (`fordpass`), BYD (`byd_vehicle`), Kia (`kia_uvo`), Renault (`renault`)
 - **Wallboxen und Ladegeräte:** Fronius Wattpilot, Anker SOLIX (`anker_solix`), eine Wallbox mit Start- und Stopp-Tasten (Variante *buttons*)
 
 ## Autos
@@ -30,6 +30,7 @@ Braucht Kilometerstand und Ladestand.
 | Mercedes (`mbapi2020`) | ✅ Autor, an echter Hardware, seit November 2026, Plugwhen ab 0.10.x, zusammen mit Fronius Wattpilot |
 | Ford (`fordpass`) | 🟡 im Einsatz, nicht getestet |
 | BYD (`byd_vehicle`) | 🟡 im Einsatz, nicht getestet |
+| Kia (`kia_uvo`) | 🟡 im Einsatz, nicht getestet |
 | Renault (`renault`) | 🟡 im Einsatz, nicht getestet |
 | andere Autos | ❔ nicht geprüft, bitte melden |
 
