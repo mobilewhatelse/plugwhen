@@ -287,3 +287,37 @@ class SeveralDaysTest(unittest.TestCase):
         self.assertEqual(r["status"], "ok")
         self.assertGreaterEqual(r["saved_grid_kwh"], 0.0)
         self.assertTrue(all(d["soc_start_pct"] <= 85.05 for d in r["days"]))
+
+    def sunny(self, days):
+        return {self.SUN.replace(hour=0) + timedelta(days=d, hours=h, minutes=m): 6.0
+                for d in days for h in range(12, 15) for m in (0, 15, 30, 45)}
+
+    def test_sun_covers_part_of_the_charging(self):
+        r = horizon_plan(self.SUN, 0.51 * self.CAP, self.CAP, self.CONS, self.trips(), self.sunny(range(1, 7)), 11.0,
+                         efficiency=self.EFF, days=3, cap_soc=85.0)
+        days = r["days"]
+        # Tue and Wed: the sun the real plan leaves to the sun charges at home, source sun, no grid, no "latest start"
+        for d in days[1:3]:
+            self.assertGreater(d["sun_direct_kwh"], 0.2)
+            self.assertEqual(d["grid_kwh"], 0.0)
+            self.assertIsNone(d["latest_start"])
+        # Thu: the sun covers part, the grid the rest (chip "Sonne x · Netz y")
+        self.assertGreater(days[3]["sun_direct_kwh"], 0.2)
+        self.assertGreater(days[3]["grid_kwh"], 0.2)
+        self.assertAlmostEqual(days[3]["need_kwh"], days[3]["sun_direct_kwh"] + days[3]["precharge_kwh"] + days[3]["grid_kwh"], delta=0.15)
+        # less from the grid than without the sun, never above the limit, the first needed charge is still Monday's
+        dull = self.run_plan(3)
+        self.assertLess(sum(d["grid_kwh"] for d in days[:6]), sum(d["grid_kwh"] for d in dull["days"][:6]))
+        self.assertTrue(all(d["soc_start_pct"] <= 85.05 for d in days))
+        self.assertEqual(r["first_need"]["departure"], days[0]["departure"])
+
+    def test_no_forecast_no_sun(self):
+        dull = self.run_plan(3)
+        r = horizon_plan(self.SUN, 0.51 * self.CAP, self.CAP, self.CONS, self.trips(), {}, 11.0, efficiency=self.EFF, days=3, cap_soc=85.0)
+        self.assertEqual(r["days"], dull["days"])
+        # a forecast of two days only: from Wednesday on nothing is said about the sun
+        short = horizon_plan(self.SUN, 0.51 * self.CAP, self.CAP, self.CONS, self.trips(), self.sunny((1, 2)), 11.0,
+                             efficiency=self.EFF, days=3, cap_soc=85.0)
+        for d in short["days"][3:]:
+            self.assertEqual(d["sun_direct_kwh"], 0.0)
+        self.assertTrue(all(not d["sun_known"] for d in short["days"][4:6]))   # windows with daylight beyond the forecast

@@ -12,6 +12,10 @@ nicht. Jetzt bekommt sie beide Einstellungen und rechnet je Fenster mit derselbe
 (`voraus.look_ahead`): Laden beginnt erst unter dem Bedarf der Fahrt und füllt dann auf die Fahrten der nächsten Tage auf,
 höchstens bis zur Grenze; der Ladestand wird von Tag zu Tag weitergetragen. Ohne die Einstellungen (`days=None`) wie bisher.
 Woche, Empfehlung, Zeitstrahl, Kopfzahlen und der Tipp folgen damit dem echten Plan.
+Die Sonne zählt wie im echten Plan (`voraus.sun_windows_kwh` × `SUN_TRUST` 0,7, mit `plug_share`, aus der Verfügbarkeit
+`avail`, also mit Solarfaktor und Abzug fürs Haus): Ein Fenster ohne Ladung nach der Regel lädt die eingeplante Sonne bis zur
+Grenze (Zeile mit Quelle Sonne, ohne „spätestens ab“, zählt nicht als `first_need`); in einem Fenster mit Ladung deckt die
+Sonne im Fenster zuerst, das Netz den Rest. Jenseits der Prognose keine Sonne.
 
 Neue Attribute (alle nicht aufgezeichnet, `_unrecorded_attributes`):
 

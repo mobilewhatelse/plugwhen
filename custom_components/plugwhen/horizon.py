@@ -127,21 +127,42 @@ def sun_unknown_hours(home_from: datetime, departure: datetime, until: datetime 
     return hours
 
 
-def _ahead_target(now: datetime, trips: list[Trip], trip: Trip, soc_kwh: float, must_kwh: float, days: int, cap_soc: float | None,
-                  capacity_kwh: float, consumption: float, efficiency: float, sun_kw: dict[datetime, float] | None,
-                  max_kw: float) -> float:
-    """The energy to have at `trip` by the rule of the real plan (voraus.py, the same function, so there are not two rules):
-    charging starts below the need of this trip and then fills up to the trips of the next `days` days. Every window is a new
-    start (the real plan ends a fill at the departure it was started for), the plug state is not known ahead."""
+def _voraus():
     try:  # imported here: voraus imports this module
         from . import voraus
     except ImportError:  # pragma: no cover - the tests import the modules flat
         import voraus
+    return voraus
+
+
+def _ahead_target(now: datetime, trips: list[Trip], trip: Trip, soc_kwh: float, must_kwh: float, days: int, cap_soc: float | None,
+                  capacity_kwh: float, consumption: float, efficiency: float, sun_kw: dict[datetime, float] | None,
+                  max_kw: float, plug_share: dict[tuple[int, int], float] | None) -> tuple[float, float]:
+    """(energy to have at `trip`, highest energy the sun may fill to) by the rule of the real plan (voraus.py, the same
+    function, so there are not two rules): charging starts below the need of this trip and then fills up to the trips of the
+    next `days` days, at most the everyday limit; the sun the forecast brings in the home windows after it is left to the sun.
+    Every window is a new start (the real plan ends a fill at the departure it was started for), the plug state is not known
+    ahead."""
+    voraus = _voraus()
     must_soc = must_kwh / capacity_kwh * 100.0
-    a = voraus.look_ahead(now, trips, trip.departure, soc_kwh / capacity_kwh * 100.0, must_soc, days=days,
-                          cap_soc=voraus.DEFAULT_CAP if cap_soc is None else float(cap_soc), capacity_kwh=capacity_kwh,
-                          consumption=consumption, efficiency=efficiency, filling=False, plugged=None, sun_kw=sun_kw, max_kw=max_kw)
-    return min(capacity_kwh, max(must_kwh, a.target_soc / 100.0 * capacity_kwh)) if a.filling else must_kwh
+    cap = voraus.DEFAULT_CAP if cap_soc is None else float(cap_soc)
+    a = voraus.look_ahead(now, trips, trip.departure, soc_kwh / capacity_kwh * 100.0, must_soc, days=days, cap_soc=cap,
+                          capacity_kwh=capacity_kwh, consumption=consumption, efficiency=efficiency, filling=False, plugged=None,
+                          sun_kw=sun_kw, max_kw=max_kw, plug_share=plug_share)
+    limit = min(capacity_kwh, max(cap, must_soc) / 100.0 * capacity_kwh)
+    target = min(capacity_kwh, max(must_kwh, a.target_soc / 100.0 * capacity_kwh)) if a.filling else must_kwh
+    return target, limit
+
+
+def _sun_left(now: datetime, prev: Trip | None, trip: Trip, sun_kw: dict[datetime, float] | None, max_kw: float,
+              plug_share: dict[tuple[int, int], float] | None) -> float:
+    """Wallbox energy the real plan leaves to the sun in the home window between `prev` and `trip`: the planned sun of
+    voraus.py (car at home and usually plugged in) times SUN_TRUST. Nothing before the first departure (the plan to it uses
+    the sun itself), nothing beyond the forecast (no value there = no sun)."""
+    if prev is None or not sun_kw:
+        return 0.0
+    voraus = _voraus()
+    return voraus.sun_windows_kwh(now, [prev, trip], sun_kw, max_kw, plug_share)[0] * voraus.SUN_TRUST
 
 
 def horizon_plan(
@@ -158,12 +179,14 @@ def horizon_plan(
     pref_kw: float | None = None,
     days: int | None = None,
     cap_soc: float | None = None,
+    plug_share: dict[tuple[int, int], float] | None = None,
 ) -> dict[str, Any]:
     """The look-ahead over `trips` (see the module text). `soc_kwh`: energy in the battery now (None = unknown).
 
     `days` / `cap_soc` (the settings "charge for several days at once" and its everyday limit): when given, every window charges
     by the rule of the real plan (`voraus.look_ahead`): only below the need of its trip, and then up to the trips of the next
-    `days` days, at most `cap_soc` %. None = every departure on its own (as before)."""
+    `days` days, at most `cap_soc` %. In a window without such a charge the sun the real plan leaves to the sun charges
+    (up to the limit; `plug_share` as in the real plan). None = every departure on its own (as before)."""
     iso = lambda t: t.isoformat() if t else None  # noqa: E731
     result: dict[str, Any] = {"status": "ok", "days": [], "precharge": [], "grid_without_precharge_kwh": 0.0,
                               "grid_with_precharge_kwh": 0.0, "saved_grid_kwh": 0.0, "sun_used": bool(sun_kw)}
@@ -188,16 +211,25 @@ def horizon_plan(
         home_from = now if prev is None else max(now, prev.departure + timedelta(hours=away_hours(prev.km_typical)))
         home_from = min(home_from, trip.departure)
         target = min(capacity_kwh, max(0.0, trip.km_target * consumption))
+        limit = None
         if days is not None:
-            target = _ahead_target(home_from, trips, trip, soc, target, days, cap_soc, capacity_kwh, consumption, eff, sun_kw, max_kw)
+            target, limit = _ahead_target(home_from, trips, trip, soc, target, days, cap_soc, capacity_kwh, consumption, eff, sun_kw,
+                                          max_kw, plug_share)
         deficit = max(0.0, target - soc)
         soc_end = max(soc, target)                       # at the end of the window, before the trip
         need = deficit / eff                             # from the wallbox
         sun, first, last = _sun_in(home_from, trip.departure, sun_kw, max_kw)
         segments = _sun_segments(home_from, trip.departure, sun_kw, max_kw)
+        optional = False
+        if limit is not None and need < TINY_KWH:
+            # no charge by the rule: the sun the real plan counted on still charges here (sun mode of the wallbox), up to the limit
+            fill = min(_sun_left(home_from, prev, trip, sun_kw, max_kw, plug_share), sun, max(0.0, limit - soc) / eff)
+            if fill >= TINY_KWH:
+                need, optional = fill, True
+                soc_end = soc + fill * eff
         direct = min(sun, need)
         rows.append({"trip": trip, "home_from": home_from, "need": need, "sun": sun, "direct": direct, "grid": need - direct,
-                     "spare": sun - direct, "soc_end": soc_end, "extra": 0.0, "pre_in": 0.0, "first": first, "last": last, "items": {},
+                     "spare": sun - direct, "soc_end": soc_end, "optional": optional, "extra": 0.0, "pre_in": 0.0, "first": first, "last": last, "items": {},
                      "segments": segments})
         soc = max(0.0, soc_end - trip.km_typical * consumption)
         prev = trip
@@ -227,9 +259,10 @@ def horizon_plan(
     for r in rows:
         result["days"].append({
             "departure": iso(r["trip"].departure), "window_start": iso(r["home_from"]), "need_kwh": round(r["need"], 1),
-            "latest_start": iso(r["trip"].departure - timedelta(hours=r["need"] / max_kw)) if r["need"] >= TINY_KWH else None,
+            "latest_start": (iso(r["trip"].departure - timedelta(hours=r["need"] / max_kw))
+                             if r["need"] >= TINY_KWH and not r["optional"] else None),
             "latest_start_pref": (iso(r["trip"].departure - timedelta(hours=r["need"] / min(max_kw, pref_kw)))
-                                  if r["need"] >= TINY_KWH and pref_kw else None),
+                                  if r["need"] >= TINY_KWH and pref_kw and not r["optional"] else None),
             "sun_direct_kwh": round(r["direct"], 1), "precharge_kwh": round(r["pre_in"], 1), "grid_kwh": round(max(0.0, r["grid"]), 1),
             "sun_known": sun_unknown_hours(r["home_from"], r["trip"].departure, sun_until, daylight) < 1.0,
             # only shown (dashboard "today" and "week"): the trip and the state of charge as computed above, nothing new
@@ -244,7 +277,7 @@ def horizon_plan(
                 "kwh": round(m, 1), "for_departure": iso(rows[j]["trip"].departure), "replaces_grid_kwh": round(m, 1),
             })
     # with normal behaviour: until when does the charge last, and what is the first charging that is needed (whatever the sun does)
-    first = next((i for i, r in enumerate(rows) if r["need"] >= TINY_KWH), None)
+    first = next((i for i, r in enumerate(rows) if r["need"] >= TINY_KWH and not r["optional"]), None)
     result["trips_looked_at"] = len(rows)
     result["last_departure"] = iso(rows[-1]["trip"].departure)
     if first is None:
@@ -273,6 +306,6 @@ def horizon_plan(
     with_pre = sum(max(0.0, r["grid"]) for r in rows)
     result.update({"grid_without_precharge_kwh": round(without, 1), "grid_with_precharge_kwh": round(with_pre, 1),
                    "saved_grid_kwh": round(without - with_pre, 1)})
-    if sum(r["need"] for r in rows) < TINY_KWH:
+    if sum(r["need"] for r in rows if not r["optional"]) < TINY_KWH:
         result["status"] = "no_need"
     return result

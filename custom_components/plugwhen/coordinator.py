@@ -2543,7 +2543,7 @@ class Plugwhen:
                 efficiency=self.efficiency_of(v), pref_kw=float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF)),
                 # the same rule as the real plan (_look_ahead): several days at once, up to the everyday limit
                 days=None if getattr(self, "_ahead_off", False) else int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1),
-                cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)))
+                cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)), plug_share=self._plug_share(v, now))
         except Exception as err:  # noqa: BLE001 - a look-ahead that fails must never disturb the plan
             _LOGGER.debug("Plugwhen: look-ahead of %s failed: %s", v.name, err)
             return None
