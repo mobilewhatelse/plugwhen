@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -163,7 +164,7 @@ class ChartTests(unittest.TestCase):
                                     daily_cap=80.0, lang="de")
         valid(svg)
         for word in ("Diese Woche bis Sa 28.11.", "erwartet", "Verbrauch", "× laden", "So", "heute", "Mo", "23.11.", "lang 46",
-                     "Akku", "Netz", "Grenze"):
+                     "ohne Laden", "Netz", "Grenze"):
             self.assertIn(word, svg)
         self.assertIn("stroke-dasharray='3 2'", svg)    # the limit
         self.assertIn("7 Tage", alt)
@@ -171,6 +172,50 @@ class ChartTests(unittest.TestCase):
         en, _ = heute.chart_week(NOW, soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=horizon(), lang="en")
         self.assertIn("This week until Sat 28.11.", en)
         self.assertIn("sun share", en)
+
+    def test_week_says_what_long_means(self):
+        for lang, row, legend, said in (("de", "lang 46 km", "lang = an langen Tagen", "an langen Tagen bis 46 km"),
+                                        ("en", "long 46 km", "long = on long days", "on long days up to 46 km")):
+            svg, alt = heute.chart_week(NOW, soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=horizon(with_sun=False),
+                                        daily_cap=80.0, lang=lang)
+            valid(svg)
+            self.assertIn(row, svg)
+            self.assertIn(legend, svg)
+            self.assertIn(said, alt)
+
+    def test_week_says_what_the_marks_mean(self):
+        for lang, mark, legend, said in (("de", "ohne Laden", "ohne Laden = fährt vom Ladestand der Vortage", "Mo: ohne Laden"),
+                                         ("en", "no charge", "no charge = drives on the charge of the days before", "Mon: no charge")):
+            svg, alt = heute.chart_week(NOW, soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=horizon(with_sun=False),
+                                        daily_cap=80.0, lang=lang)
+            valid(svg)
+            self.assertIn(mark, svg)
+            self.assertIn(legend, svg)
+            self.assertIn(said, alt)
+            self.assertNotIn(">Akku<", svg)
+            self.assertNotIn(">battery<", svg)
+
+    def test_charge_rows_are_not_cut(self):
+        """Field 22.11.2026: "+32,0 kWh · −3,0 Verlu…" was cut on an iPhone. Large charges: every text fits into the row."""
+        import re
+        big = horizon_plan(NOW, 0.05 * CAP, CAP, CONS, [Trip(at(1, 7, 30), 120, 200, 150), Trip(at(3, 7, 30), 150, 230, 160)], None, 11.0,
+                           efficiency=EFF, pref_kw=4.0)
+        self.assertGreater(big["days"][0]["need_kwh"], 38.0)   # like "+38,3 kWh · −3,6 Verlust" and larger
+        for lang, words in (("de", ("+43,9 kWh", "−5,7 kWh Verlust", "spät. ab heute 20:32")),
+                            ("en", ("+43.9 kWh", "−5.7 kWh loss"))):
+            svg, alt = heute.chart_week(NOW, soc=5.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=big, daily_cap=80.0,
+                                        lang=lang)
+            valid(svg)
+            for w in words:
+                self.assertIn(w, svg)
+            self.assertNotIn("…", svg)
+            for x, anchor, size, txt in re.findall(r"<text x='([0-9.]+)' y='[0-9.]+' text-anchor='(\w+)'[^>]*font-size='([0-9.]+)'>([^<]*)<",
+                                                   svg):
+                width = ui.breite_von(html.unescape(txt), float(size))
+                lo = float(x) - (width if anchor == "end" else width / 2 if anchor == "middle" else 0)
+                self.assertGreaterEqual(lo, 0, txt)
+                self.assertLessEqual(lo + width, heute.W, txt)
+            self.assertIn("Verlust" if lang == "de" else "loss", alt)   # the alt text stays complete
 
     def test_week_without_look_ahead_is_empty(self):
         for h in (None, {}, {"status": "unknown_soc"}, {"status": "ok", "days": []}):
@@ -356,6 +401,33 @@ class NextDepartureTests(unittest.TestCase):
         ahead, alt = heute.chart_next(NOW, soc=50.0, plugged=True, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de",
                                       ahead={"filling": True, "target_soc": 80, "days": 3})
         self.assertIn("im Voraus bis 80 % (3 Tage)", alt)
+
+    def test_at_least_and_charged_to(self):
+        """Several days at once: the plan charges above the need of the next departure - both values, two marks."""
+        for lang, words in (("de", ("Bis morgen 07:30 mindestens 53 % – geladen wird auf 95 %", "mindestens 53 %", "für 108 km",
+                                    "Ziel 95 %", "im Voraus bis 95 % (3 Tage)")),
+                            ("en", ("At least 53 % by tomorrow 07:30 – charging to 95 %", "at least 53 %", "for 108 km", "target 95 %"))):
+            svg, alt = heute.chart_next(NOW, soc=48.0, plugged=True, target_soc=53.0, km=108.4, departure=at(1, 7, 30), lang=lang,
+                                        ahead={"filling": True, "target_soc": 95.0, "days": 3}, goal_soc=95.0)
+            valid(svg)
+            for w in words:
+                self.assertIn(w, alt)
+            self.assertIn("stroke-dasharray", svg)          # the second, hollow mark
+            self.assertNotIn("None", svg + alt)
+            sizes = [float(x) for x in __import__("re").findall(r"<text[^>]*font-size='([0-9.]+)'", svg)]
+            self.assertGreaterEqual(min(sizes), 13)
+
+    def test_one_mark_when_must_is_the_target(self):
+        for goal in (60.0, 60.3, None, "x"):
+            svg, alt = heute.chart_next(NOW, soc=40.0, plugged=None, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de",
+                                        goal_soc=goal)
+            valid(svg)
+            self.assertIn("Bis morgen 07:30 auf 60 %", alt)
+            self.assertIn("Ziel 60 %", alt)
+            self.assertNotIn("mindestens", alt)
+            self.assertNotIn("stroke-dasharray", svg)
+        _, alt = heute.chart_next(NOW, soc=40.0, plugged=None, target_soc=None, km=None, departure=at(1, 7, 30), lang="en", goal_soc=95.0)
+        self.assertNotIn("at least", alt)                    # no need known: nothing to compare
 
     def test_missing_data(self):
         self.assertEqual(heute.chart_next(NOW, soc=None, plugged=None, target_soc=None, km=None, departure=None), ("", ""))

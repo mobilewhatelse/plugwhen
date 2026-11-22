@@ -203,7 +203,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
                 target_soc=(v.need_must.target_soc if v.need_must else None) or (n.target_soc if n else None),
                 km=n.km if n else None, departure=v.departure, reachable=n.reachable if n else None, ahead=v.ahead,
                 tip=tip if not (tip and tip["kind"] == "charge" and v.pre_evening) else None,
-                pre_evening=v.pre_evening, pref_kw=float(v.cfg.get("charge_kw_pref") or 4.0), lang=self.hass.config.language)
+                pre_evening=v.pre_evening, pref_kw=float(v.cfg.get("charge_kw_pref") or 4.0), lang=self.hass.config.language,
+                goal_soc=n.target_soc if n else None)   # what the plan charges to (several days at once: above the need)
             return {"next_chart": svg or None, "next_alt": alt or None}
         except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return {}

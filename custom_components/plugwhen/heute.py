@@ -52,10 +52,12 @@ T = {
         measured="gemessen", estimated="geschätzt", until_t="bis {t}", latest="spätestens", charge_label="Laden",
         ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", leaves_with="fährt mit {p} %",
         week_to="Diese Woche bis {d}", k_km="erwartet", k_kwh="Verbrauch", k_charges="× laden", k_wb="{kwh} kWh",
-        k_sun="Sonne", no_trip="keine Fahrt", long="lang {km}",
-        src_sun="Sonne", src_pre="vorgeladen", src_grid="Netz", src_batt="Akku",
+        k_sun="Sonne", no_trip="keine Fahrt", long="lang {km}", long_km="lang {km} km", alt_long="{d} an langen Tagen bis {km} km",
+        lg_long="lang = an langen Tagen (etwa jeder fünfte), dagegen sichert der Plan sich ab",
+        lg_src="Netz = Ladung für diesen Tag aus dem Netz · ohne Laden = fährt vom Ladestand der Vortage · Sonne / vorgeladen = Sonne",
+        src_sun="Sonne", src_pre="vorgeladen", src_grid="Netz", src_batt="ohne Laden",
         ch_night="Nachtladung", ch_day="Laden", ch_sun="Sonnenladung", ch_sub_latest="spät. ab {t}", ch_sub_sun="Sonne {t}",
-        ch_amounts="Auto {car}", ch_loss="−{kwh} Verlust",
+        ch_amounts="Auto {car}", ch_loss="−{kwh} Verlust", ch_loss_kwh="−{kwh} kWh Verlust",
         cp_plug="anstecken ab {t}", cp_wb="Wallbox {t}", cp_split="Sonne {s} · Netz {g}",
         alt_charge="{label} {sub}: {kwh} kWh",
         lg_morning="früh", lg_evening="abends", lg_limit="Grenze", lg_note="kWh = Verbrauch der Fahrten",
@@ -71,7 +73,8 @@ T = {
         nx_target="Ziel {p} %", nx_for_km="für {km} km", nx_plugged="angesteckt", nx_unplugged="nicht angesteckt",
         nx_dep="Abfahrt {t}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
         nx_full="volle Leistung ab {t}", nx_missing="fehlen {kwh} kWh", nx_sun_win="Sonne {a}–{b}", nx_sun_kwh="{kwh} kWh vorladen",
-        nx_by="bis {t} · {kwh} kWh",
+        nx_by="bis {t} · {kwh} kWh", nx_to_min="Bis {d} mindestens {m} %", nx_goal_head="geladen wird auf {p} %",
+        nx_min="mindestens {p} %", nx_goal="Ziel {p} %",
     ),
     "en": dict(
         wd=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -97,10 +100,12 @@ T = {
         measured="measured", estimated="estimated", until_t="until {t}", latest="latest", charge_label="charging",
         ready_with="ready with {p} %", range_ca="about {km} km range", departure="departure", leaves_with="leaves with {p} %",
         week_to="This week until {d}", k_km="expected", k_kwh="used", k_charges="× charging", k_wb="{kwh} kWh",
-        k_sun="sun share", no_trip="no trip", long="long {km}",
-        src_sun="sun", src_pre="ahead", src_grid="grid", src_batt="battery",
+        k_sun="sun share", no_trip="no trip", long="long {km}", long_km="long {km} km", alt_long="{d} on long days up to {km} km",
+        lg_long="long = on long days (about one in five), the plan covers them",
+        lg_src="grid = charged for this day from the grid · no charge = drives on the charge of the days before · sun / ahead = sun",
+        src_sun="sun", src_pre="ahead", src_grid="grid", src_batt="no charge",
         ch_night="Overnight", ch_day="Charging", ch_sun="Sun charge", ch_sub_latest="by {t}", ch_sub_sun="sun {t}",
-        ch_amounts="car {car}", ch_loss="−{kwh} loss",
+        ch_amounts="car {car}", ch_loss="−{kwh} loss", ch_loss_kwh="−{kwh} kWh loss",
         cp_plug="plug in from {t}", cp_wb="wallbox {t}", cp_split="sun {s} · grid {g}",
         alt_charge="{label} {sub}: {kwh} kWh",
         lg_morning="morning", lg_evening="evening", lg_limit="limit", lg_note="kWh = used by the trips",
@@ -116,7 +121,8 @@ T = {
         nx_target="target {p} %", nx_for_km="for {km} km", nx_plugged="plugged in", nx_unplugged="not plugged in",
         nx_dep="leaves {t}", nx_ahead="ahead up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
         nx_full="full power from {t}", nx_missing="{kwh} kWh missing", nx_sun_win="sun {a}-{b}", nx_sun_kwh="charge {kwh} kWh ahead",
-        nx_by="by {t} · {kwh} kWh",
+        nx_by="by {t} · {kwh} kWh", nx_to_min="At least {m} % by {d}", nx_goal_head="charging to {p} %",
+        nx_min="at least {p} %", nx_goal="target {p} %",
     ),
 }
 
@@ -137,6 +143,19 @@ def _n(x: float | None, t: dict[str, Any], nd: int = 1) -> str:
 
 def _pct(x: float | None) -> str:
     return f"{float(x or 0):.0f}"
+
+
+def _wrap(text: str, size: float, room: float) -> list[str]:
+    """A text in lines of at most `room` px (by words)."""
+    lines, cur = [], ""
+    for w in text.split():
+        nxt = f"{cur} {w}".strip()
+        if cur and ui.breite_von(nxt, size) > room:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = nxt
+    return lines + ([cur] if cur else [])
 
 
 def _f(d: dict | None, key: str) -> float | None:
@@ -496,6 +515,7 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
     level = float(soc)
     d = now.date()
     n_days = 0
+    has_long = False
     alts: list[str] = []
     while d <= last_day:
         g = by_date.get(d)
@@ -525,25 +545,31 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
                          ("blitz", t["cp_wb"].format(t=_when(wb_at, now, t)) if wb_at else "", ui.NETZ),
                          ("uhr", t["cp_split"].format(s=_n(sun_k, t), g=_n(grid_k, t)) if sun_k >= 0.2 and grid_k >= 0.2 else "", ui.SONNE)]
             chip_rows = ui.chip_zeilen(12, chip_list, W - 12)
-            frame = 50 + len(chip_rows) * (ui.CHIP_H + 6) + (4 if chip_rows else 0)
+            frame = 70 + len(chip_rows) * (ui.CHIP_H + 6) + (4 if chip_rows else 0)   # three lines: kWh and loss on their own
             body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='{frame}' rx='12' fill='{colour}' fill-opacity='0.08' "
                         f"stroke='{colour}' stroke-opacity='0.8' stroke-width='1.5'/>")
             for i, cr in enumerate(chip_rows):
-                body.append(ui.chips(12, y + 48 + i * (ui.CHIP_H + 6), cr, W - 12))
+                body.append(ui.chips(12, y + 68 + i * (ui.CHIP_H + 6), cr, W - 12))
             alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":"),
                                    t["ch_amounts"].format(car=_n(g["need"] * eff, t)) + " kWh",
                                    t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))]
                                   + [c[1] for c in chip_list if c[1]]))
             body.append(ui.text(12, y + L1, ui.fit(label, ui.S_TEXT + 1, B0 - 18), weight="700", size=ui.S_TEXT + 1, fill=ui.TEXT_STARK))
-            body.append(ui.text(12, y + L2, ui.fit(sub, ui.MIN_SCHRIFT, B0 - 16)))
+            loss_s = t["ch_loss_kwh"].format(kwh=_n(g["need"] * (1 - eff), t))
+            if ui.breite_von(sub, ui.MIN_SCHRIFT) <= B0 - 16:
+                body.append(ui.text(12, y + L2, sub))
+            else:   # too long next to the bar: in the third line, left of the loss (nothing is cut)
+                room3 = XS - 8 - ui.breite_von(loss_s, ui.MIN_SCHRIFT) - 12 - 12
+                body.append(ui.text(12, y + L2 + 20, ui.fit(sub, ui.MIN_SCHRIFT, room3)))
             body.append(ui.spur(B0, B1, y + BAR, cap))
             body.append(ui.pfeil(B0, B1, y + BAR, before, after, colour))
             if before is not None and after is not None:
                 body.append(ui.text(B0, y + L2, f"{_pct(before)} → {_pct(after)} %"))
                 level = after
             body.append(ui.marke(XS - 8, y + L1, t["src_sun"] if sunny else t["src_grid"], colour))   # inside the frame
-            right = f"+{_n(g['need'], t)} kWh · " + t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))
-            body.append(ui.text(XS - 8, y + L2, ui.fit(right, ui.MIN_SCHRIFT, XS - 8 - B0 - 66), "end", weight="700", fill=ui.TEXT_STARK))
+            # the energy and the loss one below the other (field 22.11.2026: "+32,0 kWh · −3,0 Verlu…" was cut on an iPhone)
+            body.append(ui.text(XS - 8, y + L2, f"+{_n(g['need'], t)} kWh", "end", weight="700", fill=ui.TEXT_STARK))
+            body.append(ui.text(XS - 8, y + L2 + 20, loss_s, "end"))
             y += frame + 8
         if d == now.date():   # today: a mark on the left and a light background
             body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='54' rx='8' fill='{ui.FLAECHE}' fill-opacity='0.08'/>"
@@ -558,10 +584,18 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
             body.append(ui.hantel(B0, B1, y + BAR, None, level))
             body.append(ui.text(B0, y + L2, f"{t['no_trip']} · {_pct(level)} %"))
         else:
+            day_alt: list[str] = []
             if g["km"] is not None:
                 body.append(ui.text(XK, y + L1 + 1, _n(g["km"], t, 0), "end", weight="700", size=ui.S_ZAHL, fill=ui.TEXT_STARK))
                 if g["km_high"]:
-                    body.append(ui.text(XK, y + L2, t["long"].format(km=_n(g["km_high"], t, 0)), "end"))
+                    # "long 136 km" where it fits next to the date, else "long 136" (the legend says what it means)
+                    date_s = t["today"] if d == now.date() else f"{d:%d.%m.}"
+                    room = XK - (12 + ui.breite_von(date_s, ui.MIN_SCHRIFT) + 6)
+                    with_km = t["long_km"].format(km=_n(g["km_high"], t, 0))
+                    body.append(ui.text(XK, y + L2, with_km if ui.breite_von(with_km, ui.MIN_SCHRIFT) <= room
+                                        else t["long"].format(km=_n(g["km_high"], t, 0)), "end"))
+                    day_alt.append(t["alt_long"].format(d="", km=_n(g["km_high"], t, 0)).strip())
+                    has_long = True
             early = g["soc_start"] if g["soc_start"] is not None else level
             late = g["soc_end"]
             body.append(ui.hantel(B0, B1, y + BAR, early, late))
@@ -573,6 +607,7 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
             label, colour = ((t["src_grid"], ui.NETZ) if g["grid"] >= 0.2 else (t["src_pre"], ui.SONNE) if g["pre"] >= 0.2
                              else (t["src_sun"], ui.SONNE) if g["sun"] >= 0.2 else (t["src_batt"], ui.AKZENT))
             body.append(ui.marke(XS, y + L1, label, colour))
+            alts.append(", ".join([f"{t['wd'][d.weekday()]}: {label}"] + day_alt))   # the mark of the day, said
         y += 60
         n_days += 1
         d += timedelta(days=1)
@@ -582,6 +617,14 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
     body.append(ui.legende(6, ly, entries))
     ly += 22 * ui.legende_zeilen(6, entries)
     body.append(ui.text(6, ly, ui.fit(t["lg_note"], ui.MIN_SCHRIFT, W - 12)))
+    for item in t["lg_src"].split(" · "):   # what the marks on the right mean (field 22.11.2026), one per line
+        for line in _wrap(item, ui.MIN_SCHRIFT, W - 12):
+            ly += 18
+            body.append(ui.text(6, ly, line))
+    if has_long:   # what "long" means (field 22.11.2026: "Was heißt lang?"), in as many lines as a phone needs
+        for line in _wrap(t["lg_long"], ui.MIN_SCHRIFT, W - 12):
+            ly += 18
+            body.append(ui.text(6, ly, line))
     alt = "; ".join([t["alt_week"].format(n=n_days, km=_n(km, t, 0), c=len(charges), kwh=_n(wb, t, 0)), *alts])
     return ui.svg(ly + 10, alt, "".join(body)), alt
 
@@ -694,10 +737,13 @@ def chart_sun_share(data: dict[str, Any] | None, lang: str | None = None) -> tup
 
 def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target_soc: float | None, km: float | None,
                departure: Any, reachable: bool | None = None, ahead: dict | None = None, tip: dict | None = None,
-               pre_evening: dict | None = None, pref_kw: float | None = None, lang: str | None = None) -> tuple[str, str]:
+               pre_evening: dict | None = None, pref_kw: float | None = None, lang: str | None = None,
+               goal_soc: float | None = None) -> tuple[str, str]:
     """The next departure (0.10.2, it was a line of text): a short headline, the state of charge as a large number with a bar to
     the target at the departure, chips for plugged in and the departure, and for tomorrow's charging the times as chips.
-    `tip`: the heads-up of the notification (notice.Ahead as a dict). Missing values leave their element out."""
+    `tip`: the heads-up of the notification (notice.Ahead as a dict). Missing values leave their element out.
+    `target_soc` is the need of the next departure (must), `goal_soc` what the plan charges to (with several days at once
+    above it): then both are shown, "at least" as the solid mark and the target as a hollow one."""
     t = _t(lang)
     dep = _local(departure, now)
     if soc is None and dep is None:
@@ -707,6 +753,11 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     kind = tp.get("kind")
     tday = _local(tp.get("departure"), now)
     day = tp.get("day")
+    # the plan charges above the need of the next departure (several days at once): both values, never an error
+    goal = _f({"g": goal_soc}, "g")
+    if goal is None or target_soc is None or goal <= float(target_soc) + 0.5:
+        goal = None
+    sub = ""
     word = None
     if day is not None:
         try:
@@ -726,12 +777,14 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     elif soc is not None and target_soc is not None and soc >= target_soc - 0.5 and dep_s:
         head, status = t["nx_ready"].format(d=dep_s), ui.OK
     elif target_soc is not None and dep_s:
-        head, status = t["nx_to"].format(d=dep_s, p=_pct(target_soc)), ui.AKZENT
+        head, status = ((t["nx_to_min"].format(d=dep_s, m=_pct(target_soc)) if goal is not None
+                         else t["nx_to"].format(d=dep_s, p=_pct(target_soc))), ui.AKZENT)
+        sub = t["nx_goal_head"].format(p=_pct(goal)) if goal is not None else ""
     else:
         head, status = "", ui.AKZENT
     head = " ".join(head.split())
     head = head[:1].upper() + head[1:]
-    alts = [head] if head else []
+    alts = [f"{head} – {sub}" if head and sub else head] if head else []
     body = []
     y = 4
     if head:
@@ -743,21 +796,33 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
             body.append(f"<rect x='5' y='{y + 3}' width='18' height='18' rx='5' fill='{status}'/>")
         body.append(ui.text(32, y + 18, ui.fit(head, ui.S_TITEL + 1, W - 36), weight="700", size=ui.S_TITEL + 1, fill=ui.TEXT_STARK))
         y += 36
+        if sub:   # second line of the headline: what is charged to (a phone has no room for both in one line)
+            body.append(ui.text(32, y + 8, ui.fit("– " + sub, ui.S_TEXT + 1, W - 36), weight="700", size=ui.S_TEXT + 1, fill=ui.TEXT_STARK))
+            y += 24
     # the large number and the bar to the target
     if soc is not None:
         body.append(ui.text(4, y + 32, f"{_pct(soc)}", size=34, weight="700", fill=ui.TEXT_STARK))
         body.append(ui.text(4 + ui.breite_von(_pct(soc), 34) + 2, y + 32, "%", size=ui.S_TITEL, weight="700", fill=ui.TEXT_STARK))
         body.append(ui.text(4, y + 54, t["nx_soc"]))
         body.append(ui.fortschritt(118, y + 18, W - 126, [(soc, ui.AKZENT)], target_soc, h=16))
+        if goal is not None:
+            body.append(ui.zielmarke_hohl(118, y + 18, W - 126, goal, h=16))
         right = []
+        ty = 62 if goal is not None else 54   # below the hollow mark
         if target_soc is not None:
-            right.append(t["nx_target"].format(p=_pct(target_soc)))
+            right.append(t["nx_min" if goal is not None else "nx_target"].format(p=_pct(target_soc)))
         if km is not None:
             right.append(t["nx_for_km"].format(km=_n(km, t, 0)))
         if right:
-            body.append(ui.text(W - 8, y + 54, ui.fit(" · ".join(right), ui.S_TEXT, W - 130), "end", size=ui.S_TEXT, weight="700", fill=ui.TEXT_STARK))
-        alts.append(f"{t['nx_soc']} {_pct(soc)} %" + (", " + ", ".join(right) if right else ""))
-        y += 66
+            first = " · ".join(right)
+            first = first[:1].upper() + first[1:] if goal is not None else first
+            body.append(ui.text(W - 8, y + ty, ui.fit(first, ui.S_TEXT, W - 130), "end", size=ui.S_TEXT, weight="700", fill=ui.TEXT_STARK))
+        goal_s = t["nx_goal"].format(p=_pct(goal)) if goal is not None else ""
+        if goal_s:   # below it, the target the plan charges to (the hollow mark)
+            body.append(ui.text(W - 8, y + ty + 20, ui.fit(goal_s[:1].upper() + goal_s[1:], ui.S_TEXT, W - 130), "end", size=ui.S_TEXT,
+                                weight="700", fill=ui.TEXT_STARK))
+        alts.append(f"{t['nx_soc']} {_pct(soc)} %" + (", " + ", ".join(right + ([goal_s] if goal_s else [])) if right or goal_s else ""))
+        y += 94 if goal_s else 66
     # chips: plugged in, departure, charging ahead
     row1 = []
     if plugged is not None:

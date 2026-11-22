@@ -89,6 +89,7 @@ ab, **Blitz** = Start der Wallbox, **Uhr** = Zeit/Aufteilung, **Fahne** = Abfahr
 | Text | `text(...)`, `fit(...)` | Beschriftung, gekürzt | Stufen oben | leerer Text → nichts |
 | Kennzahl-Kachel | `kachel(x, y, w, wert, einheit, label)` | große Zahl, kleine Beschriftung | h 48, r 10 | Wert `None` → Kachel fehlt |
 | Fortschrittsbalken mit Zielmarke | `fortschritt(x, y, w, teile, ziel)` | Ladestand → Ziel, Lernstand → Bedarf | h 16, Pille; Ziel = Dreieck + Strich | ohne Ziel: nur Teile; leere Teile: nur Spur |
+| Zweite Zielmarke | `zielmarke_hohl(x, y, w, ziel)` | Nächste Abfahrt: mindestens (volle Marke) gegen geladen auf (Ziel des Plans) | hohles Dreieck unter dem Balken, gestrichelter Strich; Texte darunter 8 px tiefer | nur wenn das Ziel mehr als 0,5 % über dem Muss liegt |
 | Gestapelter Balken | `stapel(x, y, w, teile, gesamt)` | Quellen (Sonne/Netz), Auto/Verlust | h 10, Pille | Summe 0 → nur Spur |
 | Hantel (Tageszeile) | `hantel(x0, x1, y, frueh, abend, grenze)` | Ladestand früh → abend auf einer Spur | Spur 4, Punkte r 5 | `abend` fehlt → ein Punkt |
 | Pfeil (Ladezeile) | `pfeil(x0, x1, y, von, bis, farbe)` | Ladestand vorher → nachher | 4 px + Spitze | fehlt einer → nichts |

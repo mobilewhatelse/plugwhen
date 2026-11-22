@@ -107,6 +107,19 @@ def fortschritt(x: float, y: float, w: float, teile: list[tuple[float, str]], zi
     return "".join(out)
 
 
+def zielmarke_hohl(x: float, y: float, w: float, ziel: float | None, maximum: float = 100.0, h: float = 16,
+                   farbe: str = TEXT_STARK) -> str:
+    """A second target on a `fortschritt` bar: a hollow triangle below the bar and a dashed line (the solid triangle above is
+    the first one). For "at least" against "charged to"."""
+    if ziel is None or maximum <= 0:
+        return ""
+    xt = x + w * max(0.0, min(maximum, float(ziel))) / maximum
+    return (f"<line x1='{xt:.1f}' y1='{y - 3:.1f}' x2='{xt:.1f}' y2='{y + h + 3:.1f}' stroke='{farbe}' stroke-width='2' "
+            f"stroke-dasharray='3 2'/>"
+            f"<path d='M{xt - 7:.1f} {y + h + 12:.1f} L{xt + 7:.1f} {y + h + 12:.1f} L{xt:.1f} {y + h + 3:.1f} Z' fill='none' "
+            f"stroke='{farbe}' stroke-width='1.5'/>")
+
+
 def stapel(x: float, y: float, w: float, teile: list[tuple[float, str]], gesamt: float | None = None, h: float = 10,
            rest: str = FLAECHE) -> str:
     """A stacked bar over `gesamt` (default: the sum of the parts); what is left of the total is drawn in `rest`."""
