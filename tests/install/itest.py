@@ -444,7 +444,7 @@ def main():
     text = json.dumps(dash)
     log(s_d == 200 and list(dash) == ["views"] and rdid in text and pid in text,
         "the dashboard service builds the dashboard with this installation's entities", f"{s_d} {len(text)} chars")
-    log("evcc_plan" in text and ("Ohne evcc" in text or "Without evcc" in text) and ".sources" in text,
+    log("evcc_plan" in text and ("Ohne evcc" in text or "Without evcc" in text) and (".sources" in text or "get('sources')" in text),
         "the dashboard has the cards 'plan for evcc' (says what happens without evcc) and 'where the data comes from'")
     log("repository=viertelstunden-waechter" in text,
         "without the quarter-hour peak guard the dashboard has the card 'Goes well with: Viertelstunden-Waechter' (link to the marketplace)")
