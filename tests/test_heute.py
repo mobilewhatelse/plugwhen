@@ -1,0 +1,229 @@
+"""Tests for the dashboard views "today" and "week" (heute.py) and the building blocks (ui_bausteine.py)."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
+
+import heute  # noqa: E402
+import ui_bausteine as ui  # noqa: E402
+from horizon import Trip, horizon_plan  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+NOW = datetime(2026, 11, 22, 12, 57, tzinfo=TZ)          # Sunday
+CAP, CONS, EFF = 77.0, 0.21, 0.87
+
+
+def at(day, h, m=0):
+    return NOW.replace(hour=0, minute=0) + timedelta(days=day, hours=h, minutes=m)
+
+
+def trips():
+    return [Trip(at(0, 17), 8, 60, 20)] + [Trip(at(d, 7, 30), 27, 100, 46) for d in range(1, 6)] + [Trip(at(6, 13), 47, 120, 72)]
+
+
+def sun():
+    return {at(d, h) + timedelta(minutes=m): 3.0 for d in (0, 3) for h in range(11, 15) for m in (0, 15, 30, 45)}
+
+
+def horizon(soc=59.0, with_sun=True):
+    return horizon_plan(NOW, soc / 100 * CAP, CAP, CONS, trips(), sun() if with_sun else None, 11.0, efficiency=EFF, pref_kw=4.0)
+
+
+PLAN_TONIGHT = {"status": "planned", "planned_kwh": 20.0, "available_kwh": 0.0,
+                "windows": [{"start": at(0, 22, 40).isoformat(), "end": at(1, 2, 17).isoformat(), "energy_kwh": 20.0, "available_kwh": 0.0}]}
+
+
+def view(lang="de", **kw):
+    args = dict(soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, efficiency_learned=True,
+                plan={"status": "not_needed", "windows": []}, departure=at(0, 17), target_soc=45.0, horizon=horizon(),
+                plugged=False, notice_kind=None, pre_evening=None, daily_cap=80.0, lang=lang)
+    args.update(kw)
+    return heute.today_view(NOW, **args)
+
+
+def valid(svg: str) -> ET.Element:
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg"), root.tag
+    assert root.get("width") == "400", root.get("width")
+    return root
+
+
+class AdviceTests(unittest.TestCase):
+    def test_tonight_from_the_plan_plugged_in(self):
+        a = view(soc=30.0, plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), plugged=True)["today"]
+        self.assertEqual(a["kind"], "keep")
+        self.assertEqual(a["title"], "Angesteckt lassen – lädt ab 22:40")
+        self.assertIn("Für **morgen 07:30** fehlen **20,0 kWh**.", a["text"])
+        self.assertEqual(a["soc"], 30)
+        self.assertEqual(a["range_km"], round(0.30 * CAP / CONS))
+
+    def test_tonight_not_plugged_in_english(self):
+        a = view("en", soc=30.0, plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0))["today"]
+        self.assertEqual(a["title"], "Plug in today – charging from 22:40")
+        self.assertIn("**20.0 kWh** are missing for **tomorrow 07:30**.", a["text"])
+
+    def test_later_night_says_the_night(self):
+        h = horizon(with_sun=False)
+        a = view(horizon=h)["today"]
+        fn = h["first_need"]
+        start = datetime.fromisoformat(fn["latest_start_pref"])
+        self.assertEqual(a["kind"], "later")
+        night = start.date() - timedelta(days=1) if start.hour < 6 else start.date()
+        word = heute.T["de"]["wd_long"][night.weekday()] + "nacht" if (start.hour >= 18 or start.hour < 6) else ""
+        self.assertTrue(a["title"].startswith("Heute nicht anstecken – "), a["title"])
+        if word:
+            self.assertIn(word, a["title"])
+        self.assertIn("Heute ca. **8 km** (an langen Tagen bis 20), abends noch **", a["text"])
+        self.assertNotIn("Sonne", a["text"])   # no solar forecast: nothing about the sun
+
+    def test_charge_words(self):
+        t = heute.T["de"]
+        self.assertEqual(heute._charge_word(at(2, 22, 40), NOW, t), "Dienstagnacht")
+        self.assertEqual(heute._charge_word(at(3, 2, 0), NOW, t), "Dienstagnacht")     # after midnight: the night before
+        self.assertEqual(heute._charge_word(at(2, 10, 0), NOW, t), "Dienstag")
+        self.assertEqual(heute._charge_word(at(1, 23, 0), NOW, t), "morgen Nacht")
+        self.assertEqual(heute._charge_word(at(2, 22, 40), NOW, heute.T["en"]), "Tuesday night")
+        self.assertEqual(heute._charge_word(at(2, 10, 0), NOW, heute.T["en"]), "on Tuesday")
+
+    def test_nothing_needed(self):
+        h = {"status": "no_need", "days": [], "lasts_until": at(4, 7, 30).isoformat(), "first_need": None}
+        a = view(horizon=h)["today"]
+        self.assertEqual(a["title"], "Kein Laden nötig – reicht bis Do 07:30")
+        self.assertEqual(view(horizon=None)["today"]["title"], "Kein Laden nötig")
+
+    def test_warning_says_plug_in(self):
+        self.assertEqual(view(notice_kind="plug_in")["today"]["kind"], "plug")
+        self.assertEqual(view(notice_kind="too_late")["today"]["title"], "Jetzt anstecken – das Ziel wird knapp")
+
+    def test_sun_today(self):
+        a = view()["today"]
+        self.assertIn("Heute Sonne fürs Auto", a["text"])
+        h = horizon()
+        h["sun_windows"] = []
+        self.assertIn("Heute keine Sonne fürs Auto.", view(horizon=h)["today"]["text"])
+
+    def test_unknown_soc_no_card(self):
+        v = view(soc=None)
+        self.assertIsNone(v["today"])
+        self.assertIsNone(v["fill_chart"])
+        self.assertIsNone(v["way_chart"])
+        self.assertIsNone(v["week_chart"])
+
+    def test_never_none_in_the_text(self):
+        partial = {"status": "ok", "days": [{"departure": at(1, 7, 30).isoformat()}], "first_need": {"departure": at(1, 7, 30).isoformat()}}
+        for lang in ("de", "en"):
+            for h in (None, {}, partial, {"status": "ok"}, horizon()):
+                v = view(lang, horizon=h)
+                for key in ("title", "text", "alt"):
+                    self.assertNotIn("None", v["today"][key], (lang, h))
+                for key in ("fill_chart", "way_chart", "week_chart"):
+                    if v[key]:
+                        self.assertNotIn("None", v[key])
+                        valid(v[key])
+
+
+class ChartTests(unittest.TestCase):
+    def test_all_charts_are_valid_svg_in_both_languages(self):
+        for lang in ("de", "en"):
+            for kw in ({}, dict(soc=30.0, plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), plugged=True),
+                       dict(horizon=horizon(with_sun=False), daily_cap=None, efficiency_learned=False)):
+                v = view(lang, **kw)
+                for key in ("fill_chart", "way_chart", "week_chart"):
+                    root = valid(v[key])
+                    self.assertTrue(root.find("{http://www.w3.org/2000/svg}title").text, key)
+                for key in ("fill_alt", "way_alt", "week_alt"):
+                    self.assertTrue(v["today"][key], key)
+
+    def test_fill_shows_sun_and_grid_to_the_target(self):
+        svg = heute.chart_fill(30, 70, 10, "de")
+        self.assertIn(ui.SONNE, svg)
+        self.assertIn(ui.NETZ, svg)
+        self.assertIn("Netz +30", svg)
+        self.assertIn("Ziel 70 %", svg)
+        self.assertIn("Ziel 45 % erreicht", heute.chart_fill(59, 45, 0, "de"))
+        self.assertEqual(heute.chart_fill(None, 45), "")
+
+    def test_way_has_now_trips_charge_and_departure(self):
+        svg, alt = heute.chart_way(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, efficiency_learned=True,
+                                   plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), plugged=True, lang="de")
+        valid(svg)
+        for word in ("Der Weg bis zur Abfahrt morgen 07:30", "angesteckt", "Fahrt ca. 8 km", "kWh ins Auto", "aus der Wallbox",
+                     "Verlust (13 %, gemessen)", "bereit mit 52 %"):
+            self.assertIn(word, svg)
+        self.assertIn("17,4 kWh ins Auto", alt)
+
+    def test_week_rows_and_charging(self):
+        svg, alt = heute.chart_week(NOW, soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=horizon(with_sun=False),
+                                    daily_cap=80.0, lang="de")
+        valid(svg)
+        for word in ("Diese Woche bis Sa 28.11.", "erwartet", "Verbrauch", "× laden", "So", "heute", "Mo", "23.11.", "lang 46",
+                     "Akku", "Netz", "Grenze"):
+            self.assertIn(word, svg)
+        self.assertIn("stroke-dasharray='3 2'", svg)    # the limit
+        self.assertIn("7 Tage", alt)
+        self.assertNotIn("Sonnenanteil", svg)           # without a solar forecast no sun share
+        en, _ = heute.chart_week(NOW, soc=59.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=horizon(), lang="en")
+        self.assertIn("This week until Sat 28.11.", en)
+        self.assertIn("sun share", en)
+
+    def test_week_without_look_ahead_is_empty(self):
+        for h in (None, {}, {"status": "unknown_soc"}, {"status": "ok", "days": []}):
+            self.assertEqual(heute.chart_week(NOW, soc=50.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=h), ("", ""))
+
+    def test_old_look_ahead_without_the_display_keys(self):
+        h = horizon()
+        for d in h["days"]:
+            for k in ("km", "km_high", "soc_start_pct", "soc_after_pct", "range_km"):
+                d.pop(k)
+        v = view(horizon=h)
+        for key in ("fill_chart", "way_chart", "week_chart"):
+            valid(v[key])
+        self.assertNotIn("None", v["today"]["text"])
+
+    def test_long_texts_are_cut_for_a_phone(self):
+        self.assertEqual(ui.fit("kurz", 12, 200), "kurz")
+        cut = ui.fit("x" * 80, 12, 100)
+        self.assertTrue(cut.endswith("…"))
+        self.assertLessEqual(ui.breite_von(cut, 12), 100 + 12)
+
+
+class BlockTests(unittest.TestCase):
+    def test_blocks_without_data_are_empty(self):
+        self.assertEqual(ui.kachel(0, 0, 100, None, "km", "x"), "")
+        self.assertEqual(ui.kacheln(0, [(None, "km", "x")]), "")
+        self.assertEqual(ui.hantel(0, 100, 10, None, None), "")
+        self.assertEqual(ui.pfeil(0, 100, 10, None, 50, ui.NETZ), "")
+        self.assertEqual(ui.marke(100, 10, "", ui.OK), "")
+        self.assertEqual(ui.hinweis(""), "")
+        self.assertEqual(ui.text(0, 0, None), "")
+
+    def test_status_never_by_colour_alone(self):
+        for colour, sign in ui.STATUS_ZEICHEN.items():
+            svg = ui.hinweis("Grenze überschritten", colour)
+            valid(svg)
+            self.assertIn(sign, svg)
+
+    def test_blocks_make_valid_images(self):
+        body = (ui.kacheln(0, [("190", "km", "erwartet"), ("40", "kWh", "Verbrauch")]) + ui.fortschritt(8, 60, 380, [(40, ui.AKZENT), (20, ui.SONNE)], 80)
+                + ui.stapel(8, 90, 380, [(5, ui.SONNE), (10, ui.NETZ)], 20) + ui.spur(10, 200, 120, 80) + ui.hantel(10, 200, 120, 60, 40)
+                + ui.pfeil(10, 200, 140, 20, 60, ui.NETZ) + ui.marke(390, 160, "Netz", ui.NETZ)
+                + ui.legende(4, 190, [("ring", ui.AKZENT, "früh"), ("kreis", ui.AKZENT, "abends"), ("strich", ui.TEXT_STARK, "Grenze"), ("quadrat", ui.SONNE, "Sonne")]))
+        valid(ui.svg(200, "Test & <Probe>", body))
+        valid(ui.zeitstrahl("Titel", [{"main": "12:57", "sub": "jetzt", "title": "x", "right": "59 %"},
+                                      {"main": "Di", "title": "y", "bar": ([(3, ui.SONNE)], 5), "note": "Verlust", "filled": True}]))
+        valid(ui.zeitstrahl("leer", []))
+
+    def test_no_plugwhen_imports(self):
+        src = (Path(ui.__file__)).read_text(encoding="utf-8")
+        self.assertNotIn("from .", src)
+        self.assertNotIn("homeassistant", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,582 @@
+"""The dashboard views "today" and "week" (pure Python, no Home Assistant imports). Display only: nothing here decides,
+plans or switches; every number comes from what the plan, the look-ahead and the need already computed.
+
+* `advice`: what to do today, as one headline and one sentence ("No need to plug in today - charge Tuesday night").
+* `chart_fill`: the state of charge on its way to the target: in the battery, from the sun, from the grid, the target.
+* `chart_way`: the way to the departure as a timeline: now, the sun window, the trips per day, the charging, the departure.
+* `chart_week`: one row per day of the coming week (state of charge in the morning and in the evening, km, kWh, source) with
+  the charging between the days.
+* `today_view`: all of it for the plan sensor, each part on its own (a part that fails is left out, never the sensor).
+
+The SVG is shown as an image (data URI), so it cannot read the theme: like `charts.py` it uses mid tones that read on a light
+and a dark background, and it is 400 px wide for a phone. Every chart has a `<title>` and a text for the alt attribute.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from . import ui_bausteine as ui
+    from .charts import _as_dt
+except ImportError:  # pragma: no cover
+    import ui_bausteine as ui
+    from charts import _as_dt
+
+W = ui.BREITE                 # width of every chart: a phone shows it about 1:1
+URGENT = ("plug_in", "low", "too_late", "not_reachable")
+
+T = {
+    "de": dict(
+        wd=["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+        wd_long=["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
+        today="heute", tomorrow="morgen", now="jetzt",
+        t_plug="Heute anstecken", t_plug_at="Heute anstecken – lädt ab {t}", t_keep="Angesteckt lassen",
+        t_keep_at="Angesteckt lassen – lädt ab {t}", t_keep_now="Angesteckt lassen – lädt jetzt",
+        t_later="Heute nicht anstecken – {w} laden", t_later_sun="Heute nicht anstecken – {w} mit Sonne laden",
+        t_enough="Kein Laden nötig – reicht bis {d}", t_enough_all="Kein Laden nötig", t_urgent="Jetzt anstecken – das Ziel wird knapp",
+        w_night="{d}nacht", w_day="{d}", w_tonight="heute Nacht", w_today="heute", w_tom_night="morgen Nacht", w_tom="morgen",
+        s_day="{d} ca. **{km} km**{hi}, abends noch **{soc} %**.", s_hi=" (an langen Tagen bis {km})",
+        s_day_nokm="{d} abends noch **{soc} %**.",
+        s_need="Für **{d}** fehlen **{kwh} kWh**.", s_sun="Heute Sonne fürs Auto {a}–{b}, bis {kwh} kWh.",
+        s_sun_spare="Heute Sonne, aber nichts zu laden.", s_nosun="Heute keine Sonne fürs Auto.",
+        s_evening="Die Energie für die spätere Fahrt am {d} wird schon vorher geladen.",
+        in_batt="im Akku {p} %", sun="Sonne +{p}", grid="Netz +{p}", target="Ziel {p} %", reached="Ziel {p} % erreicht",
+        way_to="Der Weg bis zur Abfahrt {d}", way_days="Die nächsten Tage bis {d}",
+        plugged="angesteckt", unplugged="nicht angesteckt", soc_now="Ladestand jetzt", range="{km} km Reichweite",
+        sun_row="Sonne fürs Auto {kwh} kWh", sun_spare="Sonne, aber nichts zu laden", sun_sub="{a}–{b} · {kwh} kWh möglich",
+        trip_one="Fahrt ca. {km} km", trip_more="{n} Fahrten ca. {km} km", trip_nokm="Fahrt", trips_nokm="{n} Fahrten",
+        trip_sub_hi="lang bis {km} km", from_t="ab {t}", evening="abends",
+        car_in="{kwh} kWh ins Auto", from_wb="{kwh} kWh aus der Wallbox", loss="{kwh} kWh Verlust ({p} %, {how})",
+        measured="gemessen", estimated="geschätzt", until_t="bis {t}", latest="spätestens", charge_label="Laden",
+        ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", leaves_with="fährt mit {p} %",
+        week_to="Diese Woche bis {d}", k_km="erwartet", k_kwh="Verbrauch", k_charges="× laden", k_wb="{kwh} kWh",
+        k_sun="Sonnenanteil", no_trip="keine Fahrt", long="lang {km}",
+        src_sun="Sonne", src_pre="vorgeladen", src_grid="Netz", src_batt="Akku",
+        ch_night="Nachtladung", ch_day="Laden", ch_sun="Sonnenladung", ch_sub_latest="spät. ab {t}", ch_sub_sun="Sonne {t}",
+        ch_amounts="Auto {car}", ch_loss="−{kwh} Verlust",
+        lg_morning="früh", lg_evening="abends", lg_limit="Grenze", lg_note="kWh = Verbrauch der Fahrten",
+        alt_fill="Ladestand {soc} %, Ziel {target} %", alt_week="{n} Tage, {km} km, {c}× laden, {kwh} kWh aus der Wallbox",
+        alt_way="Zeitstrahl bis {d}: ",
+    ),
+    "en": dict(
+        wd=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        wd_long=["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+        today="today", tomorrow="tomorrow", now="now",
+        t_plug="Plug in today", t_plug_at="Plug in today – charging from {t}", t_keep="Keep it plugged in",
+        t_keep_at="Keep it plugged in – charging from {t}", t_keep_now="Keep it plugged in – charging now",
+        t_later="No need to plug in today – charge {w}", t_later_sun="No need to plug in today – charge {w} with the sun",
+        t_enough="No charging needed – lasts until {d}", t_enough_all="No charging needed", t_urgent="Plug in now – the target gets tight",
+        w_night="{d} night", w_day="on {d}", w_tonight="tonight", w_today="today", w_tom_night="tomorrow night", w_tom="tomorrow",
+        s_day="{d} about **{km} km**{hi}, **{soc} %** left in the evening.", s_hi=" (up to {km} on a long day)",
+        s_day_nokm="{d} **{soc} %** left in the evening.",
+        s_need="**{kwh} kWh** are missing for **{d}**.", s_sun="Sun for the car today {a}-{b}, up to {kwh} kWh.",
+        s_sun_spare="Sun today, but nothing to charge.", s_nosun="No sun for the car today.",
+        s_evening="The energy for the later trip on {d} is charged beforehand.",
+        in_batt="in the battery {p} %", sun="sun +{p}", grid="grid +{p}", target="target {p} %", reached="target {p} % reached",
+        way_to="The way to the departure {d}", way_days="The next days until {d}",
+        plugged="plugged in", unplugged="not plugged in", soc_now="state of charge now", range="{km} km range",
+        sun_row="sun for the car {kwh} kWh", sun_spare="sun, but nothing to charge", sun_sub="{a}-{b} · {kwh} kWh possible",
+        trip_one="trip about {km} km", trip_more="{n} trips about {km} km", trip_nokm="trip", trips_nokm="{n} trips",
+        trip_sub_hi="long up to {km} km", from_t="from {t}", evening="evening",
+        car_in="{kwh} kWh into the car", from_wb="{kwh} kWh from the wallbox", loss="{kwh} kWh loss ({p} %, {how})",
+        measured="measured", estimated="estimated", until_t="until {t}", latest="latest", charge_label="charging",
+        ready_with="ready with {p} %", range_ca="about {km} km range", departure="departure", leaves_with="leaves with {p} %",
+        week_to="This week until {d}", k_km="expected", k_kwh="used", k_charges="× charging", k_wb="{kwh} kWh",
+        k_sun="sun share", no_trip="no trip", long="long {km}",
+        src_sun="sun", src_pre="ahead", src_grid="grid", src_batt="battery",
+        ch_night="Overnight", ch_day="Charging", ch_sun="Sun charge", ch_sub_latest="by {t}", ch_sub_sun="sun {t}",
+        ch_amounts="car {car}", ch_loss="−{kwh} loss",
+        lg_morning="morning", lg_evening="evening", lg_limit="limit", lg_note="kWh = used by the trips",
+        alt_fill="State of charge {soc} %, target {target} %", alt_week="{n} days, {km} km, {c}x charging, {kwh} kWh from the wallbox",
+        alt_way="Timeline until {d}: ",
+    ),
+}
+
+
+def _t(lang: str | None) -> dict[str, Any]:
+    return T["de" if (lang or "").lower().startswith("de") else "en"]
+
+
+def _de(t: dict[str, Any]) -> bool:
+    return t["wd"][0] == "Mo"
+
+
+def _n(x: float | None, t: dict[str, Any], nd: int = 1) -> str:
+    """A number for the text: one decimal (none with nd=0), a decimal comma in German."""
+    s = f"{float(x or 0):.{nd}f}"
+    return s.replace(".", ",") if _de(t) else s
+
+
+def _pct(x: float | None) -> str:
+    return f"{float(x or 0):.0f}"
+
+
+def _f(d: dict | None, key: str) -> float | None:
+    try:
+        v = (d or {}).get(key)
+        return None if v is None or isinstance(v, bool) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _local(v: Any, now: datetime) -> datetime | None:
+    dt = _as_dt(v)
+    if dt is None:
+        return None
+    if dt.tzinfo is not None and now.tzinfo is not None:
+        return dt.astimezone(now.tzinfo)
+    if dt.tzinfo is None and now.tzinfo is not None:
+        return dt.replace(tzinfo=now.tzinfo)
+    return dt
+
+
+def _day(d: date, now: datetime, t: dict[str, Any]) -> str:
+    if d == now.date():
+        return t["today"]
+    if d == now.date() + timedelta(days=1):
+        return t["tomorrow"]
+    return t["wd"][d.weekday()]
+
+
+def _when(dt: datetime, now: datetime, t: dict[str, Any]) -> str:
+    return f"{_day(dt.date(), now, t)} {dt:%H:%M}"
+
+
+def _charge_word(dt: datetime, now: datetime, t: dict[str, Any]) -> str:
+    """'Dienstagnacht', 'Dienstag', 'morgen Nacht': a start before 6 in the morning belongs to the night before."""
+    d, night = dt.date(), dt.hour >= 18 or dt.hour < 6
+    if dt.hour < 6:
+        d -= timedelta(days=1)
+    if d == now.date():
+        return t["w_tonight"] if night else t["w_today"]
+    if d == now.date() + timedelta(days=1):
+        return t["w_tom_night"] if night else t["w_tom"]
+    return (t["w_night"] if night else t["w_day"]).format(d=t["wd_long"][d.weekday()])
+
+
+# ---------- the days of the look-ahead ----------
+
+def day_groups(horizon: dict | None, now: datetime) -> list[dict[str, Any]]:
+    """The rows of the look-ahead per day (local date): km, the state of charge at the first departure and after the last trip,
+    the energy from the wallbox and where it comes from. Keys an older look-ahead does not have stay None."""
+    out: dict[date, dict[str, Any]] = {}
+    for d in (horizon or {}).get("days") or []:
+        if not isinstance(d, dict):
+            continue
+        dep = _local(d.get("departure"), now)
+        if dep is None:
+            continue
+        g = out.setdefault(dep.date(), {"date": dep.date(), "first": dep, "last": dep, "rows": [], "km": 0.0, "km_ok": True,
+                                         "km_high": 0.0, "high_ok": True, "need": 0.0, "sun": 0.0, "pre": 0.0, "grid": 0.0,
+                                         "soc_start": _f(d, "soc_start_pct"), "soc_end": None, "range": _f(d, "range_km"),
+                                         "need_row": None})
+        g["rows"].append(d)
+        g["last"] = max(g["last"], dep)
+        km, high = _f(d, "km"), _f(d, "km_high")
+        g["km_ok"] = g["km_ok"] and km is not None
+        g["km"] += km or 0.0
+        g["high_ok"] = g["high_ok"] and high is not None
+        g["km_high"] += max(high or 0.0, km or 0.0)
+        g["soc_end"] = _f(d, "soc_after_pct")
+        for key, name in (("need_kwh", "need"), ("sun_direct_kwh", "sun"), ("precharge_kwh", "pre"), ("grid_kwh", "grid")):
+            g[name] += _f(d, key) or 0.0
+        if g["need_row"] is None and (_f(d, "need_kwh") or 0.0) >= 0.2:
+            g["need_row"] = d
+    groups = sorted(out.values(), key=lambda g: g["date"])
+    for g in groups:
+        g["km"] = round(g["km"], 1) if g["km_ok"] else None
+        g["km_high"] = round(g["km_high"], 1) if g["high_ok"] and g["km"] is not None and g["km_high"] > g["km"] + 0.5 else None
+    return groups
+
+
+def _plan_charge(plan: dict | None, now: datetime) -> dict[str, Any] | None:
+    """The charging of the plan for the next departure: first start, last end, wallbox energy, sun energy (future part only)."""
+    p = plan or {}
+    if p.get("status") not in ("planned", "infeasible"):
+        return None
+    ws = []
+    for w in p.get("windows") or []:
+        a, b = _local(w.get("start"), now), _local(w.get("end"), now)
+        if a is not None and b is not None and b > now:
+            ws.append((a, b, _f(w, "energy_kwh") or 0.0, _f(w, "available_kwh") or 0.0))
+    if not ws:
+        return None
+    return {"start": max(min(w[0] for w in ws), now), "end": max(w[1] for w in ws), "kwh": sum(w[2] for w in ws),
+            "sun": min(sum(w[2] for w in ws), sum(w[3] for w in ws)), "from_plan": True}
+
+
+def _sun_start(h: dict, fn: dict, now: datetime) -> datetime | None:
+    """A need the sun covers: when it is charged - its own sun window, else the earlier window that charges ahead for it
+    (horizon.precharge), else the start of its window at home."""
+    win = next((w.get("from") for w in h.get("sun_windows") or [] if w.get("departure") == fn.get("departure")
+                and w.get("purpose") == "need"), None)
+    pre = [p.get("sun_from") for p in h.get("precharge") or [] if p.get("for_departure") == fn.get("departure") and p.get("sun_from")]
+    cands = [x for x in (_local(v, now) for v in [win, *pre]) if x is not None]
+    return max(min(cands), now) if cands else _local(fn.get("window_start"), now)
+
+
+# ---------- what to do today ----------
+
+def advice(now: datetime, *, soc: float | None, range_km: float | None, plan: dict | None, departure: Any, horizon: dict | None,
+           plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, lang: str | None) -> dict[str, Any] | None:
+    """One headline and one sentence (markdown with **bold**). None while the state of charge is unknown."""
+    if soc is None:
+        return None
+    t = _t(lang)
+    h = horizon or {}
+    groups = day_groups(h, now)
+    charge = _plan_charge(plan, now)
+    dep = _local(departure, now)
+    need_for, need_kwh = (dep, charge["kwh"]) if charge and dep else (None, None)
+    fn = h.get("first_need") if isinstance(h.get("first_need"), dict) else None
+    start = charge["start"] if charge else None
+    sun_only = False
+    if start is None and fn:
+        start = _local(fn.get("latest_start_pref") or fn.get("latest_start"), now)
+        need_for, need_kwh = _local(fn.get("departure"), now), _f(fn, "need_kwh")
+        sun_only = bool(fn.get("covered_by_sun"))
+        if sun_only:
+            start = _sun_start(h, fn, now) or start
+    noon = datetime.combine(now.date() + timedelta(days=1), datetime.min.time().replace(hour=12), tzinfo=now.tzinfo)
+    soon = start is not None and start < noon
+    kind: str
+    if notice_kind in ("too_late", "not_reachable") and plugged is not True:
+        kind, title = "urgent", t["t_urgent"]
+    elif notice_kind in URGENT or pre_evening or soon:
+        at = start if start is not None and start > now + timedelta(minutes=5) else None
+        if plugged is True:
+            kind = "keep"
+            title = t["t_keep_at"].format(t=_when(at, now, t) if at.date() != now.date() else f"{at:%H:%M}") if at else (
+                t["t_keep_now"] if charge and charge["start"] <= now + timedelta(minutes=5) else t["t_keep"])
+        else:
+            kind = "plug"
+            title = t["t_plug_at"].format(t=_when(at, now, t) if at.date() != now.date() else f"{at:%H:%M}") if at else t["t_plug"]
+    elif start is not None:
+        kind = "later"
+        title = (t["t_later_sun"] if sun_only else t["t_later"]).format(w=_charge_word(start, now, t))
+    else:
+        kind = "enough"
+        lu = _local(h.get("lasts_until"), now)
+        title = t["t_enough"].format(d=_when(lu, now, t)) if lu else t["t_enough_all"]
+
+    parts = []
+    g = next((g for g in groups if g["first"] > now), None)
+    if g is not None and g["soc_end"] is not None:
+        if g["km"] is not None:
+            hi = t["s_hi"].format(km=_n(g["km_high"], t, 0)) if g["km_high"] else ""
+            parts.append(t["s_day"].format(d=_day(g["date"], now, t).capitalize(), km=_n(g["km"], t, 0), hi=hi, soc=_pct(g["soc_end"])))
+        else:
+            parts.append(t["s_day_nokm"].format(d=_day(g["date"], now, t).capitalize(), soc=_pct(g["soc_end"])))
+    if kind != "enough" and need_for is not None and need_kwh and need_kwh >= 0.2:
+        parts.append(t["s_need"].format(d=_when(need_for, now, t), kwh=_n(need_kwh, t)))
+    pe_for = _local((pre_evening or {}).get("for_departure"), now)
+    if pe_for is not None:
+        parts.append(t["s_evening"].format(d=_when(pe_for, now, t)))
+    if h.get("sun_used"):
+        today = [w for w in h.get("sun_windows") or [] if (_local(w.get("from"), now) or now).date() == now.date()
+                 and (_local(w.get("to"), now) or now) > now]
+        useful = [w for w in today if w.get("purpose") in ("need", "precharge")]
+        if useful:
+            a, b = _local(useful[0].get("from"), now), _local(useful[0].get("to"), now)
+            parts.append(t["s_sun"].format(a=f"{a:%H:%M}", b=f"{b:%H:%M}", kwh=_n(_f(useful[0], "used_kwh") or _f(useful[0], "sun_kwh"), t)))
+        elif today:
+            parts.append(t["s_sun_spare"])
+        else:
+            parts.append(t["s_nosun"])
+    text = " ".join(parts)
+    return {"kind": kind, "title": title, "text": text, "soc": round(float(soc)), "range_km": round(range_km) if range_km else None,
+            "at": now.isoformat(), "alt": f"{title}. {text}".replace("**", "")}
+
+
+# ---------- the state of charge on its way to the target ----------
+
+def chart_fill(soc: float | None, target: float | None, sun_pct: float = 0.0, lang: str | None = None) -> str:
+    """A pill from 0 to 100 %: accent = in the battery, sun, grid, a triangle = the target (ui.fortschritt)."""
+    t = _t(lang)
+    if soc is None:
+        return ""
+    soc = max(0.0, min(100.0, float(soc)))
+    tgt = max(0.0, min(100.0, float(target))) if target is not None else None
+    L, R, y = 8, W - 8, 22
+    sun = grid = 0.0
+    if tgt is not None and tgt > soc + 0.5:
+        sun = max(0.0, min(tgt - soc, float(sun_pct or 0.0)))
+        grid = tgt - soc - sun
+    body = [ui.fortschritt(L, y, R - L, [(soc, ui.AKZENT), (sun, ui.SONNE), (grid, ui.NETZ)], tgt)]
+    ly = y + 16 + 20
+    right = (t["reached"] if tgt <= soc + 0.5 else t["target"]).format(p=_pct(tgt)) if tgt is not None else ""
+    items = [("kreis", ui.AKZENT, t["in_batt"].format(p=_pct(soc)))]
+    if sun >= 0.5:
+        items.append(("kreis", ui.SONNE, t["sun"].format(p=_pct(sun))))
+    if grid >= 0.5:
+        items.append(("kreis", ui.NETZ, t["grid"].format(p=_pct(grid))))
+    body.append(ui.legende(L, ly, items, w=int(R - (ui.breite_von(right, 13) + 12 if right else 0))))
+    body.append(ui.text(R, ly, right, "end", size=13, weight="700", fill=ui.TEXT_STARK))
+    alt = t["alt_fill"].format(soc=_pct(soc), target=_pct(tgt) if tgt is not None else "–")
+    return ui.svg(ly + 8, alt, "".join(body))
+
+
+# ---------- the way to the departure ----------
+
+def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_kwh: float, consumption: float, efficiency: float,
+                 efficiency_learned: bool, plan: dict | None, departure: Any, target_soc: float | None, horizon: dict | None,
+                 plugged: bool | None, t: dict[str, Any]) -> tuple[datetime | None, list[dict[str, Any]], bool]:
+    h = horizon or {}
+    groups = day_groups(h, now)
+    charge = _plan_charge(plan, now)
+    end, end_soc = None, None
+    if charge and _local(departure, now):
+        end, end_soc = _local(departure, now), target_soc
+        charge["car_soc"] = target_soc
+    else:
+        fn = h.get("first_need") if isinstance(h.get("first_need"), dict) else None
+        if fn and _local(fn.get("departure"), now):
+            end = _local(fn.get("departure"), now)
+            row = next((d for g in groups for d in g["rows"] if d.get("departure") == fn.get("departure")), {})
+            end_soc = _f(row, "soc_start_pct")
+            start = _local(fn.get("latest_start_pref") or fn.get("latest_start"), now)
+            if fn.get("covered_by_sun"):
+                start = _sun_start(h, fn, now) or start
+            if start is not None:
+                charge = {"start": max(start, now), "end": end, "kwh": _f(fn, "need_kwh") or 0.0,
+                          "sun": (_f(row, "sun_direct_kwh") or 0.0) + (_f(row, "precharge_kwh") or 0.0), "from_plan": False,
+                          "car_soc": None if fn.get("covered_by_sun") else end_soc,   # charged with the sun days before: no arrow to it
+                          "label": t["src_sun"] if fn.get("covered_by_sun") else t["latest"]}
+    if end is None:   # nothing to charge: the trips of the next three days
+        near = [g for g in groups if g["first"] > now and g["date"] <= now.date() + timedelta(days=2)]
+        if near:
+            end = near[-1]["last"]
+            row = near[-1]["rows"][-1]
+            end_soc = _f(row, "soc_start_pct")
+    charged = charge is not None
+    rows: list[dict[str, Any]] = []
+    state = t["plugged"] if plugged is True else t["unplugged"] if plugged is False else t["soc_now"]
+    rows.append({"at": now, "mark": "now", "main": f"{now:%H:%M}", "sub": t["now"], "title": state,
+                 "line": t["range"].format(km=_n(range_km, t, 0)) if range_km else "", "right": f"{_pct(soc)} %"})
+    if h.get("sun_used") and not (charge and charge.get("label") == t["src_sun"]):   # a charge with the sun is its own row
+        for w in h.get("sun_windows") or []:
+            a, b = _local(w.get("from"), now), _local(w.get("to"), now)
+            if a is None or b is None or b <= now or (end is not None and a >= end):
+                continue
+            use = w.get("purpose") in ("need", "precharge")
+            kwh = _f(w, "used_kwh") if use else None
+            rows.append({"at": max(a, now), "mark": "sun", "main": f"{_day(a.date(), now, t)}" if a.date() != now.date() else t["until_t"].format(t=f"{b:%H:%M}"),
+                         "sub": f"{a:%H:%M}–{b:%H:%M}" if a.date() != now.date() else t["now"] if a <= now else f"{a:%H:%M}",
+                         "title": t["sun_row"].format(kwh=_n(kwh, t)) if use and kwh else t["sun_spare"],
+                         "line": t["sun_sub"].format(a=f"{a:%H:%M}", b=f"{b:%H:%M}", kwh=_n(_f(w, "sun_kwh"), t)), "right": ""})
+            break
+    for g in groups:
+        if g["first"] <= now or (end is not None and g["first"] >= end) or len([r for r in rows if r["mark"] == "trip"]) >= 5:
+            continue
+        n = len(g["rows"])
+        last = g["rows"][-1] if g["last"] != end else g["rows"][-2] if n > 1 else None
+        if g["km"] is not None:
+            title = (t["trip_one"] if n == 1 else t["trip_more"]).format(km=_n(g["km"], t, 0), n=n)
+            line = (t["trip_sub_hi"].format(km=_n(g["km_high"], t, 0)) + " · " if g["km_high"] else "") + f"{_n(g['km'] * consumption, t)} kWh"
+        else:
+            title, line = (t["trip_nokm"] if n == 1 else t["trips_nokm"].format(n=n)), ""
+        after = _f(last, "soc_after_pct") if last else None
+        rows.append({"at": g["first"], "mark": "trip", "main": _day(g["date"], now, t), "sub": t["from_t"].format(t=f"{g['first']:%H:%M}"),
+                     "title": title, "line": line, "right": f"{_pct(after)} %" if after is not None else "",
+                     "right_sub": t["evening"] if after is not None else ""})
+    if charged:
+        wb, eff = float(charge["kwh"] or 0.0), max(0.1, min(1.0, float(efficiency or 0.9)))
+        car = wb * eff
+        a, b = charge["start"], charge["end"]
+        main = _when(a, now, t) if a.date() != now.date() else f"{a:%H:%M}"
+        rows.append({"at": a, "mark": "charge", "main": main,
+                     "sub": t["until_t"].format(t=f"{b:%H:%M}") if charge["from_plan"] else charge.get("label") or t["latest"],
+                     "title": t["car_in"].format(kwh=_n(car, t)), "line": t["from_wb"].format(kwh=_n(wb, t)),
+                     "right": f"→ {_pct(charge.get('car_soc'))} %" if charge.get("car_soc") is not None else "",
+                     "bar": ([(min(car, float(charge.get("sun") or 0.0)), ui.SONNE),
+                              (max(0.0, car - float(charge.get("sun") or 0.0)), ui.NETZ)], wb),
+                     "note": t["loss"].format(kwh=_n(wb - car, t), p=_pct((1 - eff) * 100),
+                                              how=t["measured"] if efficiency_learned else t["estimated"]) if wb > 0 else ""})
+    if end is not None:
+        rng = end_soc / 100.0 * capacity_kwh / consumption if end_soc is not None and consumption > 0 else None
+        rows.append({"at": end, "mark": "end", "main": _when(end, now, t), "sub": t["departure"],
+                     "title": (t["ready_with"] if charged else t["leaves_with"]).format(p=_pct(end_soc)) if end_soc is not None else t["departure"],
+                     "line": t["range_ca"].format(km=_n(rng, t, 0)) if rng else "",
+                     "right": f"{_pct(end_soc)} %" if end_soc is not None else ""})
+    rows.sort(key=lambda r: (r["at"], ["now", "sun", "trip", "charge", "end"].index(r["mark"])))
+    return end, rows, charged
+
+
+def chart_way(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
+              efficiency_learned: bool = False, plan: dict | None = None, departure: Any = None, target_soc: float | None = None,
+              horizon: dict | None = None, plugged: bool | None = None, lang: str | None = None) -> tuple[str, str]:
+    """The timeline (SVG) and its alt text. Empty while the state of charge is unknown."""
+    t = _t(lang)
+    if soc is None or capacity_kwh <= 0 or consumption <= 0:
+        return "", ""
+    range_km = soc / 100.0 * capacity_kwh / consumption
+    end, rows, charged = _rows_of_way(now, soc=soc, range_km=range_km, capacity_kwh=capacity_kwh, consumption=consumption,
+                                      efficiency=efficiency, efficiency_learned=efficiency_learned, plan=plan, departure=departure,
+                                      target_soc=target_soc, horizon=horizon, plugged=plugged, t=t)
+    head = (t["way_to"] if charged else t["way_days"]).format(d=_when(end, now, t)) if end is not None else t["soc_now"].capitalize()
+    style = {"now": (ui.TEXT_STARK, False, False), "sun": (ui.SONNE, True, False), "trip": (ui.AKZENT, False, True),
+             "charge": (ui.NETZ, True, False), "end": (ui.AKZENT, True, False)}
+    for r in rows:
+        r["colour"], r["filled"], r["dashed"] = style[r["mark"]]
+        if r["mark"] == "sun":
+            r["main_colour"] = ui.SONNE
+        if r["mark"] == "charge" and r.get("sub") == t["src_sun"]:
+            r["colour"] = ui.SONNE
+    alt = (t["alt_way"].format(d=_when(end, now, t)) if end is not None else "") + "; ".join(
+        " ".join(x for x in (r["main"], r["title"], r.get("line", ""), r.get("right", "")) if x) for r in rows)
+    return ui.zeitstrahl(head, rows, alt), alt
+
+
+# ---------- the week ----------
+
+def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
+               plan: dict | None = None, departure: Any = None, horizon: dict | None = None, daily_cap: float | None = None,
+               lang: str | None = None, days: int = 7) -> tuple[str, str]:
+    """One row per day from today on (as far as the look-ahead reaches, at most `days`), the charging between the days."""
+    t = _t(lang)
+    h = horizon or {}
+    if soc is None or capacity_kwh <= 0 or consumption <= 0 or h.get("status") not in ("ok", "no_need"):
+        return "", ""
+    groups = day_groups(h, now)
+    if not groups:
+        return "", ""
+    last_day = min(now.date() + timedelta(days=days - 1), groups[-1]["date"])
+    by_date = {g["date"]: g for g in groups}
+    eff = max(0.1, min(1.0, float(efficiency or 0.9)))
+    plan_charge = _plan_charge(plan, now)
+    dep = _local(departure, now)
+    # the figures on top
+    shown = [g for g in groups if g["date"] <= last_day]
+    km = sum(g["km"] or 0.0 for g in shown)
+    used = km * consumption
+    charges = [g for g in shown if g["need"] >= 0.2]
+    wb = sum(g["need"] for g in charges)
+    sunk = sum(g["sun"] + g["pre"] for g in charges)
+    body = [ui.text(4, 20, t["week_to"].format(d=f"{t['wd'][last_day.weekday()]} {last_day:%d.%m.}"), weight="700", size=15,
+                    fill=ui.TEXT_STARK)]
+    figs = [(_n(km, t, 0), "km", t["k_km"]), (_n(used, t, 0), "kWh", t["k_kwh"]),
+            (f"{len(charges)}", t["k_charges"], t["k_wb"].format(kwh=_n(wb, t, 0)))]
+    if wb > 0 and h.get("sun_used"):
+        figs.append((_pct(sunk / wb * 100), "%", t["k_sun"]))
+    body.append(ui.kacheln(30, figs))
+    y = 100
+    XK, B0, B1, XE, XS = 112, 124, 262, 318, W - 4
+    cap = max(0.0, min(100.0, float(daily_cap))) if daily_cap is not None else None
+    level = float(soc)
+    d = now.date()
+    n_days = 0
+    while d <= last_day:
+        g = by_date.get(d)
+        if g is not None and g["need"] >= 0.2:   # the charging before this day's trip, in a frame of its own
+            row = g["need_row"] or {}
+            after = _f(row, "soc_start_pct")
+            before = max(0.0, after - g["need"] * eff / capacity_kwh * 100.0) if after is not None else None
+            first = _local(row.get("departure"), now)
+            sun_part = g["sun"] + g["pre"]
+            if plan_charge and dep is not None and first is not None and abs((first - dep).total_seconds()) < 60:
+                start, b = plan_charge["start"], plan_charge["end"]
+                sub = f"{_day(start.date(), now, t)} {start:%H:%M}–{b:%H:%M}" if start.date() != now.date() else f"{start:%H:%M}–{b:%H:%M}"
+            elif g["grid"] < 0.2 and sun_part > 0:   # the sun covers it: when the sun charges it
+                start = _sun_start(h, {"departure": row.get("departure"), "window_start": row.get("window_start")}, now)
+                sub = t["ch_sub_sun"].format(t=_when(start, now, t)) if start else ""
+            else:
+                start = _local(row.get("latest_start_pref") or row.get("latest_start"), now)
+                sub = t["ch_sub_latest"].format(t=_when(start, now, t)) if start else ""
+            sunny = g["grid"] < 0.2 and sun_part > 0
+            label = t["ch_sun"] if sunny else (t["ch_night"] if start is not None and (start.hour >= 18 or start.hour < 6) else t["ch_day"])
+            colour = ui.SONNE if sunny else ui.NETZ
+            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='48' rx='12' fill='{colour}' fill-opacity='0.08' "
+                        f"stroke='{colour}' stroke-opacity='0.8' stroke-width='1.5'/>")
+            body.append(ui.text(10, y + 12, ui.fit(label, 13, B0 - 16), weight="700", size=13, fill=ui.TEXT_STARK))
+            body.append(ui.text(10, y + 30, ui.fit(sub, 11, B0 - 16), size=11))
+            body.append(ui.spur(B0, B1, y + 8, cap))
+            body.append(ui.pfeil(B0, B1, y + 8, before, after, colour))
+            if before is not None and after is not None:
+                body.append(ui.text(B0, y + 30, f"{_pct(before)} → {_pct(after)} %", size=11))
+                level = after
+            body.append(ui.text(XE, y + 12, f"+{_n(g['need'], t)}", "end", weight="700", size=13, fill=ui.TEXT_STARK))
+            body.append(ui.text(XE, y + 30, t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t)), "end", size=11))
+            body.append(ui.marke(XS, y + 12, t["src_sun"] if sunny else t["src_grid"], colour))
+            body.append(ui.text(XS, y + 30, ui.fit(t["ch_amounts"].format(car=_n(g["need"] * eff, t)), 10, XS - XE - 4), "end", size=10))
+            y += 54
+        if d == now.date():   # today: a mark on the left and a light background
+            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='44' rx='8' fill='{ui.FLAECHE}' fill-opacity='0.08'/>"
+                        f"<rect x='2' y='{y - 2}' width='4' height='36' rx='2' fill='{ui.AKZENT}'/>")
+        body.append(ui.text(12, y + 12, t["wd"][d.weekday()], weight="700", size=14, fill=ui.TEXT_STARK))
+        body.append(ui.text(12, y + 30, t["today"] if d == now.date() else f"{d:%d.%m.}", size=11))
+        body.append(ui.spur(B0, B1, y + 8, cap))
+        if g is None:
+            body.append(ui.text(XK, y + 12, "–", "end", size=13))
+            body.append(ui.hantel(B0, B1, y + 8, None, level))
+            body.append(ui.text(B0, y + 30, f"{t['no_trip']} · {_pct(level)} %", size=11))
+        else:
+            if g["km"] is not None:
+                body.append(ui.text(XK, y + 12, _n(g["km"], t, 0), "end", weight="700", size=14, fill=ui.TEXT_STARK))
+                if g["km_high"]:
+                    body.append(ui.text(XK, y + 30, t["long"].format(km=_n(g["km_high"], t, 0)), "end", size=11))
+            early = g["soc_start"] if g["soc_start"] is not None else level
+            late = g["soc_end"]
+            body.append(ui.hantel(B0, B1, y + 8, early, late))
+            if late is not None:
+                body.append(ui.text(B0, y + 30, f"{_pct(early)} → {_pct(late)} %", size=11))
+                level = late
+            if g["km"] is not None:
+                body.append(ui.text(XE, y + 12, f"−{_n(g['km'] * consumption, t)}", "end", weight="700", size=13, fill=ui.TEXT_STARK))
+            label, colour = ((t["src_grid"], ui.NETZ) if g["grid"] >= 0.2 else (t["src_pre"], ui.SONNE) if g["pre"] >= 0.2
+                             else (t["src_sun"], ui.SONNE) if g["sun"] >= 0.2 else (t["src_batt"], ui.AKZENT))
+            body.append(ui.marke(XS, y + 12, label, colour))
+        y += 50
+        n_days += 1
+        d += timedelta(days=1)
+    ly = y + 6
+    body.append(ui.legende(6, ly, [("ring", ui.AKZENT, t["lg_morning"]), ("kreis", ui.AKZENT, t["lg_evening"]),
+                                   ("strich", ui.TEXT_STARK, t["lg_limit"]), ("quadrat", ui.SONNE, t["src_sun"]),
+                                   ("quadrat", ui.NETZ, t["src_grid"])]))
+    body.append(ui.text(6, ly + 18, t["lg_note"], size=11))
+    alt = t["alt_week"].format(n=n_days, km=_n(km, t, 0), c=len(charges), kwh=_n(wb, t, 0))
+    return ui.svg(ly + 26, alt, "".join(body)), alt
+
+
+# ---------- for the plan sensor ----------
+
+def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
+               efficiency_learned: bool, plan: dict | None, departure: Any, target_soc: float | None, horizon: dict | None,
+               plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, daily_cap: float | None,
+               lang: str | None) -> dict[str, Any]:
+    """The attributes of the plan sensor for the views today and week. Each part is made on its own: one that fails is None."""
+    out: dict[str, Any] = {"today": None, "fill_chart": None, "way_chart": None, "week_chart": None}
+    range_km = soc / 100.0 * capacity_kwh / consumption if soc is not None and capacity_kwh > 0 and consumption > 0 else None
+    try:
+        out["today"] = advice(now, soc=soc, range_km=range_km, plan=plan, departure=departure, horizon=horizon, plugged=plugged,
+                              notice_kind=notice_kind, pre_evening=pre_evening, lang=lang)
+    except Exception:  # noqa: BLE001 - a display must never break the plan sensor
+        pass
+    extra: dict[str, str] = {}
+    try:
+        cap_sun = 0.0
+        p = plan or {}
+        if p.get("status") in ("planned", "infeasible") and capacity_kwh > 0:
+            cap_sun = min(_f(p, "available_kwh") or 0.0, _f(p, "planned_kwh") or 0.0) * max(0.1, efficiency) / capacity_kwh * 100.0
+        out["fill_chart"] = chart_fill(soc, target_soc, cap_sun, lang) or None
+        if soc is not None:
+            extra["fill_alt"] = _t(lang)["alt_fill"].format(soc=_pct(soc), target=_pct(target_soc) if target_soc is not None else "–")
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        svg, alt = chart_way(now, soc=soc, capacity_kwh=capacity_kwh, consumption=consumption, efficiency=efficiency,
+                             efficiency_learned=efficiency_learned, plan=plan, departure=departure, target_soc=target_soc,
+                             horizon=horizon, plugged=plugged, lang=lang)
+        out["way_chart"], extra["way_alt"] = svg or None, alt
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        svg, alt = chart_week(now, soc=soc, capacity_kwh=capacity_kwh, consumption=consumption, efficiency=efficiency, plan=plan,
+                              departure=departure, horizon=horizon, daily_cap=daily_cap, lang=lang)
+        out["week_chart"], extra["week_alt"] = svg or None, alt
+    except Exception:  # noqa: BLE001
+        pass
+    if out["today"] is not None:
+        out["today"] = {**out["today"], **extra}
+    return out

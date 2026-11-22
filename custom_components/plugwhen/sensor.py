@@ -15,6 +15,7 @@ from . import PlugwhenEntry
 from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_windows)
 from .evcc_plan import evcc_plan
+from .heute import today_view
 from .messages import ahead_text, evening_text
 from .notice import tip_ahead
 from .sources import data_sources
@@ -132,7 +133,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     """The charging plan until the next departure. The attributes are the interface other integrations read
     (for example the quarter-hour peak guard): `windows`, `needed_kwh`, `planned_kwh`, `departure`, `target_soc`, `executed`."""
 
-    _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips"})
+    _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
+                                        "fill_chart", "way_chart", "week_chart"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -182,7 +184,23 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "horizon": v.horizon, "horizon_chart": chart_horizon(v.horizon, self.hass.config.language),
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),
+            # the dashboard views "today" and "week" (0.10.2): only shown, from the values above (heute.py)
+            **self._today(),
         }
+
+    def _today(self) -> dict[str, Any]:
+        v = self.vehicle
+        try:
+            return today_view(
+                dt_util.now(), soc=v.soc, capacity_kwh=float(v.cfg.get("capacity_kwh") or 60.0), consumption=float(v.consumption or 0.0),
+                efficiency=self.plug.efficiency_of(v), efficiency_learned=v.efficiency is not None, plan=v.charge_plan,
+                departure=(dt_util.parse_datetime(v.pre_evening["by"]) if v.pre_evening else None) or v.departure,
+                target_soc=v.need.target_soc if v.need else None, horizon=v.horizon, plugged=v.plugged,
+                notice_kind=v.notice.kind if v.notice else None, pre_evening=v.pre_evening,
+                daily_cap=float(v.cfg.get("daily_cap_soc") or 80.0) if int(v.cfg.get("days_ahead") or 3) > 1 else None,
+                lang=self.hass.config.language)
+        except Exception:  # noqa: BLE001 - a display must never break the plan sensor
+            return {}
 
 
     def _tip(self) -> str | None:
