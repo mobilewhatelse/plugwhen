@@ -316,5 +316,58 @@ class TimeChipTests(unittest.TestCase):
         self.assertEqual(ui.symbol("?", 0, 0, ui.AKZENT), "")
 
 
+class NextDepartureTests(unittest.TestCase):
+    """0.10.2: the card 'Next departure' as a graphic: headline, large state of charge with the bar to the target, chips."""
+
+    TIP = {"kind": "charge", "day": "2026-11-23", "departure": at(2, 6).isoformat(), "kwh": 7.0,
+           "latest_start": at(2, 5, 20).isoformat(), "latest_start_pref": at(2, 4, 12).isoformat()}
+
+    def test_charging_needed_tomorrow(self):
+        for lang, words in (("de", ("Morgen laden nötig – für Di 06:00", "86", "Ziel 70 %", "für 158 km", "angesteckt",
+                                    "spätestens ab Di 04:12 · 4 kW", "volle Leistung ab Di 05:20", "fehlen 7 kWh")),
+                            ("en", ("Charging needed tomorrow – for Tue 06:00", "target 70 %", "plugged in", "latest from Tue 04:12 · 4 kW",
+                                    "full power from Tue 05:20", "7 kWh missing"))):
+            svg, alt = heute.chart_next(NOW, soc=86.0, plugged=True, target_soc=69.8, km=158.4, departure=at(1, 7, 30), tip=self.TIP,
+                                        pref_kw=4.0, lang=lang)
+            valid(svg)
+            for w in words:
+                self.assertIn(w, alt)          # every number in the alt text
+            self.assertIn("width='400'", svg)
+            self.assertNotIn("None", svg + alt)
+
+    def test_headlines(self):
+        ready, _ = heute.chart_next(NOW, soc=80.0, plugged=False, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de")
+        self.assertIn("Bereit für morgen 07:30", ready)
+        self.assertIn("nicht angesteckt", ready)
+        to, _ = heute.chart_next(NOW, soc=40.0, plugged=None, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de")
+        self.assertIn("Bis morgen 07:30 auf 60 %", to)
+        self.assertNotIn("angesteckt", to)    # unknown: no chip
+        no, _ = heute.chart_next(NOW, soc=40.0, plugged=True, target_soc=99.0, km=None, departure=at(1, 7, 30), reachable=False, lang="de")
+        self.assertIn("Ziel mit dem Akku nicht erreichbar", no)
+        sun, alt = heute.chart_next(NOW, soc=50.0, plugged=None, target_soc=60.0, km=None, departure=None, lang="en",
+                                    tip={"kind": "sun", "day": "2026-11-23", "kwh": 5.0, "sun_from": at(1, 10).isoformat(),
+                                         "sun_to": at(1, 13).isoformat()})
+        self.assertIn("Charge ahead with the sun tomorrow", alt)
+        self.assertIn("sun 10:00-13:00", alt)
+        pre, alt = heute.chart_next(NOW, soc=50.0, plugged=True, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de",
+                                    pre_evening={"by": at(1, 6).isoformat(), "kwh": 4.2})
+        self.assertIn("Wird schon vorher geladen", alt)
+        self.assertIn("bis morgen 06:00 · 4,2 kWh", alt)
+        ahead, alt = heute.chart_next(NOW, soc=50.0, plugged=True, target_soc=60.0, km=None, departure=at(1, 7, 30), lang="de",
+                                      ahead={"filling": True, "target_soc": 80, "days": 3})
+        self.assertIn("im Voraus bis 80 % (3 Tage)", alt)
+
+    def test_missing_data(self):
+        self.assertEqual(heute.chart_next(NOW, soc=None, plugged=None, target_soc=None, km=None, departure=None), ("", ""))
+        svg, alt = heute.chart_next(NOW, soc=55.0, plugged=None, target_soc=None, km=None, departure=None, lang="de")
+        valid(svg)
+        self.assertIn("55", alt)
+        self.assertNotIn("Ziel", alt)
+        svg, alt = heute.chart_next(NOW, soc=None, plugged=None, target_soc=None, km=None, departure=at(1, 7), lang="en",
+                                    tip={"kind": "charge", "day": "x", "kwh": None})
+        valid(svg)
+        self.assertNotIn("None", svg + alt)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -66,6 +66,12 @@ T = {
         ck_ok="erfüllt", ck_open="offen",
         ss_title="Wie viel Sonne ins Auto ging", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage",
         ss_row="{p} % Sonne", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, davon {p} % Sonne",
+        nx_ready="Bereit für {d}", nx_to="Bis {d} auf {p} %", nx_charge="{w} laden nötig – für {d}", nx_sun="{w} mit Sonne vorladen",
+        nx_before="Wird schon vorher geladen", nx_unreach="Ziel mit dem Akku nicht erreichbar", nx_soc="Ladestand jetzt",
+        nx_target="Ziel {p} %", nx_for_km="für {km} km", nx_plugged="angesteckt", nx_unplugged="nicht angesteckt",
+        nx_dep="Abfahrt {t}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
+        nx_full="volle Leistung ab {t}", nx_missing="fehlen {kwh} kWh", nx_sun_win="Sonne {a}–{b}", nx_sun_kwh="{kwh} kWh vorladen",
+        nx_by="bis {t} · {kwh} kWh",
     ),
     "en": dict(
         wd=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -105,6 +111,12 @@ T = {
         ck_ok="done", ck_open="open",
         ss_title="How much sun went into the car", ss_last="last charge", ss_week="7 days", ss_month="30 days",
         ss_row="{p} % sun", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, {p} % of it sun",
+        nx_ready="Ready for {d}", nx_to="{p} % by {d}", nx_charge="Charging needed {w} – for {d}", nx_sun="Charge ahead with the sun {w}",
+        nx_before="Charged beforehand", nx_unreach="Target cannot be reached with this battery", nx_soc="state of charge now",
+        nx_target="target {p} %", nx_for_km="for {km} km", nx_plugged="plugged in", nx_unplugged="not plugged in",
+        nx_dep="leaves {t}", nx_ahead="ahead up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
+        nx_full="full power from {t}", nx_missing="{kwh} kWh missing", nx_sun_win="sun {a}-{b}", nx_sun_kwh="charge {kwh} kWh ahead",
+        nx_by="by {t} · {kwh} kWh",
     ),
 }
 
@@ -671,3 +683,121 @@ def chart_sun_share(data: dict[str, Any] | None, lang: str | None = None) -> tup
     body.append(ui.legende(104, y + 2, [("quadrat", ui.SONNE, t["src_sun"]), ("quadrat", ui.NETZ, t["src_grid"])]))
     alt = "; ".join(alts)
     return ui.svg(y + 12, alt, "".join(body)), alt
+
+
+def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target_soc: float | None, km: float | None,
+               departure: Any, reachable: bool | None = None, ahead: dict | None = None, tip: dict | None = None,
+               pre_evening: dict | None = None, pref_kw: float | None = None, lang: str | None = None) -> tuple[str, str]:
+    """The next departure (0.10.2, it was a line of text): a short headline, the state of charge as a large number with a bar to
+    the target at the departure, chips for plugged in and the departure, and for tomorrow's charging the times as chips.
+    `tip`: the heads-up of the notification (notice.Ahead as a dict). Missing values leave their element out."""
+    t = _t(lang)
+    dep = _local(departure, now)
+    if soc is None and dep is None:
+        return "", ""
+    dep_s = _when(dep, now, t) if dep is not None else ""
+    tp = tip or {}
+    kind = tp.get("kind")
+    tday = _local(tp.get("departure"), now)
+    day = tp.get("day")
+    word = None
+    if day is not None:
+        try:
+            dd = day if isinstance(day, date) else date.fromisoformat(str(day))
+            word = _day(dd, now, t)
+        except ValueError:
+            word = None
+    # the headline: the one thing to know
+    if reachable is False:
+        head, status = t["nx_unreach"], ui.WARNUNG
+    elif pre_evening:
+        head, status = t["nx_before"], ui.INFO
+    elif kind == "charge":
+        head, status = t["nx_charge"].format(w=word or "", d=_when(tday, now, t) if tday is not None else "").rstrip(" –"), ui.WARNUNG
+    elif kind == "sun":
+        head, status = t["nx_sun"].format(w=word or ""), ui.SONNE
+    elif soc is not None and target_soc is not None and soc >= target_soc - 0.5 and dep_s:
+        head, status = t["nx_ready"].format(d=dep_s), ui.OK
+    elif target_soc is not None and dep_s:
+        head, status = t["nx_to"].format(d=dep_s, p=_pct(target_soc)), ui.AKZENT
+    else:
+        head, status = "", ui.AKZENT
+    head = " ".join(head.split())
+    head = head[:1].upper() + head[1:]
+    alts = [head] if head else []
+    body = []
+    y = 4
+    if head:
+        sign = ui.STATUS_ZEICHEN.get(status, "")
+        if sign:
+            body.append(f"<circle cx='13' cy='{y + 11}' r='9' fill='{status}'/>" + ui.text(13, y + 15.5, sign, "middle", fill="#ffffff", weight="700"))
+            body.append(ui.text(28, y + 16, ui.fit(head, 15, W - 32), weight="700", size=15, fill=ui.TEXT_STARK))
+        else:
+            body.append(f"<rect x='6' y='{y + 3}' width='14' height='14' rx='4' fill='{status}'/>")
+            body.append(ui.text(28, y + 16, ui.fit(head, 15, W - 32), weight="700", size=15, fill=ui.TEXT_STARK))
+        y += 30
+    # the large number and the bar to the target
+    if soc is not None:
+        body.append(ui.text(4, y + 30, f"{_pct(soc)}", size=32, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(4 + ui.breite_von(_pct(soc), 32) + 2, y + 30, "%", size=14, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(4, y + 48, t["nx_soc"], size=11))
+        body.append(ui.fortschritt(110, y + 18, W - 118, [(soc, ui.AKZENT)], target_soc, h=14))
+        right = []
+        if target_soc is not None:
+            right.append(t["nx_target"].format(p=_pct(target_soc)))
+        if km is not None:
+            right.append(t["nx_for_km"].format(km=_n(km, t, 0)))
+        if right:
+            body.append(ui.text(W - 8, y + 48, ui.fit(" · ".join(right), 11, W - 120), "end", size=11, weight="700", fill=ui.TEXT_STARK))
+        alts.append(f"{t['nx_soc']} {_pct(soc)} %" + (", " + ", ".join(right) if right else ""))
+        y += 58
+    # chips: plugged in, departure, charging ahead
+    row1 = []
+    if plugged is not None:
+        row1.append(("stecker", t["nx_plugged"] if plugged else t["nx_unplugged"], ui.OK if plugged else ui.WARNUNG))
+    if dep_s:
+        row1.append(("fahne", t["nx_dep"].format(t=dep_s), ui.AKZENT))
+    ah = ahead or {}
+    if ah.get("filling") and _f(ah, "target_soc") is not None:
+        row1.append(("uhr", t["nx_ahead"].format(p=_pct(_f(ah, "target_soc")), n=ah.get("days") or "–"), ui.AKZENT))
+    if row1:
+        body.append(ui.chips(4, y, row1))
+        alts += [c[1] for c in row1]
+        y += 26
+    # tomorrow's charging as time chips
+    row2 = []
+    if pre_evening and _local(pre_evening.get("by"), now) is not None:
+        row2.append(("uhr", t["nx_by"].format(t=_when(_local(pre_evening.get("by"), now), now, t),
+                                              kwh=_n(_f(pre_evening, "kwh"), t)), ui.INFO))
+    elif kind == "charge":
+        ls_pref, ls = _local(tp.get("latest_start_pref"), now), _local(tp.get("latest_start"), now)
+        if ls_pref is not None:
+            row2.append(("uhr", t["nx_latest"].format(t=_when(ls_pref, now, t), kw=f"{float(pref_kw or 4.0):g}"), ui.NETZ))
+        if ls is not None:
+            row2.append(("blitz", t["nx_full"].format(t=_when(ls, now, t)), ui.NETZ))
+        if _f(tp, "kwh") is not None:
+            row2.append(("blitz", t["nx_missing"].format(kwh=_n(_f(tp, "kwh"), t, 0)), ui.WARNUNG))
+    elif kind == "sun":
+        a, b = _local(tp.get("sun_from"), now), _local(tp.get("sun_to"), now)
+        if a is not None and b is not None:
+            row2.append(("uhr", t["nx_sun_win"].format(a=f"{a:%H:%M}", b=f"{b:%H:%M}"), ui.SONNE))
+        if _f(tp, "kwh") is not None:
+            row2.append(("blitz", t["nx_sun_kwh"].format(kwh=_n(_f(tp, "kwh"), t, 0)), ui.SONNE))
+    if row2:
+        # two lines if needed: what does not fit in the first one goes into the second
+        first, rest, xx = [], [], 4.0
+        for c in row2:
+            wch = ui.breite_von(c[1], 11) + 32
+            (first if xx + wch <= W - 4 and not rest else rest).append(c)
+            if c in first:
+                xx += wch
+        body.append(ui.chips(4, y, first))
+        y += 26
+        if rest:
+            body.append(ui.chips(4, y, rest))
+            y += 26
+        alts += [c[1] for c in row2]
+    if not body:
+        return "", ""
+    alt = "; ".join(a for a in alts if a)
+    return ui.svg(y + 2, alt, "".join(body)), alt

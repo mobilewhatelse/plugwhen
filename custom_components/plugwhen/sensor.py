@@ -15,7 +15,7 @@ from . import PlugwhenEntry
 from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_windows)
 from .evcc_plan import evcc_plan
-from .heute import chart_checks, chart_sun_share, today_view
+from .heute import chart_checks, chart_next, chart_sun_share, today_view
 from .messages import ahead_text, evening_text
 from .notice import tip_ahead
 from .sources import data_sources
@@ -134,7 +134,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     (for example the quarter-hour peak guard): `windows`, `needed_kwh`, `planned_kwh`, `departure`, `target_soc`, `executed`."""
 
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
-                                        "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt"})
+                                        "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -185,8 +185,28 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),
             # the dashboard views "today" and "week" (0.10.2): only shown, from the values above (heute.py)
-            **self._today(),
+            **self._today(), **self._next(),
         }
+
+    def _next(self) -> dict[str, Any]:
+        """The card 'Next departure' as a graphic (0.10.2, only shown, from the values of the need and the heads-up)."""
+        v, now = self.vehicle, dt_util.now()
+        try:
+            n = v.need
+            a = tip_ahead(v.horizon, now)
+            tip = None
+            if a is not None:
+                tip = {"kind": a.kind, "day": a.day.isoformat(), "departure": a.departure, "kwh": a.kwh, "latest_start": a.latest_start,
+                       "latest_start_pref": a.latest_start_pref, "sun_from": a.sun_from, "sun_to": a.sun_to}
+            svg, alt = chart_next(
+                now, soc=v.soc, plugged=v.plugged,
+                target_soc=(v.need_must.target_soc if v.need_must else None) or (n.target_soc if n else None),
+                km=n.km if n else None, departure=v.departure, reachable=n.reachable if n else None, ahead=v.ahead,
+                tip=tip if not (tip and tip["kind"] == "charge" and v.pre_evening) else None,
+                pre_evening=v.pre_evening, pref_kw=float(v.cfg.get("charge_kw_pref") or 4.0), lang=self.hass.config.language)
+            return {"next_chart": svg or None, "next_alt": alt or None}
+        except Exception:  # noqa: BLE001 - a display must never break the plan sensor
+            return {}
 
     def _today(self) -> dict[str, Any]:
         v = self.vehicle

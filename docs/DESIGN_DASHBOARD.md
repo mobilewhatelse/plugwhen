@@ -101,6 +101,8 @@ Zeitstrahl-Etappe (`dict`): `main`, `sub` (links), `title`, `line` (Mitte), `rig
 - Steuerung und Stand: `<small>…</small>`.
 - Kennzahl rechts: `# 59 %` in einer schmalen Karte (`grid_options.columns: 4`).
 - Jede Karte, die Attribute liest, wartet auf ihre Sensoren (`_wait_for_sensors`), jedes Attribut über `.get`.
+- Nicht überladen: ein Reiter „Heute“ mit höchstens 4–5 Karten; Seltenes in Gruppen (Abschnitt mit Überschrift, darin
+  Untertitel als `heading` mit `heading_style: subtitle`). Drei Reiter: Heute, Woche, Einstellungen.
 - Keine Tabellen. Listen von Zuständen als Aufzählung mit Statuszeichen vorne (✓ ok, ⓘ Hinweis, ⚠ Warnung, ✕ Fehler) und
   dem Namen fett: `- ✓ **Ladestand:** Sensor `sensor.x``. Entitätsnamen bleiben Text (vollständig, kopierbar) und kommen
   darum nicht in eine Grafik.

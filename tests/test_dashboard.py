@@ -29,7 +29,7 @@ class DashboardTest(unittest.TestCase):
                 self.assertNotIn(f'"entity": "{eid}"', text, key)
             else:
                 self.assertIn(eid, text, key)
-        self.assertEqual([v["path"] for v in views], ["plugwhen", "woche", "lernen", "details"])   # 0.10.2: tab Week, the old paths stay
+        self.assertEqual([v["path"] for v in views], ["plugwhen", "woche", "einstellungen"])   # 0.10.2: three tabs
         self.assertEqual(views[0]["type"], "sections")
 
     def test_the_latest_messages_can_be_read_on_the_dashboard(self):
@@ -135,8 +135,8 @@ class DashboardTest(unittest.TestCase):
     def test_language(self):
         de = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "de"), ensure_ascii=False)
         en = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "en-GB"), ensure_ascii=False)
-        self.assertIn("Nächste Abfahrt", de)
-        self.assertIn("Next departure", en)
+        self.assertIn("Was heute zu tun ist", de)
+        self.assertIn("What to do today", en)
 
     def test_only_standard_cards(self):
         views = build_views([{"name": "X", "ids": ids("x")}], "en")
@@ -217,7 +217,7 @@ class DashboardTest(unittest.TestCase):
         main = {"feedback_text": "text.fb", "feedback_send": "button.fb", "share_usage": "switch.share"}
         for lang, words in (("de", "Flottenwerte sind aus"), ("en", "Fleet values are off")):
             views = build_views([{"name": "X", "ids": ids("x")}], lang, main_ids=main)
-            first = views[2]["sections"][0]["cards"][0]              # tab Learning, at the top
+            first = views[2]["sections"][1]["cards"][0]              # tab Settings, after the controls
             self.assertEqual(first["type"], "conditional")
             self.assertEqual(first["conditions"], [{"condition": "state", "entity": "switch.share", "state": "off"}])
             self.assertIn(words, json.dumps(first, ensure_ascii=False))
@@ -330,9 +330,8 @@ class WeekPreviewTests(unittest.TestCase):
                     for c in sec["cards"]:
                         for inner in c.get("cards", [c]):
                             self.assertNotIn("|---", json.dumps(inner), (lang, v["path"]))
-        section = [s for s in build_views([{"name": "Car", "ids": ids("car")}], "de")[1]["sections"]
-                   if s["cards"][0].get("heading") == "Die nächsten Abfahrten"][0]
-        self.assertEqual(len(section["cards"]), 3)   # heading, chart, text
+        section = build_views([{"name": "Car", "ids": ids("car")}], "de")[1]["sections"][0]
+        self.assertEqual(len(section["cards"]), 4)   # heading, week chart, departures text, basis
         self.assertEqual(len(self._card("de")), 1)
 
     def test_departures_text(self):
@@ -394,7 +393,7 @@ class WallboxStartTests(unittest.TestCase):
     @staticmethod
     def _plan_card(lang):
         views = build_views([{"name": "Car", "ids": ids("car")}], lang)
-        return [c["content"] for s in views[0]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"] and "'chart')" in c["content"]][0]
+        return [c["content"] for s in views[2]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"] and "'chart')" in c["content"]][0]
 
     def _render(self, content, attrs):
         import jinja2
@@ -435,7 +434,7 @@ class SunShareCardTests(unittest.TestCase):
 
     def test_one_card_in_the_details_that_stays_visible(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
-        details = json.dumps(views[3])
+        details = json.dumps(views[2])
         self.assertIn("car_sun_share", details)
         self.assertNotIn("car_sun_share", json.dumps(views[0]))
         cards = self._card("de")
@@ -653,25 +652,37 @@ class TodayWeekCardTests(unittest.TestCase):
             self.assertEqual(views[0]["sections"][0]["cards"][0]["heading"], today_h)          # what to do today first
             self.assertEqual(views[1]["sections"][0]["cards"][0]["heading"], week_h)
             heads = [c.get("heading") for v in views for s in v["sections"] for c in s["cards"] if c["type"] == "heading"]
-            for kept in (("Plan für evcc", "Bereit zum Schalten?", "Letzte Hinweise", "Eingetragene Fahrten", "Die nächsten Abfahrten",
-                          "Woher die Daten kommen", "Einstellungen", "Potenzial", "Lernmodus") if lang == "de" else ("Plan for evcc",)):
+            for kept in (("Plan für evcc", "Bereit zum Schalten?", "Letzte Hinweise", "Eingetragene Fahrten", "Ladeplan",
+                          "Woher die Daten kommen", "Einstellungen", "Potenzial", "Lernmodus", "Lernen und Lernstand",
+                          "Ladeplan und Wallbox", "Quellen und evcc", "Steckzeiten", "Wann laden Sie?") if lang == "de"
+                         else ("Plan for evcc", "Learning and what was learned")):
                 self.assertIn(kept, heads)   # nothing is lost, only moved
+
+    def test_today_has_few_cards(self):
+        """0.10.2, not overloaded: Today has what to do, the next departure, the way to it and the messages."""
+        for lang in ("de", "en"):
+            views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+            cards = [c for s in views[0]["sections"] for c in s["cards"] if c["type"] != "heading"]
+            self.assertLessEqual(len(cards), 5)
+            self.assertTrue(any("'next_chart'" in c.get("content", "") for c in cards))
+            self.assertTrue(any("'way_chart'" in c.get("content", "") for c in cards))
+
+    def test_next_departure_chart_and_the_line_of_an_older_state(self):
+        card = [c["content"] for c in self._cards("de", "plugwhen") if "'next_chart'" in c.get("content", "")][0]
+        self.assertEqual(self._render(card, {"next_chart": "<svg/>", "next_alt": "Morgen laden nötig [x]"}),
+                         "![Morgen laden nötig (x)](data:image/svg+xml;utf8,<svg/>)")
+        old = self._render(card, {"soc": 86.0, "plugged": True, "target_soc": 69.8, "range_km": 158.4})
+        self.assertIn("**Ladestand jetzt:** 86.0 %", old)          # without the chart (older state): the line as before
 
     def test_today_card_renders_full_partial_and_empty(self):
         for lang in ("de", "en"):
             cards = self._cards(lang, "plugwhen")
-            left, right = cards[1]["content"], cards[2]["content"]
-            self.assertEqual(cards[1]["grid_options"], {"columns": 8})
+            left, right = cards[1]["content"], cards[1]["content"]
             full = {"today": self.TODAY, "wallbox_decides": False, "evcc_plan": None, "safety_check": None}
             text = self._render(left, full, states_map={"select.car_mode": "learn"})
             self.assertIn("## Heute nicht anstecken – Dienstagnacht laden", text)
             self.assertIn("**27 km**", text)
             self.assertIn("Lernmodus" if lang == "de" else "Learn mode", text)
-            r = self._render(right, full, states_map={"sensor.car_readiness": "ready"})
-            self.assertIn("# 59 %", r)
-            self.assertIn("190", r)
-            self.assertIn("✓", r)
-            self.assertIn("12:57", r)
             safety = self._render(left, {**full, "safety_check": {"reason": "stall"}}, states_map={"select.car_mode": "direct"})
             self.assertIn("**" + ("Sicherheitsprüfung" if lang == "de" else "Safety check"), safety)
             for attrs in ({}, {"today": None}, {"today": {"soc": None}}, {"restored": True}):
@@ -685,11 +696,11 @@ class TodayWeekCardTests(unittest.TestCase):
 
     def test_charts_with_alt_text(self):
         cards = self._cards("de", "plugwhen")
-        fill = [c["content"] for c in cards if c["type"] == "markdown" and "'fill_chart'" in c["content"]][0]
-        attrs = {"fill_chart": "<svg/>", "fill_alt": "Ladestand 59 %, Ziel 90 % [x]"}
-        self.assertEqual(self._render(fill, attrs), "![Ladestand 59 %, Ziel 90 % (x)](data:image/svg+xml;utf8,<svg/>)")
-        self.assertEqual(self._render(fill, {}), "")
-        self.assertEqual(self._render(fill, {"fill_chart": "<svg/>"}), "![](data:image/svg+xml;utf8,<svg/>)")
+        way = [c["content"] for c in cards if c["type"] == "markdown" and "'way_chart'" in c["content"]][0]
+        attrs = {"way_chart": "<svg/>", "way_alt": "Zeitstrahl bis Di [x]"}
+        self.assertEqual(self._render(way, attrs), "![Zeitstrahl bis Di (x)](data:image/svg+xml;utf8,<svg/>)")
+        self.assertEqual(self._render(way, {}), "")
+        self.assertEqual(self._render(way, {"way_chart": "<svg/>"}), "![](data:image/svg+xml;utf8,<svg/>)")
 
     def test_basis_line(self):
         for lang, words in (("de", ("Grundlagen", "Fahrprofil aus 91 Tagen", "21.0 kWh/100 km (gelernt) bei 3 °C", "Ladeverlust 13 % (gemessen)",

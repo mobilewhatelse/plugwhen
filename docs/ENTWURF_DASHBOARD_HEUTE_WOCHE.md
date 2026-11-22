@@ -10,7 +10,7 @@ Neue Attribute (alle nicht aufgezeichnet, `_unrecorded_attributes`):
 
 | Sensor (Schlüssel) | Attribute |
 |---|---|
-| Ladeplan (`charge_plan`) | `today`, `fill_chart`, `way_chart`, `week_chart`, `fill_alt`, `way_alt`, `week_alt` |
+| Ladeplan (`charge_plan`) | `today`, `fill_chart`, `way_chart`, `week_chart`, `fill_alt`, `way_alt`, `week_alt`, `next_chart`, `next_alt` |
 | Bereit zum Schalten (`switch_ready`) | `chart`, `chart_alt` |
 | Sonnenanteil Laden (`sun_share`) | `chart`, `chart_alt` |
 
@@ -100,28 +100,59 @@ Eine Grafik, je Tag eine Zeile, kein Tabellenraster:
 - **Hausakku** (Ladestand, Reserve, „Hausakku nimmt die Sonne“): Plugwhen kennt keinen Hausakku, nur den „Abzug fürs Haus“.
 - **Urlaub**: gibt es noch nicht.
 
-## C) Neue Reiterstruktur
+## C) Neue Reiterstruktur: drei Reiter, nicht überladen
 
-Pfade bleiben (`plugwhen`, `lernen`, `details`), `woche` kommt dazu. Der Wächter-Hinweis bleibt am Ende von „Heute“.
+Drei Reiter: **Heute** (`plugwhen`, wie bisher), **Woche** (`woche`), **Einstellungen** (`einstellungen`, fasst die früheren
+Reiter Lernen und Details zusammen). Die Pfade `lernen` und `details` gibt es nicht mehr; nichts im Code, in der
+Wächter-Karte oder im Installationstest verlinkt auf sie (geprüft), ein Lesezeichen darauf führt nach „Dashboard neu
+erstellen“ auf die erste Seite. Auf „Heute“ steht nur, was jetzt zählt; Doppeltes ist zusammengelegt.
 
-| Karte (alt) | Reiter alt | Reiter neu | Darstellung vorher → jetzt |
+**Karten je Reiter** (ohne Überschriften, ein Auto mit Kalender, Rückmeldung eingerichtet; `build_views` gezählt):
+
+| Reiter vorher | Abschnitte / Karten | Reiter nachher | Abschnitte / Karten |
 |---|---|---|---|
-| – | – | Heute (oben) | neu: Was heute zu tun ist, Ladestand-Balken, Zeitstrahl |
-| Nächste Abfahrt (3 Kacheln, Statuszeile) | Übersicht | Heute | unverändert (Kacheln + kurze Zeile) |
-| Ladeplan (Grafik) | Übersicht | Heute | Grafik wie bisher |
-| Letzte Hinweise | Übersicht | Heute | Liste wie bisher (Text ist Text) |
-| Bereit zum Schalten? | Übersicht | Heute (unten) | Häkchenliste → Fortschrittsbalken je Prüfung mit Ziel-Marke, erfüllt ✓, offen gestrichelter Ring (SVG, Zahlen im Alternativtext); die Textzeilen nur noch ohne Grafik (älterer Stand) |
-| – | – | Woche (oben) | neu: Tageszeilen, Grundlagen |
-| Eingetragene Fahrten | Übersicht | Woche | Liste wie bisher, Hilfetext kürzer |
-| Die nächsten Abfahrten (Grafik, Tabelle, Text) | Übersicht | Woche | Grafik + Text; die Tabelle *Wochenvorschau* ist weg: Abfahrt neben dem Wochentag, Anstecken ab und Wallbox-Start als Zeit-Chips, Sonne/Netz als Chip und Marke in der Wochengrafik, Vorladen mit Sonne im Text; ohne Vorschau ein kurzer Satz |
-| Plan für evcc | Übersicht | Details (Gruppe Steuerung) | Text wie bisher (Zeitstrahl offen, siehe unten) |
-| Lernmodus, Bringt das Lernen?, Wann laden Sie?, Steckzeiten | Lernen | Lernen | Grafiken wie bisher |
-| Sonne und gelernte Werte | Details | Lernen | Grafik + Zeile |
-| Einstellungen | Details | Details (oben) | Kacheln (Einstellungen sind Bedienelemente) |
-| Sonnenanteil beim Laden | Details | Details | Tabelle → gestapelte Balken Sonne/Netz je Zeitraum (letzte Ladung, 7, 30 Tage) mit „X % Sonne“, Zahlen im Alternativtext; die Sonnenfenster Prognose/Messung bleiben als Text; keine Tabelle mehr |
-| Potenzial | Details | Details | Balken wie bisher |
-| Woher die Daten kommen | Details | Details (unten) | Tabelle → Liste mit Statuszeichen je Quelle (✓ Sensor/evcc/Kalender, ⓘ gelernt/Empfehlung, ⚠ nicht bekannt, ✕ evcc antwortet nicht); Entitätsnamen bleiben vollständiger Text |
-| Rückmeldung, Daten teilen | Details | Details (ganz unten) | wie bisher |
+| Heute | 4 / 13 | Heute | 2 / 4 |
+| Woche | 3 / 7 | Woche | 2 / 6 |
+| Lernen | 6 / 15 | Einstellungen | 8 / 39 (in Gruppen) |
+| Details | 6 / 16 | | |
+| **zusammen** | **19 / 51** | **zusammen** | **12 / 49** |
+
+| Karte | vorher | jetzt | Grund |
+|---|---|---|---|
+| Was heute zu tun ist (Text links) | Heute | Heute, über die ganze Breite | Kernaussage |
+| Ladestand rechts (`# 59 %`, Reichweite, Bereitschaft) | Heute | entfällt | steht jetzt groß in der Grafik *Nächste Abfahrt* (doppelt) |
+| Balken „Ladestand bis zum Ziel“ (`fill_chart`) | Heute | entfällt im Dashboard (Attribut bleibt) | gleiche Aussage wie der Balken der *Nächsten Abfahrt*, die Sonnenanteile zeigt der Zeitstrahl |
+| Nächste Abfahrt (3 Kacheln + Textzeile) | Heute | Heute: eine Grafik (`next_chart`); die 3 Kacheln → Einstellungen › Ladeplan und Wallbox › *Werte der nächsten Abfahrt* | Text → Grafik, Kacheln für den Verlauf selten gebraucht |
+| Zeitstrahl „Der Weg bis zur Abfahrt“ | Heute | Heute | – |
+| Ladeplan (Grafik, Wallbox-Hinweis) | Heute | Einstellungen › Ladeplan und Wallbox | der Zeitstrahl zeigt das Laden schon |
+| Letzte Hinweise | Heute | Heute | bleibt Text (Liste von Meldungen) |
+| Bereit zum Schalten? | Heute | Einstellungen › Lernen und Lernstand | selten gebraucht |
+| Wochengrafik, Grundlagen | Woche | Woche | – |
+| Die nächsten Abfahrten (Balkengrafik + Text) | Woche | Woche: nur der Text, unter der Wochengrafik | die Balkengrafik zeigte dieselben Abfahrten wie die Wochengrafik (`horizon_chart` bleibt Attribut) |
+| Eingetragene Fahrten | Woche | Woche | – |
+| Lernmodus, Bringt das Lernen?, Sonne und gelernte Werte, Wann laden Sie?, Steckzeiten | Lernen (5 Abschnitte) | Einstellungen › **Lernen und Lernstand** (ein Abschnitt, Untertitel je Thema) | eine Gruppe |
+| Flottenwerte aus (nur bei ausgeschaltetem Teilen) | Lernen oben | Einstellungen, nach den Reglern | – |
+| Einstellungen (Regler), Betriebsart | Details / Lernen / Plan für evcc (Betriebsart doppelt) | Einstellungen › **Einstellungen**, Betriebsart einmal | doppelt |
+| Sonnenanteil beim Laden | Details | Einstellungen › **Ladeplan und Wallbox** | – |
+| Plan für evcc, Woher die Daten kommen | Details (2 Abschnitte) | Einstellungen › **Quellen und evcc** | eine Gruppe |
+| Potenzial | Details | Einstellungen › **Potenzial** | – |
+| Rückmeldung, Daten teilen, Fehlerbericht | Details (ein Abschnitt) | Einstellungen › **Rückmeldung und Daten teilen** und **Fehlerbericht** (eigener Abschnitt) | Fehlerbericht sofort zu finden |
+| Passt dazu: Viertelstunden-Wächter | Heute, am Ende | Heute, am Ende, nur wenn er fehlt | wie bisher |
+
+**Keine Unteransichten:** Eine Navigations-Kachel braucht den vollen Pfad des Dashboards (`/<dashboard>/<ansicht>`).
+Den wählt der Nutzer beim Einfügen selbst, Plugwhen kennt ihn nicht; ein falscher Pfad wäre ein toter Knopf. Die Gruppen
+mit Untertiteln (`heading_style: subtitle`) halten „Einstellungen“ ebenso übersichtlich.
+
+### Karte „Nächste Abfahrt“ als Grafik (`next_chart`, `next_alt` am Ladeplan)
+
+Vorher eine Textzeile („Ladestand jetzt: 86.0 % · angesteckt: ja · Ziel bei Abfahrt: 69.8 % (158.4 km)“ und der Tipp).
+Jetzt: kurze Überschrift mit Statuszeichen („Morgen laden nötig – für Di 06:00“, „Bereit für morgen 07:30“, „Bis morgen
+07:30 auf 70 %“, „Ziel mit dem Akku nicht erreichbar“, „Wird schon vorher geladen“), großer Ladestand mit Balken und
+Zielmarke („Ziel 70 % · für 158 km“), Chips „angesteckt“/„nicht angesteckt“, „Abfahrt morgen 07:30“, „im Voraus bis 80 %
+(3 Tage)“ und für das Laden morgen Zeit-Chips „spätestens ab Di 04:12 · 4 kW“, „volle Leistung ab Di 05:20“, „fehlen
+7 kWh“ (mit Sonne: „Sonne 10:00–13:00“, „5 kWh vorladen“). Quelle: dieselben Werte wie bisher (Bedarf, `tip_ahead`,
+Vorabend). Fehlt ein Wert, fehlt sein Element; alle Zahlen stehen im Alternativtext. Ein älterer Stand ohne Grafik zeigt
+die Textzeile wie bisher.
 
 ### Noch offen (nicht in 0.10.2)
 
@@ -129,7 +160,7 @@ Pfade bleiben (`plugwhen`, `lernen`, `details`), `woche` kommt dazu. Der Wächte
   Attribute je evcc-Fassung anders aussehen; dafür braucht es eigene Tests mit echten evcc-Ständen.
 - **Quellen mit Ampel „frisch/alt“:** die Liste zeigt, woher ein Wert kommt (✓ ⓘ ⚠ ✕). Ob ein Sensor gerade frisch oder
   veraltet ist, rechnet heute niemand; das wäre Logik, keine Darstellung.
-- **Lernstand als Fortschrittsbalken:** die Karten im Reiter Lernen sind schon Grafiken (`charts.py`); umgestellt wurde nur
+- **Lernstand als Fortschrittsbalken:** die Karten der Gruppe Lernen sind schon Grafiken (`charts.py`); umgestellt wurde nur
   „Bereit zum Schalten“, das bisher eine Häkchenliste war.
 
 ## Worin sich unsere Karten bewusst von der Vorlage unterscheiden
