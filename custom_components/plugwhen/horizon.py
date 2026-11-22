@@ -127,6 +127,23 @@ def sun_unknown_hours(home_from: datetime, departure: datetime, until: datetime 
     return hours
 
 
+def _ahead_target(now: datetime, trips: list[Trip], trip: Trip, soc_kwh: float, must_kwh: float, days: int, cap_soc: float | None,
+                  capacity_kwh: float, consumption: float, efficiency: float, sun_kw: dict[datetime, float] | None,
+                  max_kw: float) -> float:
+    """The energy to have at `trip` by the rule of the real plan (voraus.py, the same function, so there are not two rules):
+    charging starts below the need of this trip and then fills up to the trips of the next `days` days. Every window is a new
+    start (the real plan ends a fill at the departure it was started for), the plug state is not known ahead."""
+    try:  # imported here: voraus imports this module
+        from . import voraus
+    except ImportError:  # pragma: no cover - the tests import the modules flat
+        import voraus
+    must_soc = must_kwh / capacity_kwh * 100.0
+    a = voraus.look_ahead(now, trips, trip.departure, soc_kwh / capacity_kwh * 100.0, must_soc, days=days,
+                          cap_soc=voraus.DEFAULT_CAP if cap_soc is None else float(cap_soc), capacity_kwh=capacity_kwh,
+                          consumption=consumption, efficiency=efficiency, filling=False, plugged=None, sun_kw=sun_kw, max_kw=max_kw)
+    return min(capacity_kwh, max(must_kwh, a.target_soc / 100.0 * capacity_kwh)) if a.filling else must_kwh
+
+
 def horizon_plan(
     now: datetime,
     soc_kwh: float | None,
@@ -139,8 +156,14 @@ def horizon_plan(
     efficiency: float = DEFAULT_EFFICIENCY,
     cap_share: float = PRECHARGE_CAP,
     pref_kw: float | None = None,
+    days: int | None = None,
+    cap_soc: float | None = None,
 ) -> dict[str, Any]:
-    """The look-ahead over `trips` (see the module text). `soc_kwh`: energy in the battery now (None = unknown)."""
+    """The look-ahead over `trips` (see the module text). `soc_kwh`: energy in the battery now (None = unknown).
+
+    `days` / `cap_soc` (the settings "charge for several days at once" and its everyday limit): when given, every window charges
+    by the rule of the real plan (`voraus.look_ahead`): only below the need of its trip, and then up to the trips of the next
+    `days` days, at most `cap_soc` %. None = every departure on its own (as before)."""
     iso = lambda t: t.isoformat() if t else None  # noqa: E731
     result: dict[str, Any] = {"status": "ok", "days": [], "precharge": [], "grid_without_precharge_kwh": 0.0,
                               "grid_with_precharge_kwh": 0.0, "saved_grid_kwh": 0.0, "sun_used": bool(sun_kw)}
@@ -165,6 +188,8 @@ def horizon_plan(
         home_from = now if prev is None else max(now, prev.departure + timedelta(hours=away_hours(prev.km_typical)))
         home_from = min(home_from, trip.departure)
         target = min(capacity_kwh, max(0.0, trip.km_target * consumption))
+        if days is not None:
+            target = _ahead_target(home_from, trips, trip, soc, target, days, cap_soc, capacity_kwh, consumption, eff, sun_kw, max_kw)
         deficit = max(0.0, target - soc)
         soc_end = max(soc, target)                       # at the end of the window, before the trip
         need = deficit / eff                             # from the wallbox

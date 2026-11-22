@@ -215,3 +215,75 @@ class DisplayKeysTest(unittest.TestCase):
                 "grid_kwh", "sun_known")
         for d in plan()["days"]:
             self.assertEqual(set(d) - set(keys), {"km", "km_high", "soc_start_pct", "soc_after_pct", "range_km"})
+
+
+class SeveralDaysTest(unittest.TestCase):
+    """The look-ahead charges by the rule of the real plan (voraus.py): only below the need of a trip, then for several days at once."""
+
+    SUN = datetime(2026, 11, 22, 20, 0, tzinfo=TZ)   # Sunday evening
+    CAP, CONS, EFF = 66.0, 0.21, 0.91
+
+    def trips(self):
+        # Mon 58, Tue 42, Wed 50, Thu 42, Fri 29, Sat 34 km, Sunday at home; 80 km reserve and 32 km on a long day, two weeks
+        kms = [58, 42, 50, 42, 29, 34, 0]
+        out = []
+        for i in range(14):
+            km = kms[i % 7]
+            if km:
+                out.append(Trip(self.SUN.replace(hour=7) + timedelta(days=i + 1), km, km + 80 + 32, km + 32))
+        return out
+
+    def run_plan(self, days, cap=85.0, soc=51.0):
+        return horizon_plan(self.SUN, soc / 100.0 * self.CAP, self.CAP, self.CONS, self.trips(), None, 11.0,
+                            efficiency=self.EFF, days=days, cap_soc=cap)
+
+    def charges(self, r):
+        return [d for d in r["days"] if d["need_kwh"] >= 0.2]
+
+    def test_three_days_charges_up_to_the_limit_tonight(self):
+        r = self.run_plan(3)
+        first = r["days"][0]
+        self.assertAlmostEqual(first["need_kwh"], 24.7, delta=0.15)
+        self.assertEqual(first["soc_start_pct"], 85.0)
+        self.assertEqual(r["days"][1]["need_kwh"], 0.0)   # Tuesday: no charging, the battery still has enough
+        self.assertEqual(r["days"][2]["need_kwh"], 0.0)
+
+    def test_fewer_charges_a_week_than_day_by_day(self):
+        every_day, three = self.charges(self.run_plan(None)), self.charges(self.run_plan(3))
+        self.assertEqual(len(every_day), 12)               # a little every day
+        self.assertLessEqual(len(three), 4)                # two weeks: about two charges a week
+        self.assertGreater(min(d["need_kwh"] for d in three), 20.0)
+
+    def test_one_day_is_as_before(self):
+        self.assertEqual(self.run_plan(1)["days"], self.run_plan(None)["days"])
+
+    def test_seven_days_never_above_the_limit(self):
+        for cap in (70.0, 85.0):
+            r = self.run_plan(7, cap=cap)
+            self.assertTrue(all(d["soc_start_pct"] <= cap + 0.05 for d in r["days"]))
+            self.assertEqual(max(d["soc_start_pct"] for d in r["days"]), cap)
+
+    def test_charges_only_when_the_trip_needs_it(self):
+        r = self.run_plan(3, soc=95.0)
+        self.assertEqual(r["days"][0]["need_kwh"], 0.0)
+        for d, nxt in zip(r["days"], r["days"][1:]):
+            if nxt["need_kwh"] >= 0.2:   # a charge starts only when what is left is below the need of the trip
+                self.assertLess(d["soc_after_pct"], (nxt["km"] + 80 + 32) * self.CONS / self.CAP * 100.0)
+
+    def test_same_target_as_the_real_plan(self):
+        import voraus
+        trips = self.trips()
+        must = trips[0].km_target * self.CONS / self.CAP * 100.0
+        for days in (1, 3, 7):
+            a = voraus.look_ahead(self.SUN, trips, trips[0].departure, 51.0, must, days=days, cap_soc=85.0, capacity_kwh=self.CAP,
+                                  consumption=self.CONS, efficiency=self.EFF, filling=False, plugged=None)
+            r = self.run_plan(days)
+            self.assertAlmostEqual(r["days"][0]["soc_start_pct"], a.target_soc, delta=0.1)
+
+    def test_with_sun_precharge_still_works(self):
+        sunny = {self.SUN.replace(hour=0) + timedelta(days=d, hours=h, minutes=m): 6.0
+                 for d in range(1, 8) for h in range(10, 14) for m in (0, 15, 30, 45)}
+        r = horizon_plan(self.SUN, 0.51 * self.CAP, self.CAP, self.CONS, self.trips(), sunny, 11.0, efficiency=self.EFF, days=3, cap_soc=85.0)
+        self.assertEqual(r["status"], "ok")
+        self.assertGreaterEqual(r["saved_grid_kwh"], 0.0)
+        self.assertTrue(all(d["soc_start_pct"] <= 85.05 for d in r["days"]))

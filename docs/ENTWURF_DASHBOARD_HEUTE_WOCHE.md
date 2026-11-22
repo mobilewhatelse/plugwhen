@@ -6,6 +6,13 @@ Anzeige-Schlüssel je Zeile im Attribut `horizon.days` (`km`, `km_high`, `soc_st
 die nur Werte ausgeben, die die Vorausschau ohnehin rechnet. Farben, Formen und Bausteine: `docs/DESIGN_DASHBOARD.md`,
 `custom_components/plugwhen/ui_bausteine.py`.
 
+**Korrektur 22.11.2026 – Vorausschau nach der Regel des echten Plans:** `horizon_plan` lud bisher jede Abfahrt für sich
+(jeden Tag ein wenig) und kannte „Tage auf einmal laden“ (`days_ahead`) und die „Grenze für mehrere Tage“ (`daily_cap_soc`)
+nicht. Jetzt bekommt sie beide Einstellungen und rechnet je Fenster mit derselben Funktion wie der echte Plan
+(`voraus.look_ahead`): Laden beginnt erst unter dem Bedarf der Fahrt und füllt dann auf die Fahrten der nächsten Tage auf,
+höchstens bis zur Grenze; der Ladestand wird von Tag zu Tag weitergetragen. Ohne die Einstellungen (`days=None`) wie bisher.
+Woche, Empfehlung, Zeitstrahl, Kopfzahlen und der Tipp folgen damit dem echten Plan.
+
 Neue Attribute (alle nicht aufgezeichnet, `_unrecorded_attributes`):
 
 | Sensor (Schlüssel) | Attribute |
