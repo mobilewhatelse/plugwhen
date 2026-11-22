@@ -24,7 +24,7 @@ TEXT = {
         departure="Erwartete Abfahrt", charge="Noch zu laden", range="Nötige Reichweite",
         target="Ziel-Ladestand", ready="Bereit zur Abfahrt", plan_h="Ladeplan", plan="Ladeplan", pot_h="Potenzial",
         pot="Potenzial", plugs_h="Steckzeiten", settings="Einstellungen", week_h="Gelernter Wochenplan",
-        reserve="Reserve beim Losfahren", learn="Kilometer je Wochentag lernen",
+        reserve="Reserve beim Losfahren", reserve_after="Reserve nach der Fahrt", learn="Kilometer je Wochentag lernen",
         notice="Warnen, wenn nicht bereit",
         days_ahead="Tage auf einmal laden", daily_cap="Grenze für mehrere Tage",
         wf="Einmal pro Woche voll laden", wf_days="An diesen Tagen (mit PV: der sonnigste)", wf_target="Ziel beim Volladen",
@@ -151,7 +151,7 @@ TEXT = {
         departure="Expected departure", charge="Still to charge", range="Range needed",
         target="Target state of charge", ready="Ready for departure", plan_h="Charge plan", plan="Charge plan", pot_h="Potential",
         pot="Potential", plugs_h="Plug-in times", settings="Settings", week_h="Learned week",
-        reserve="Reserve at departure", learn="Learn kilometres per weekday",
+        reserve="Reserve at departure", reserve_after="Reserve after the trip", learn="Learn kilometres per weekday",
         notice="Warn if not ready in time",
         days_ahead="Days charged at once", daily_cap="Limit for several days",
         wf="Once a week full", wf_days="On these days (with PV: the sunniest)", wf_target="Target of the full charge",
@@ -295,7 +295,7 @@ def _chart(entity_id: str, attribute: str = "chart", alt: str | None = None) -> 
 
 
 def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: bool, calendar: str | None = None,
-                     evcc: bool = False) -> dict[str, list[dict[str, Any]]]:
+                     evcc: bool = False, reserve_mode: str | None = None) -> dict[str, list[dict[str, Any]]]:
     """Graphics first, one short line of text where a number needs words; settings stay on the dashboard."""
     need = _attrs(ids["need_charge"])
     status = (
@@ -587,7 +587,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "heading", "heading": head(t["settings"]), "icon": "mdi:tune"},
             # one full-width tile per setting: the name gets the whole line (in an entities row it was cut off on a phone)
             _setting(ids["mode"], t["mode_name"]),
-            _setting(ids["reserve_km"], t["reserve"]),
+            _setting(ids["reserve_km"], t["reserve"] if reserve_mode == "at_departure" else t["reserve_after"]),   # default: what is left after the trip
             _setting(ids["learn_km"], t["learn"]),
             _setting(ids["notice_enabled"], t["notice"]),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
@@ -698,7 +698,8 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
     t["cur"] = cur
     tabs: dict[str, list[dict[str, Any]]] = {"overview": [], "week": [], "settings": []}
     for v in vehicles:
-        parts = _vehicle_section(v["ids"], t, v["name"], len(vehicles) > 1, v.get("calendar"), bool(v.get("evcc")))
+        parts = _vehicle_section(v["ids"], t, v["name"], len(vehicles) > 1, v.get("calendar"), bool(v.get("evcc")),
+                                 v.get("reserve_mode"))
         for key in tabs:
             tabs[key] += parts[key]
     if main_ids and all(k in main_ids for k in ("feedback_text", "feedback_send", "share_usage")):

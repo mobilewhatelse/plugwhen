@@ -129,7 +129,7 @@ async def _create_dashboard(hass: HomeAssistant) -> dict[str, Any]:
                 raise ServiceValidationError(f"Entity '{key}' of {sub.title} not found - restart Home Assistant after the update")
             ids[key] = entity_id
         vehicles.append({"name": sub.data.get("name", sub.title), "ids": ids, "calendar": sub.data.get("trip_calendar"),
-                         "evcc": bool(sub.data.get("evcc_vehicle"))})
+                         "evcc": bool(sub.data.get("evcc_vehicle")), "reserve_mode": sub.data.get("reserve_mode")})
     if not vehicles:
         raise ServiceValidationError("Add a vehicle first (integration page: Add vehicle)")
     main_ids = {k: registry.async_get_entity_id(d, DOMAIN, f"{entry.entry_id}_{k}")

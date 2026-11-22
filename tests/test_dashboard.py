@@ -452,6 +452,20 @@ class SunShareCardTests(unittest.TestCase):
         for c in cards:
             self.assertIs(c.get("show_empty"), False, c["content"][:80])
 
+    def test_reserve_tile_is_named_after_what_the_reserve_means(self):
+        """22.11.2026: the tile said "Reserve beim Losfahren" although the default is the reserve that is left AFTER the trip."""
+        def tile_names(mode):
+            v = {"name": "Car", "ids": ids("car")}
+            if mode is not None:
+                v["reserve_mode"] = mode
+            text = json.dumps(build_views([v], "de"), ensure_ascii=False)
+            return "Reserve nach der Fahrt" in text, "Reserve beim Losfahren" in text
+        self.assertEqual(tile_names(None), (True, False))            # the default
+        self.assertEqual(tile_names("after_trip"), (True, False))
+        self.assertEqual(tile_names("at_departure"), (False, True))
+        text_en = json.dumps(build_views([{"name": "Car", "ids": ids("car")}], "en"))
+        self.assertIn("Reserve after the trip", text_en)
+
     def test_one_card_in_the_details_that_stays_visible(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
         details = json.dumps(views[2])
