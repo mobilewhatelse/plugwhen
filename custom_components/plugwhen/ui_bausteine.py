@@ -13,7 +13,13 @@ from __future__ import annotations
 from typing import Any
 from xml.sax.saxutils import escape
 
-BREITE = 400                     # width of every image: a phone shows it about 1:1
+BREITE = 400                     # width of every image: a phone shows it about 1:1 (an iPhone card: about 360 px)
+# font sizes (px at a width of 400; field 22.11.2026 on an iPhone: 11 px was too small). Never below MIN_SCHRIFT.
+MIN_SCHRIFT = 13                 # every text: subtitles, legend, chips, marks
+S_TEXT = 14                      # lines of text
+S_TITEL = 16                     # titles of a row or a graphic
+S_ZAHL = 18                      # main numbers in a row
+S_GROSS = 22                     # the number of a tile
 
 TEXT_STARK = "#7a8599"           # numbers and titles (bold)
 TEXT_LEISE = "#8a94a6"           # subtitles, legend, axes
@@ -35,6 +41,7 @@ def breite_von(s: str, size: float) -> float:
 def fit(s: str, size: float, room: float) -> str:
     """The text, cut with … so that it fits into `room` px (a phone must never get a line that runs out)."""
     s = str(s or "")
+    size = max(MIN_SCHRIFT, size)
     if breite_von(s, size) <= room:
         return s
     n = max(1, int(room / (size * 0.56)) - 1)
@@ -47,9 +54,11 @@ def svg(h: float, title: str, body: str, w: int = BREITE) -> str:
             f"font-size='12'><title>{escape(str(title))}</title>{body}</svg>")
 
 
-def text(x: float, y: float, s: Any, anchor: str = "start", fill: str = TEXT_LEISE, weight: str = "400", size: float = 12) -> str:
+def text(x: float, y: float, s: Any, anchor: str = "start", fill: str = TEXT_LEISE, weight: str = "400",
+         size: float = MIN_SCHRIFT) -> str:
     if s is None or s == "":
         return ""
+    size = max(MIN_SCHRIFT, size)   # a phone must be able to read every word
     return (f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill}' font-weight='{weight}' "
             f"font-size='{size}'>{escape(str(s))}</text>")
 
@@ -59,10 +68,10 @@ def kachel(x: float, y: float, w: float, wert: Any, einheit: str, label: str) ->
     if wert is None or wert == "":
         return ""
     v = str(wert)
-    return (f"<rect x='{x:.1f}' y='{y:.1f}' width='{w - 6:.1f}' height='48' rx='10' fill='{FLAECHE}' fill-opacity='0.10'/>"
-            + text(x + 8, y + 24, v, weight="700", size=20, fill=TEXT_STARK)
-            + text(x + 12 + breite_von(v, 20), y + 24, fit(einheit, 12, w - 26 - breite_von(v, 20)), size=12)
-            + text(x + 8, y + 40, fit(label, 11, w - 14), size=11))
+    return (f"<rect x='{x:.1f}' y='{y:.1f}' width='{w - 6:.1f}' height='58' rx='10' fill='{FLAECHE}' fill-opacity='0.10'/>"
+            + text(x + 8, y + 27, v, weight="700", size=S_GROSS, fill=TEXT_STARK)
+            + text(x + 12 + breite_von(v, S_GROSS), y + 27, fit(einheit, MIN_SCHRIFT, w - 26 - breite_von(v, S_GROSS)))
+            + text(x + 8, y + 48, fit(label, MIN_SCHRIFT, w - 16)))
 
 
 def kacheln(y: float, werte: list[tuple[Any, str, str]], w: int = BREITE) -> str:
@@ -158,14 +167,17 @@ def marke(x_ende: float, y: float, label: str, farbe: str) -> str:
     """A small status pill, right-aligned at `x_ende` (y = baseline of its text)."""
     if not label:
         return ""
-    w = breite_von(label, 11) + 12
-    return (f"<rect x='{x_ende - w:.1f}' y='{y - 12:.1f}' width='{w:.1f}' height='17' rx='8.5' fill='{farbe}' fill-opacity='0.22'/>"
-            + text(x_ende - w / 2, y + 1, label, "middle", size=11, weight="700", fill=TEXT_STARK))
+    w = breite_von(label, MIN_SCHRIFT) + 16
+    return (f"<rect x='{x_ende - w:.1f}' y='{y - 15:.1f}' width='{w:.1f}' height='22' rx='11' fill='{farbe}' fill-opacity='0.22'/>"
+            + text(x_ende - w / 2, y + 1, label, "middle", size=MIN_SCHRIFT, weight="700", fill=TEXT_STARK))
 
 
-def symbol(form: str, x: float, y: float, farbe: str) -> str:
-    """A small drawn symbol in a 12 x 12 box (top left x, y): stecker (plug), blitz (start), uhr (time), fahne (departure).
+def symbol(form: str, x: float, y: float, farbe: str, groesse: float = 12) -> str:
+    """A small drawn symbol in a box of `groesse` px (top left x, y): stecker (plug), blitz (start), uhr (time), fahne (departure).
     Drawn, not a font: an image cannot load the mdi icons."""
+    if groesse != 12:
+        inner = symbol(form, 0, 0, farbe)
+        return f"<g transform='translate({x:.1f} {y:.1f}) scale({groesse / 12:.3f})'>{inner}</g>" if inner else ""
     if form == "stecker":
         return (f"<rect x='{x + 2:.1f}' y='{y + 4:.1f}' width='8' height='6' rx='2' fill='{farbe}'/>"
                 f"<rect x='{x + 3.5:.1f}' y='{y:.1f}' width='1.6' height='4.5' fill='{farbe}'/>"
@@ -182,6 +194,29 @@ def symbol(form: str, x: float, y: float, farbe: str) -> str:
     return ""
 
 
+CHIP_H = 26                      # height of a chip; a row of chips takes CHIP_H + 6
+
+
+def chip_breite(label: str) -> float:
+    return breite_von(label, MIN_SCHRIFT) + 36
+
+
+def chip_zeilen(x: float, eintraege: list[tuple[str, str, str]], bis: float = BREITE - 4) -> list[list[tuple[str, str, str]]]:
+    """The chips split into rows that fit (a chip wider than a whole row stays alone and is cut by `chips`)."""
+    rows: list[list[tuple[str, str, str]]] = [[]]
+    xx = x
+    for c in eintraege:
+        if not c[1]:
+            continue
+        w = chip_breite(c[1])
+        if rows[-1] and xx + w > bis:
+            rows.append([])
+            xx = x
+        rows[-1].append(c)
+        xx += w + 6
+    return [r for r in rows if r]
+
+
 def chips(x: float, y: float, eintraege: list[tuple[str, str, str]], bis: float = BREITE - 4) -> str:
     """A row of time chips (symbol, text, colour), y = top. A chip that does not fit any more is left out (the numbers are
     in the alt text too). Empty texts are skipped."""
@@ -189,24 +224,27 @@ def chips(x: float, y: float, eintraege: list[tuple[str, str, str]], bis: float 
     for form, label, farbe in eintraege:
         if not label:
             continue
-        w = breite_von(label, 11) + 26
+        w = chip_breite(label)
         if xx + w > bis:
             break
-        out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='18' rx='5' fill='{farbe}' fill-opacity='0.14' "
+        out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='{CHIP_H}' rx='7' fill='{farbe}' fill-opacity='0.14' "
                    f"stroke='{farbe}' stroke-opacity='0.5' stroke-width='1'/>")
-        out.append(symbol(form, xx + 5, y + 3, farbe))
-        out.append(text(xx + 21, y + 13, label, size=11, weight="700", fill=TEXT_STARK))
+        out.append(symbol(form, xx + 7, y + 6, farbe, 14))
+        out.append(text(xx + 27, y + 18.5, label, size=MIN_SCHRIFT, weight="700", fill=TEXT_STARK))
         xx += w + 6
     return "".join(out)
 
 
 def legende(x: float, y: float, eintraege: list[tuple[str, str, str]], w: int = BREITE) -> str:
-    """One line of shapes and words; entries that do not fit are left out. Shapes: kreis, ring, quadrat, strich."""
-    out, xx = [], x
+    """Shapes and words; what does not fit into the line goes into a second one (22 px lower), what does not fit there is left
+    out. Shapes: kreis, ring, quadrat, strich. `legende_zeilen` says how many lines it takes."""
+    out, xx, zeile = [], x, 0
     for form, farbe, label in eintraege:
-        breite = breite_von(label, 11) + 26
+        breite = breite_von(label, MIN_SCHRIFT) + 30
         if xx + breite > w:
-            break
+            if zeile == 1:
+                break
+            zeile, xx, y = 1, x, y + 22
         if form == "ring":
             out.append(f"<circle cx='{xx + 5:.1f}' cy='{y - 4:.1f}' r='4.5' fill='none' stroke='{farbe}' stroke-width='2'/>")
         elif form == "kreis":
@@ -215,9 +253,19 @@ def legende(x: float, y: float, eintraege: list[tuple[str, str, str]], w: int = 
             out.append(f"<line x1='{xx + 5:.1f}' y1='{y - 11:.1f}' x2='{xx + 5:.1f}' y2='{y + 3:.1f}' stroke='{farbe}' stroke-width='1.5' stroke-dasharray='3 2'/>")
         else:
             out.append(f"<rect x='{xx:.1f}' y='{y - 10:.1f}' width='11' height='11' rx='3' fill='{farbe}'/>")
-        out.append(text(xx + 15, y, label, size=11))
+        out.append(text(xx + 16, y, label, size=MIN_SCHRIFT))
         xx += breite
     return "".join(out)
+
+
+def legende_zeilen(x: float, eintraege: list[tuple[str, str, str]], w: int = BREITE) -> int:
+    xx, zeilen = x, 1
+    for _, _, label in eintraege:
+        breite = breite_von(label, MIN_SCHRIFT) + 30
+        if xx + breite > w:
+            zeilen, xx = zeilen + 1, x
+        xx += breite
+    return min(2, zeilen)
 
 
 def hinweis(s: str, status: str = INFO) -> str:
@@ -226,43 +274,45 @@ def hinweis(s: str, status: str = INFO) -> str:
         return ""
     zeichen = STATUS_ZEICHEN.get(status, "")
     body = (f"<circle cx='14' cy='14' r='10' fill='{status}' fill-opacity='0.85'/>"
-            + text(14, 18.5, zeichen, "middle", fill="#ffffff", weight="700", size=12)
-            + text(32, 19, fit(s, 13, BREITE - 36), size=13, fill=TEXT_STARK))
-    return svg(28, f"{zeichen} {s}", body)
+            + text(14, 18.5, zeichen, "middle", fill="#ffffff", weight="700", size=MIN_SCHRIFT)
+            + text(32, 19, fit(s, S_TEXT, BREITE - 36), size=S_TEXT, fill=TEXT_STARK))
+    return svg(30, f"{zeichen} {s}", body)
 
 
 def zeitstrahl(titel: str, etappen: list[dict[str, Any]], alt: str | None = None) -> str:
     """A timeline: per stage the time on the left, a mark on the line, title and subtitle in the middle, the value on the
     right in a capsule; a stage with `bar` gets a stacked bar and `note` below it. See docs/DESIGN_DASHBOARD.md."""
-    XT, XM, XC, XR = 4, 92, 108, BREITE - 4
-    body = [text(XT, 20, fit(titel, 15, BREITE - 8), weight="700", size=15, fill=TEXT_STARK)]
-    y, marks = 44.0, []
+    XT, XM, XC, XR = 4, 118, 136, BREITE - 4
+    body = [text(XT, 20, fit(titel, S_TITEL, BREITE - 8), weight="700", size=S_TITEL, fill=TEXT_STARK)]
+    y, marks = 50.0, []
     for e in etappen:
         rechts = str(e.get("right") or "")
-        rw = breite_von(rechts, 14) + 14 if rechts else 0
+        rw = breite_von(rechts, S_TITEL) + 16 if rechts else 0
         farbe = e.get("colour") or TEXT_STARK
-        body.append(text(XT, y + 4, fit(e.get("main", ""), 14, XM - XT - 14), weight="700", size=14,
+        gm = S_TEXT + 1 if breite_von(e.get("main", ""), S_TEXT + 1) <= XM - XT - 12 else MIN_SCHRIFT   # a long day name: a bit smaller
+        body.append(text(XT, y + 5, fit(e.get("main", ""), gm, XM - XT - 12), weight="700", size=gm,
                          fill=e.get("main_colour") or TEXT_STARK))
-        body.append(text(XT, y + 21, fit(e.get("sub", ""), 12, XM - XT - 14), size=12))
-        body.append(text(XC, y + 4, fit(e.get("title", ""), 14, XR - XC - rw - 4), weight="700", size=14, fill=TEXT_STARK))
-        body.append(text(XC, y + 21, fit(e.get("line", ""), 12, XR - XC - rw - 4), size=12))
+        body.append(text(XT, y + 25, fit(e.get("sub", ""), MIN_SCHRIFT, XM - XT - 12)))
+        body.append(text(XC, y + 5, fit(e.get("title", ""), S_TEXT + 1, XR - XC - rw - 6), weight="700", size=S_TEXT + 1, fill=TEXT_STARK))
+        # the line under the title gets the whole width when the capsule's subtitle is short
+        body.append(text(XC, y + 25, fit(e.get("line", ""), MIN_SCHRIFT, XR - XC - (rw if e.get("right_sub") else 0) - 6)))
         if rechts:
             cw = rw - 4
-            body.append(f"<rect x='{XR - cw:.1f}' y='{y - 12:.1f}' width='{cw:.1f}' height='22' rx='11' fill='{AKZENT}' fill-opacity='0.16'/>"
-                        + text(XR - cw / 2, y + 4, rechts, "middle", weight="700", size=14, fill=AKZENT)
-                        + text(XR - cw / 2, y + 23, e.get("right_sub", ""), "middle", size=11))
-        hoehe = 46.0
+            body.append(f"<rect x='{XR - cw:.1f}' y='{y - 13:.1f}' width='{cw:.1f}' height='25' rx='12.5' fill='{AKZENT}' fill-opacity='0.16'/>"
+                        + text(XR - cw / 2, y + 5, rechts, "middle", weight="700", size=S_TITEL, fill=AKZENT)
+                        + text(XR - cw / 2, y + 27, fit(e.get("right_sub", ""), MIN_SCHRIFT, max(cw, 70)), "middle"))
+        hoehe = 56.0
         if e.get("bar"):
             teile, gesamt = e["bar"]
-            body.append(stapel(XC, y + 32, XR - XC - 10, teile, gesamt))
-            body.append(text(XC, y + 58, fit(e.get("note", ""), 12, XR - XC - 10), size=12))
-            hoehe = 82.0
+            body.append(stapel(XC, y + 36, XR - XC - 10, teile, gesamt, h=12))
+            body.append(text(XC, y + 66, fit(e.get("note", ""), MIN_SCHRIFT, XR - XC - 6)))
+            hoehe = 96.0
         marks.append(y - 1)
         if e.get("filled"):
-            body.append(f"<rect x='{XM - 7}' y='{y - 8:.1f}' width='14' height='14' rx='4' fill='{farbe}'/>")
+            body.append(f"<rect x='{XM - 8}' y='{y - 9:.1f}' width='16' height='16' rx='4' fill='{farbe}'/>")
         else:
             dash = " stroke-dasharray='3 2'" if e.get("dashed") else ""
-            body.append(f"<rect x='{XM - 7}' y='{y - 8:.1f}' width='14' height='14' rx='4' fill='none' stroke='{farbe}' stroke-width='2'{dash}/>")
+            body.append(f"<rect x='{XM - 8}' y='{y - 9:.1f}' width='16' height='16' rx='4' fill='none' stroke='{farbe}' stroke-width='2'{dash}/>")
         y += hoehe
     if len(marks) > 1:
         body.insert(1, f"<line x1='{XM}' y1='{marks[0]:.1f}' x2='{XM}' y2='{marks[-1]:.1f}' stroke='{FLAECHE}' stroke-opacity='0.45' stroke-width='2'/>")

@@ -46,13 +46,18 @@ ohne Farbe lesbar bleibt.
 
 ## 3. Typografie (SVG; Markdown nutzt die Theme-Stufen `##`, Text, `<small>`)
 
-| Stufe | Größe / Gewicht | Verwendung |
-|---|---|---|
-| Kennzahl | 20 px fett (+ Einheit 12 px) | Kachel, Hauptzahl |
-| Überschrift | 15 px fett | Titel einer Grafik |
-| Zeilentitel | 14 px fett | Etappe, Tag |
-| Text | 12–13 px | Untertitel, Beschriftung |
-| Kleintext | 11 px | Legende, Datum, Hinweis |
+**Regel (gilt auch für den Wächter): keine Schrift unter 13 px** (bei 400 px Breite; am iPhone ist eine Karte etwa 360 px breit,
+13 px werden dort zu knapp 12 pt). Feldtest 22.11.2026 am iPhone: 11–12 px waren zu klein. `ui.text` und `ui.fit` heben
+kleinere Angaben auf `MIN_SCHRIFT` an; Schrift ist wichtiger als Balkenlänge, was nicht passt, kommt in eine zweite Zeile.
+
+| Stufe | Konstante | Größe / Gewicht | Verwendung |
+|---|---|---|---|
+| große Zahl | – | 34 px fett | Ladestand der *Nächsten Abfahrt* |
+| Kachelzahl | `S_GROSS` | 22 px fett (+ Einheit 13 px) | Kennzahl-Kachel |
+| Hauptzahl | `S_ZAHL` | 18 px fett | km der Tageszeile, „X % Sonne“ |
+| Überschrift / Zeilentitel | `S_TITEL` | 16–17 px fett | Titel einer Grafik, Tag |
+| Text | `S_TEXT` | 14–15 px | Etappen, Prüfungen, Untertitel |
+| Kleinste Schrift | `MIN_SCHRIFT` | 13 px | Datum, Legende, Chips, Marken, Zweitzeilen |
 
 Schrift: `sans-serif` (das Bild erbt die Theme-Schrift nicht; die Systemschrift ist am Handy Roboto/SF). Texte werden nach
 geschätzter Breite (0,56 × Größe je Zeichen) mit „…“ gekürzt, damit am Handy nichts überläuft.
@@ -60,7 +65,9 @@ geschätzter Breite (0,56 × Größe je Zeichen) mit „…“ gekürzt, damit a
 ## 4. Maße, Abstände, Radien
 
 - **Breite 400 px** (viewBox und `width`), am Handy etwa 1:1, am Rechner nicht aufgeblasen.
-- Raster 4 px; Rand innen 4–8 px; Zeilenhöhe Tageszeile 50 px, Etappe 46 px (mit Balken 82 px).
+- Raster 4 px; Rand innen 4–8 px (in einem Rahmen mindestens 8 px bis zum Rand). Tageszeile 60 px in zwei Zeilen (Zeile 1: Tag,
+  Abfahrt, km, Balken, Quelle; Zeile 2: Datum, „lang …“, Ladestand früh → abend, kWh); Etappe 56 px (mit Balken 96 px);
+  Prüfung („Bereit zum Schalten“) 58 px (Name und Wert über dem Balken); Kachel 58 px; Chip 26 px hoch, Zeile 32 px.
 - Radien: Kachel 10, Balken = halbe Höhe (Pille), Marke im Zeitstrahl 4 (abgerundetes Quadrat), Status-Pille = halbe Höhe.
 - Linien: Spur 4 px, Grenze 1,5 px gestrichelt `3 2`, Verbindung im Zeitstrahl 2 px.
 
@@ -85,10 +92,10 @@ ab, **Blitz** = Start der Wallbox, **Uhr** = Zeit/Aufteilung, **Fahne** = Abfahr
 | Gestapelter Balken | `stapel(x, y, w, teile, gesamt)` | Quellen (Sonne/Netz), Auto/Verlust | h 10, Pille | Summe 0 → nur Spur |
 | Hantel (Tageszeile) | `hantel(x0, x1, y, frueh, abend, grenze)` | Ladestand früh → abend auf einer Spur | Spur 4, Punkte r 5 | `abend` fehlt → ein Punkt |
 | Pfeil (Ladezeile) | `pfeil(x0, x1, y, von, bis, farbe)` | Ladestand vorher → nachher | 4 px + Spitze | fehlt einer → nichts |
-| Status-Marke (Pille) | `marke(x_ende, y, label, farbe)` | Quelle, Zustand | h 17, rechtsbündig | leer → nichts |
-| Zeit-Chip | `chips(x, y, eintraege, bis)` mit `symbol(form, x, y, farbe)` | Zeitpunkte in einer Zeile: „anstecken ab Mo 17:30“, „Wallbox Di 06:20“ | h 18, r 5, Fläche 14 %, Rand 50 %, Symbol 12 px | leerer Text → Chip fehlt; passt er nicht mehr in die Zeile → fehlt (steht im Alternativtext) |
+| Status-Marke (Pille) | `marke(x_ende, y, label, farbe)` | Quelle, Zustand | h 22, Schrift 13 fett, rechtsbündig | leer → nichts |
+| Zeit-Chip | `chips(x, y, eintraege, bis)`, Zeilen mit `chip_zeilen`, Symbol `symbol(form, x, y, farbe, groesse)` | Zeitpunkte: „anstecken ab Mo 17:30“, „Wallbox Di 06:20“ | h 26, r 7, Schrift 13 fett, Symbol 14 px, Fläche 14 %, Rand 50 % | leerer Text → Chip fehlt; passt er nicht mehr in die Zeile → fehlt (steht im Alternativtext) |
 | Zeitstrahl | `zeitstrahl(titel, etappen)` | Etappen mit Zeit links, Marke, Titel/Untertitel, Wert rechts als Kapsel | Etappe 46 px | keine Etappe → nur Titel |
-| Legende | `legende(x, y, eintraege)` | Formen + Wörter, bricht nicht um, lässt Überzähliges weg | 11 px | – |
+| Legende | `legende(x, y, eintraege)`, `legende_zeilen` | Formen + Wörter, höchstens zwei Zeilen, lässt Überzähliges weg | 13 px | – |
 | Hinweiszeile | `hinweis(text, status)` | eine Zeile mit Statusform und Text | 400 × 28 | leer → `""` |
 | Abschnittsüberschrift | HA `heading`-Karte mit mdi-Symbol | Gliederung | – | – |
 

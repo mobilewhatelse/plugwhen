@@ -52,7 +52,7 @@ T = {
         measured="gemessen", estimated="geschätzt", until_t="bis {t}", latest="spätestens", charge_label="Laden",
         ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", leaves_with="fährt mit {p} %",
         week_to="Diese Woche bis {d}", k_km="erwartet", k_kwh="Verbrauch", k_charges="× laden", k_wb="{kwh} kWh",
-        k_sun="Sonnenanteil", no_trip="keine Fahrt", long="lang {km}",
+        k_sun="Sonne", no_trip="keine Fahrt", long="lang {km}",
         src_sun="Sonne", src_pre="vorgeladen", src_grid="Netz", src_batt="Akku",
         ch_night="Nachtladung", ch_day="Laden", ch_sun="Sonnenladung", ch_sub_latest="spät. ab {t}", ch_sub_sun="Sonne {t}",
         ch_amounts="Auto {car}", ch_loss="−{kwh} Verlust",
@@ -61,7 +61,7 @@ T = {
         lg_morning="früh", lg_evening="abends", lg_limit="Grenze", lg_note="kWh = Verbrauch der Fahrten",
         alt_fill="Ladestand {soc} %, Ziel {target} %", alt_week="{n} Tage, {km} km, {c}× laden, {kwh} kWh aus der Wallbox",
         alt_way="Zeitstrahl bis {d}: ",
-        ck_title="Was noch fehlt, bis Plugwhen selbst schalten darf", ck_trips="Fahrten gelernt", ck_compare="Tage mit Vergleich",
+        ck_title="Bis Plugwhen selbst schalten darf", ck_trips="Fahrten gelernt", ck_compare="Tage mit Vergleich",
         ck_agree="Gleich entschieden", ck_solar="Sonnenprognose", ck_of="{v} von {n}", ck_pct="{v} % · ab {n} %",
         ck_ok="erfüllt", ck_open="offen",
         ss_title="Wie viel Sonne ins Auto ging", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage",
@@ -480,15 +480,18 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
     charges = [g for g in shown if g["need"] >= 0.2]
     wb = sum(g["need"] for g in charges)
     sunk = sum(g["sun"] + g["pre"] for g in charges)
-    body = [ui.text(4, 20, t["week_to"].format(d=f"{t['wd'][last_day.weekday()]} {last_day:%d.%m.}"), weight="700", size=15,
+    body = [ui.text(4, 22, t["week_to"].format(d=f"{t['wd'][last_day.weekday()]} {last_day:%d.%m.}"), weight="700", size=ui.S_TITEL,
                     fill=ui.TEXT_STARK)]
     figs = [(_n(km, t, 0), "km", t["k_km"]), (_n(used, t, 0), "kWh", t["k_kwh"]),
             (f"{len(charges)}", t["k_charges"], t["k_wb"].format(kwh=_n(wb, t, 0)))]
     if wb > 0 and h.get("sun_used"):
         figs.append((_pct(sunk / wb * 100), "%", t["k_sun"]))
-    body.append(ui.kacheln(30, figs))
-    y = 100
-    XK, B0, B1, XE, XS = 112, 124, 262, 318, W - 4
+    body.append(ui.kacheln(34, figs))
+    y = 110
+    # two lines per row (field 22.11.2026: on a phone 11 px was too small): line 1 day, departure, km, bar, source;
+    # line 2 date, long day, state of charge early -> evening, kWh
+    XK, B0, B1, XS = 136, 148, 272, W - 4
+    L1, L2, BAR = 16, 38, 11
     cap = max(0.0, min(100.0, float(daily_cap))) if daily_cap is not None else None
     level = float(soc)
     d = now.date()
@@ -521,64 +524,66 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
             chip_list = [("stecker", t["cp_plug"].format(t=_when(plug_at, now, t)) if plug_at else "", ui.AKZENT),
                          ("blitz", t["cp_wb"].format(t=_when(wb_at, now, t)) if wb_at else "", ui.NETZ),
                          ("uhr", t["cp_split"].format(s=_n(sun_k, t), g=_n(grid_k, t)) if sun_k >= 0.2 and grid_k >= 0.2 else "", ui.SONNE)]
-            has_chips = any(c[1] for c in chip_list)
-            frame = 72 if has_chips else 48
+            chip_rows = ui.chip_zeilen(12, chip_list, W - 12)
+            frame = 50 + len(chip_rows) * (ui.CHIP_H + 6) + (4 if chip_rows else 0)
             body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='{frame}' rx='12' fill='{colour}' fill-opacity='0.08' "
                         f"stroke='{colour}' stroke-opacity='0.8' stroke-width='1.5'/>")
-            if has_chips:
-                body.append(ui.chips(10, y + 40, chip_list, W - 10))
-            alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":")]
+            for i, cr in enumerate(chip_rows):
+                body.append(ui.chips(12, y + 48 + i * (ui.CHIP_H + 6), cr, W - 12))
+            alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":"),
+                                   t["ch_amounts"].format(car=_n(g["need"] * eff, t)) + " kWh",
+                                   t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))]
                                   + [c[1] for c in chip_list if c[1]]))
-            body.append(ui.text(10, y + 12, ui.fit(label, 13, B0 - 16), weight="700", size=13, fill=ui.TEXT_STARK))
-            body.append(ui.text(10, y + 30, ui.fit(sub, 11, B0 - 16), size=11))
-            body.append(ui.spur(B0, B1, y + 8, cap))
-            body.append(ui.pfeil(B0, B1, y + 8, before, after, colour))
+            body.append(ui.text(12, y + L1, ui.fit(label, ui.S_TEXT + 1, B0 - 18), weight="700", size=ui.S_TEXT + 1, fill=ui.TEXT_STARK))
+            body.append(ui.text(12, y + L2, ui.fit(sub, ui.MIN_SCHRIFT, B0 - 16)))
+            body.append(ui.spur(B0, B1, y + BAR, cap))
+            body.append(ui.pfeil(B0, B1, y + BAR, before, after, colour))
             if before is not None and after is not None:
-                body.append(ui.text(B0, y + 30, f"{_pct(before)} → {_pct(after)} %", size=11))
+                body.append(ui.text(B0, y + L2, f"{_pct(before)} → {_pct(after)} %"))
                 level = after
-            body.append(ui.text(XE, y + 12, f"+{_n(g['need'], t)}", "end", weight="700", size=13, fill=ui.TEXT_STARK))
-            body.append(ui.text(XE, y + 30, t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t)), "end", size=11))
-            body.append(ui.marke(XS, y + 12, t["src_sun"] if sunny else t["src_grid"], colour))
-            body.append(ui.text(XS, y + 30, ui.fit(t["ch_amounts"].format(car=_n(g["need"] * eff, t)), 10, XS - XE - 4), "end", size=10))
-            y += frame + 6
+            body.append(ui.marke(XS - 8, y + L1, t["src_sun"] if sunny else t["src_grid"], colour))   # inside the frame
+            right = f"+{_n(g['need'], t)} kWh · " + t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))
+            body.append(ui.text(XS - 8, y + L2, ui.fit(right, ui.MIN_SCHRIFT, XS - 8 - B0 - 66), "end", weight="700", fill=ui.TEXT_STARK))
+            y += frame + 8
         if d == now.date():   # today: a mark on the left and a light background
-            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='44' rx='8' fill='{ui.FLAECHE}' fill-opacity='0.08'/>"
-                        f"<rect x='2' y='{y - 2}' width='4' height='36' rx='2' fill='{ui.AKZENT}'/>")
-        body.append(ui.text(12, y + 12, t["wd"][d.weekday()], weight="700", size=14, fill=ui.TEXT_STARK))
+            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='54' rx='8' fill='{ui.FLAECHE}' fill-opacity='0.08'/>"
+                        f"<rect x='2' y='{y - 2}' width='4' height='46' rx='2' fill='{ui.AKZENT}'/>")
+        body.append(ui.text(12, y + L1, t["wd"][d.weekday()], weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK))
         if g is not None:   # the first departure of the day (it was a column of the week preview table)
-            body.append(ui.text(44, y + 12, f"{g['first']:%H:%M}", size=11))
-        body.append(ui.text(12, y + 30, t["today"] if d == now.date() else f"{d:%d.%m.}", size=11))
-        body.append(ui.spur(B0, B1, y + 8, cap))
+            body.append(ui.text(50, y + L1, f"{g['first']:%H:%M}"))
+        body.append(ui.text(12, y + L2, t["today"] if d == now.date() else f"{d:%d.%m.}"))
+        body.append(ui.spur(B0, B1, y + BAR, cap))
         if g is None:
-            body.append(ui.text(XK, y + 12, "–", "end", size=13))
-            body.append(ui.hantel(B0, B1, y + 8, None, level))
-            body.append(ui.text(B0, y + 30, f"{t['no_trip']} · {_pct(level)} %", size=11))
+            body.append(ui.text(XK, y + L1 + 1, "–", "end", size=ui.S_ZAHL))
+            body.append(ui.hantel(B0, B1, y + BAR, None, level))
+            body.append(ui.text(B0, y + L2, f"{t['no_trip']} · {_pct(level)} %"))
         else:
             if g["km"] is not None:
-                body.append(ui.text(XK, y + 12, _n(g["km"], t, 0), "end", weight="700", size=14, fill=ui.TEXT_STARK))
+                body.append(ui.text(XK, y + L1 + 1, _n(g["km"], t, 0), "end", weight="700", size=ui.S_ZAHL, fill=ui.TEXT_STARK))
                 if g["km_high"]:
-                    body.append(ui.text(XK, y + 30, t["long"].format(km=_n(g["km_high"], t, 0)), "end", size=11))
+                    body.append(ui.text(XK, y + L2, t["long"].format(km=_n(g["km_high"], t, 0)), "end"))
             early = g["soc_start"] if g["soc_start"] is not None else level
             late = g["soc_end"]
-            body.append(ui.hantel(B0, B1, y + 8, early, late))
+            body.append(ui.hantel(B0, B1, y + BAR, early, late))
             if late is not None:
-                body.append(ui.text(B0, y + 30, f"{_pct(early)} → {_pct(late)} %", size=11))
+                body.append(ui.text(B0, y + L2, f"{_pct(early)} → {_pct(late)} %"))
                 level = late
             if g["km"] is not None:
-                body.append(ui.text(XE, y + 12, f"−{_n(g['km'] * consumption, t)}", "end", weight="700", size=13, fill=ui.TEXT_STARK))
+                body.append(ui.text(XS, y + L2, f"−{_n(g['km'] * consumption, t)} kWh", "end", weight="700", fill=ui.TEXT_STARK))
             label, colour = ((t["src_grid"], ui.NETZ) if g["grid"] >= 0.2 else (t["src_pre"], ui.SONNE) if g["pre"] >= 0.2
                              else (t["src_sun"], ui.SONNE) if g["sun"] >= 0.2 else (t["src_batt"], ui.AKZENT))
-            body.append(ui.marke(XS, y + 12, label, colour))
-        y += 50
+            body.append(ui.marke(XS, y + L1, label, colour))
+        y += 60
         n_days += 1
         d += timedelta(days=1)
-    ly = y + 6
-    body.append(ui.legende(6, ly, [("ring", ui.AKZENT, t["lg_morning"]), ("kreis", ui.AKZENT, t["lg_evening"]),
-                                   ("strich", ui.TEXT_STARK, t["lg_limit"]), ("quadrat", ui.SONNE, t["src_sun"]),
-                                   ("quadrat", ui.NETZ, t["src_grid"])]))
-    body.append(ui.text(6, ly + 18, t["lg_note"], size=11))
+    ly = y + 10
+    entries = [("ring", ui.AKZENT, t["lg_morning"]), ("kreis", ui.AKZENT, t["lg_evening"]), ("strich", ui.TEXT_STARK, t["lg_limit"]),
+               ("quadrat", ui.SONNE, t["src_sun"]), ("quadrat", ui.NETZ, t["src_grid"])]
+    body.append(ui.legende(6, ly, entries))
+    ly += 22 * ui.legende_zeilen(6, entries)
+    body.append(ui.text(6, ly, ui.fit(t["lg_note"], ui.MIN_SCHRIFT, W - 12)))
     alt = "; ".join([t["alt_week"].format(n=n_days, km=_n(km, t, 0), c=len(charges), kwh=_n(wb, t, 0)), *alts])
-    return ui.svg(ly + 26, alt, "".join(body)), alt
+    return ui.svg(ly + 10, alt, "".join(body)), alt
 
 
 # ---------- for the plan sensor ----------
@@ -634,8 +639,8 @@ def chart_checks(checks: list[dict[str, Any]] | None, lang: str | None = None) -
     if not rows:
         return "", ""
     names = {"trips": t["ck_trips"], "compare_days": t["ck_compare"], "agree": t["ck_agree"], "solar": t["ck_solar"]}
-    body = [ui.text(4, 20, ui.fit(t["ck_title"], 14, W - 8), weight="700", size=14, fill=ui.TEXT_STARK)]
-    alts, y = [], 40.0
+    body = [ui.text(4, 22, ui.fit(t["ck_title"], ui.S_TITEL, W - 8), weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK)]
+    alts, y = [], 44.0
     for c in rows:
         v, need, ok = _f(c, "value"), _f(c, "need"), bool(c.get("ok"))
         pct = c["key"] == "agree"
@@ -643,15 +648,16 @@ def chart_checks(checks: list[dict[str, Any]] | None, lang: str | None = None) -
         label = names[c["key"]]
         value = (t["ck_pct"] if pct else t["ck_of"]).format(v=_pct(v) if v is not None else "–", n=_pct(need) if need is not None else "–")
         colour = ui.OK if ok else ui.AKZENT
-        body.append(ui.text(4, y + 12, ui.fit(label, 13, 132), size=13, weight="700", fill=ui.TEXT_STARK))
-        body.append(ui.fortschritt(140, y + 2, 112, [(v or 0.0, colour)], need if (need and not ok) else None, maximum, h=12))
-        body.append(ui.text(W - 28, y + 12, ui.fit(value, 12, 110), "end", size=12))
+        # line 1: the name and the value; line 2: the bar (the target marker needs room above it)
+        body.append(ui.text(4, y + 14, ui.fit(label, ui.S_TEXT + 1, 200), size=ui.S_TEXT + 1, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(W - 32, y + 14, ui.fit(value, ui.S_TEXT, W - 240), "end", size=ui.S_TEXT))
+        body.append(ui.fortschritt(4, y + 30, W - 40, [(v or 0.0, colour)], need if (need and not ok) else None, maximum, h=14))
         if ok:
-            body.append(f"<circle cx='{W - 12}' cy='{y + 8}' r='9' fill='{ui.OK}'/>" + ui.text(W - 12, y + 12.5, "✓", "middle", fill="#ffffff", weight="700"))
+            body.append(f"<circle cx='{W - 13}' cy='{y + 10}' r='11' fill='{ui.OK}'/>" + ui.text(W - 13, y + 15, "✓", "middle", fill="#ffffff", weight="700", size=ui.S_TEXT))
         else:
-            body.append(f"<circle cx='{W - 12}' cy='{y + 8}' r='8' fill='none' stroke='{ui.AKZENT}' stroke-width='2' stroke-dasharray='3 2'/>")
+            body.append(f"<circle cx='{W - 13}' cy='{y + 10}' r='10' fill='none' stroke='{ui.AKZENT}' stroke-width='2' stroke-dasharray='3 2'/>")
         alts.append(f"{label} {value} ({t['ck_ok'] if ok else t['ck_open']})")
-        y += 34
+        y += 58
     alt = "; ".join(alts)
     return ui.svg(y, alt, "".join(body)), alt
 
@@ -669,20 +675,21 @@ def chart_sun_share(data: dict[str, Any] | None, lang: str | None = None) -> tup
             rows.append((label, x))
     if not rows:
         return "", ""
-    body = [ui.text(4, 20, ui.fit(t["ss_title"], 14, W - 8), weight="700", size=14, fill=ui.TEXT_STARK)]
-    alts, y = [], 40.0
+    body = [ui.text(4, 22, ui.fit(t["ss_title"], ui.S_TITEL, W - 8), weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK)]
+    alts, y = [], 44.0
     for label, x in rows:
         kwh, sun, grid, pct = _f(x, "kwh") or 0.0, _f(x, "sun_kwh") or 0.0, _f(x, "grid_kwh") or 0.0, _f(x, "sun_pct")
-        body.append(ui.text(4, y + 10, ui.fit(label, 13, 96), size=13, weight="700", fill=ui.TEXT_STARK))
-        body.append(ui.text(4, y + 26, t["ss_kwh"].format(k=_n(kwh, t)), size=11))
-        body.append(ui.stapel(104, y + 4, 196, [(sun, ui.SONNE), (grid, ui.NETZ)], max(kwh, sun + grid), h=12))
+        # line 1: the period, its kWh and the share large; line 2: the bar over the whole width
+        body.append(ui.text(4, y + 14, ui.fit(label, ui.S_TEXT + 1, 150), size=ui.S_TEXT + 1, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(160, y + 14, t["ss_kwh"].format(k=_n(kwh, t))))
         if pct is not None:
-            body.append(ui.text(W - 4, y + 16, t["ss_row"].format(p=_pct(pct)), "end", size=15, weight="700", fill=ui.TEXT_STARK))
+            body.append(ui.text(W - 4, y + 15, t["ss_row"].format(p=_pct(pct)), "end", size=ui.S_ZAHL, weight="700", fill=ui.TEXT_STARK))
             alts.append(t["ss_alt"].format(label=label, k=_n(kwh, t), p=_pct(pct)))
-        y += 40
-    body.append(ui.legende(104, y + 2, [("quadrat", ui.SONNE, t["src_sun"]), ("quadrat", ui.NETZ, t["src_grid"])]))
+        body.append(ui.stapel(4, y + 26, W - 8, [(sun, ui.SONNE), (grid, ui.NETZ)], max(kwh, sun + grid), h=14))
+        y += 56
+    body.append(ui.legende(4, y + 4, [("quadrat", ui.SONNE, t["src_sun"]), ("quadrat", ui.NETZ, t["src_grid"])]))
     alt = "; ".join(alts)
-    return ui.svg(y + 12, alt, "".join(body)), alt
+    return ui.svg(y + 14, alt, "".join(body)), alt
 
 
 def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target_soc: float | None, km: float | None,
@@ -730,27 +737,27 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     if head:
         sign = ui.STATUS_ZEICHEN.get(status, "")
         if sign:
-            body.append(f"<circle cx='13' cy='{y + 11}' r='9' fill='{status}'/>" + ui.text(13, y + 15.5, sign, "middle", fill="#ffffff", weight="700"))
-            body.append(ui.text(28, y + 16, ui.fit(head, 15, W - 32), weight="700", size=15, fill=ui.TEXT_STARK))
+            body.append(f"<circle cx='14' cy='{y + 12}' r='11' fill='{status}'/>"
+                        + ui.text(14, y + 17, sign, "middle", fill="#ffffff", weight="700", size=ui.S_TEXT))
         else:
-            body.append(f"<rect x='6' y='{y + 3}' width='14' height='14' rx='4' fill='{status}'/>")
-            body.append(ui.text(28, y + 16, ui.fit(head, 15, W - 32), weight="700", size=15, fill=ui.TEXT_STARK))
-        y += 30
+            body.append(f"<rect x='5' y='{y + 3}' width='18' height='18' rx='5' fill='{status}'/>")
+        body.append(ui.text(32, y + 18, ui.fit(head, ui.S_TITEL + 1, W - 36), weight="700", size=ui.S_TITEL + 1, fill=ui.TEXT_STARK))
+        y += 36
     # the large number and the bar to the target
     if soc is not None:
-        body.append(ui.text(4, y + 30, f"{_pct(soc)}", size=32, weight="700", fill=ui.TEXT_STARK))
-        body.append(ui.text(4 + ui.breite_von(_pct(soc), 32) + 2, y + 30, "%", size=14, weight="700", fill=ui.TEXT_STARK))
-        body.append(ui.text(4, y + 48, t["nx_soc"], size=11))
-        body.append(ui.fortschritt(110, y + 18, W - 118, [(soc, ui.AKZENT)], target_soc, h=14))
+        body.append(ui.text(4, y + 32, f"{_pct(soc)}", size=34, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(4 + ui.breite_von(_pct(soc), 34) + 2, y + 32, "%", size=ui.S_TITEL, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(4, y + 54, t["nx_soc"]))
+        body.append(ui.fortschritt(118, y + 18, W - 126, [(soc, ui.AKZENT)], target_soc, h=16))
         right = []
         if target_soc is not None:
             right.append(t["nx_target"].format(p=_pct(target_soc)))
         if km is not None:
             right.append(t["nx_for_km"].format(km=_n(km, t, 0)))
         if right:
-            body.append(ui.text(W - 8, y + 48, ui.fit(" · ".join(right), 11, W - 120), "end", size=11, weight="700", fill=ui.TEXT_STARK))
+            body.append(ui.text(W - 8, y + 54, ui.fit(" · ".join(right), ui.S_TEXT, W - 130), "end", size=ui.S_TEXT, weight="700", fill=ui.TEXT_STARK))
         alts.append(f"{t['nx_soc']} {_pct(soc)} %" + (", " + ", ".join(right) if right else ""))
-        y += 58
+        y += 66
     # chips: plugged in, departure, charging ahead
     row1 = []
     if plugged is not None:
@@ -760,10 +767,10 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     ah = ahead or {}
     if ah.get("filling") and _f(ah, "target_soc") is not None:
         row1.append(("uhr", t["nx_ahead"].format(p=_pct(_f(ah, "target_soc")), n=ah.get("days") or "–"), ui.AKZENT))
-    if row1:
-        body.append(ui.chips(4, y, row1))
-        alts += [c[1] for c in row1]
-        y += 26
+    for cr in ui.chip_zeilen(4, row1):
+        body.append(ui.chips(4, y, cr))
+        y += ui.CHIP_H + 6
+    alts += [c[1] for c in row1]
     # tomorrow's charging as time chips
     row2 = []
     if pre_evening and _local(pre_evening.get("by"), now) is not None:
@@ -783,20 +790,10 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
             row2.append(("uhr", t["nx_sun_win"].format(a=f"{a:%H:%M}", b=f"{b:%H:%M}"), ui.SONNE))
         if _f(tp, "kwh") is not None:
             row2.append(("blitz", t["nx_sun_kwh"].format(kwh=_n(_f(tp, "kwh"), t, 0)), ui.SONNE))
-    if row2:
-        # two lines if needed: what does not fit in the first one goes into the second
-        first, rest, xx = [], [], 4.0
-        for c in row2:
-            wch = ui.breite_von(c[1], 11) + 32
-            (first if xx + wch <= W - 4 and not rest else rest).append(c)
-            if c in first:
-                xx += wch
-        body.append(ui.chips(4, y, first))
-        y += 26
-        if rest:
-            body.append(ui.chips(4, y, rest))
-            y += 26
-        alts += [c[1] for c in row2]
+    for cr in ui.chip_zeilen(4, row2):   # as many lines as needed
+        body.append(ui.chips(4, y, cr))
+        y += ui.CHIP_H + 6
+    alts += [c[1] for c in row2]
     if not body:
         return "", ""
     alt = "; ".join(a for a in alts if a)
