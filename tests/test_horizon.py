@@ -190,3 +190,28 @@ class SunKnownTest(unittest.TestCase):
         self.assertIn("Prognose bis So 10.01.", svg)
         svg = chart_horizon(plan(sun_kw=None), "en")
         self.assertNotIn("Forecast until", svg)
+
+
+class DisplayKeysTest(unittest.TestCase):
+    """0.10.2: the dashboard views 'today' and 'week' read the trip and the state of charge of every row; only shown, the
+    planning values stay as they were."""
+
+    def test_rows_carry_the_trip_and_the_state_of_charge(self):
+        r = plan(sun_kw=None)
+        first = r["days"][0]
+        self.assertEqual(first["km"], 22)
+        self.assertIsNone(first["km_high"])
+        self.assertEqual(first["soc_start_pct"], 50.0)            # 30 kWh of 60, enough for the 100 km (20 kWh)
+        self.assertEqual(first["soc_after_pct"], 42.7)            # 22 km at 0.2 kWh/km used
+        self.assertEqual(first["range_km"], 150)
+        tue = {d["departure"]: d for d in r["days"]}[at(3, 7).isoformat()]
+        self.assertEqual(tue["soc_start_pct"], 33.3)              # charged to the 100 km before Tuesday
+        trips = week()
+        trips[0] = Trip(trips[0].departure, 22, 100, 46)
+        self.assertEqual(plan(sun_kw=None, trips=trips)["days"][0]["km_high"], 46)
+
+    def test_the_planning_values_are_unchanged(self):
+        keys = ("departure", "window_start", "need_kwh", "latest_start", "latest_start_pref", "sun_direct_kwh", "precharge_kwh",
+                "grid_kwh", "sun_known")
+        for d in plan()["days"]:
+            self.assertEqual(set(d) - set(keys), {"km", "km_high", "soc_start_pct", "soc_after_pct", "range_km"})

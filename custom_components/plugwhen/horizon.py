@@ -207,6 +207,11 @@ def horizon_plan(
                                   if r["need"] >= TINY_KWH and pref_kw else None),
             "sun_direct_kwh": round(r["direct"], 1), "precharge_kwh": round(r["pre_in"], 1), "grid_kwh": round(max(0.0, r["grid"]), 1),
             "sun_known": sun_unknown_hours(r["home_from"], r["trip"].departure, sun_until, daylight) < 1.0,
+            # only shown (dashboard "today" and "week"): the trip and the state of charge as computed above, nothing new
+            "km": round(r["trip"].km_typical, 1), "km_high": round(r["trip"].km_high, 1) if r["trip"].km_high else None,
+            "soc_start_pct": round(r["soc_end"] / capacity_kwh * 100.0, 1),
+            "soc_after_pct": round(max(0.0, r["soc_end"] - r["trip"].km_typical * consumption) / capacity_kwh * 100.0, 1),
+            "range_km": round(r["soc_end"] / consumption),
         })
         for j, m in sorted(r["items"].items()):
             result["precharge"].append({
