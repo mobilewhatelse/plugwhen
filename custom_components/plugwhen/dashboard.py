@@ -141,6 +141,18 @@ TEXT = {
         dep="Abfahrt", home="zu Hause geladen",
         week_note="Grundlage: die letzten 8 Tage je Wochentag aus der Langzeitstatistik. „hoch“ = 80. Perzentil.",
         learned_from="Gelernt aus", hist_days="Tagen Verlauf", error="Fehler",
+
+        v_today="Heute", v_week="Woche", td_h="Was heute zu tun ist", td_way="Der Weg bis zur Abfahrt", wk_h="Die Woche",
+        td_range="km Reichweite", td_at="Stand",
+        rs_ready="✓ bereit zur Abfahrt", rs_plug_in="⚠ bitte anstecken", rs_low="⚠ es wird knapp", rs_too_late="⚠ wird nicht rechtzeitig fertig",
+        rs_not_reachable="⚠ Ziel nicht erreichbar", rs_unknown="Ladestand unbekannt",
+        ct_trip="Die Wallbox lädt selbst bis zur Abfahrt (Abfahrtsmodus).", ct_direct="Plugwhen schaltet die Wallbox nach diesem Plan.",
+        ct_evcc_w="evcc lädt nach diesem Plan.", ct_evcc="Betriebsart evcc: der Plan wird an evcc übergeben.",
+        ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
+        ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
+        bs_h="Grundlagen", bs_profile="Fahrprofil aus {n} Tagen", bs_cons="{c} kWh/100 km", bs_temp="bei {t} °C", bs_learned="gelernt",
+        bs_fleet="Flotte", bs_default="Vorgabe", bs_loss="Ladeverlust {p} %", bs_measured="gemessen", bs_estimated="geschätzt",
+        bs_factor="Sonnenprognose × {f}", bs_deduct="Abzug fürs Haus {k} kW", bs_cap="Grenze für mehrere Tage {p} %",
     ),
     "en": dict(
         next="Next departure", departure="Expected departure", charge="Still to charge", range="Range needed",
@@ -263,6 +275,18 @@ TEXT = {
         dep="Departure", home="charged at home",
         week_note="Based on the last 8 days per weekday from the long-term statistics. \"high\" = 80th percentile.",
         learned_from="Learned from", hist_days="days of history", error="Error",
+
+        v_today="Today", v_week="Week", td_h="What to do today", td_way="The way to the departure", wk_h="The week",
+        td_range="km range", td_at="as of",
+        rs_ready="✓ ready for departure", rs_plug_in="⚠ please plug in", rs_low="⚠ it gets tight", rs_too_late="⚠ will not be ready in time",
+        rs_not_reachable="⚠ target out of reach", rs_unknown="state of charge unknown",
+        ct_trip="The wallbox charges by itself until the departure (next-trip mode).", ct_direct="Plugwhen switches the wallbox by this plan.",
+        ct_evcc_w="evcc charges by this plan.", ct_evcc="Mode evcc: the plan is handed to evcc.",
+        ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
+        ct_safety="Safety check: charging right now.",
+        bs_h="Basis", bs_profile="driving profile from {n} days", bs_cons="{c} kWh/100 km", bs_temp="at {t} °C", bs_learned="learned",
+        bs_fleet="fleet", bs_default="default", bs_loss="charging loss {p} %", bs_measured="measured", bs_estimated="estimated",
+        bs_factor="solar forecast × {f}", bs_deduct="deduction for the house {k} kW", bs_cap="limit for several days {p} %",
     ),
 }
 
@@ -273,10 +297,15 @@ def _attrs(entity_id: str) -> str:
     return "(states." + entity_id + ".attributes if states." + entity_id + " else {})"
 
 
-def _chart(entity_id: str, attribute: str = "chart") -> str:
-    """A markdown card body that shows the SVG chart of an attribute (nothing while it is missing)."""
+def _chart(entity_id: str, attribute: str = "chart", alt: str | None = None) -> str:
+    """A markdown card body that shows the SVG chart of an attribute (nothing while it is missing). `alt`: the key in the
+    attribute `today` with a text for the alt attribute (the numbers of the chart for a screen reader)."""
+    text = ""
+    if alt:
+        text = ("{{ ((state_attr('" + entity_id + "', 'today') or {}).get('" + alt + "') or '') | replace('[', '(') | replace(']', ')')"
+                " | replace('\\n', ' ') }}")
     return ("{% set c = state_attr('" + entity_id + "', '" + attribute + "') %}"
-            "{% if c %}![](data:image/svg+xml;utf8,{{ c | urlencode }}){% endif %}")
+            "{% if c %}![" + text + "](data:image/svg+xml;utf8,{{ c | urlencode }}){% endif %}")
 
 
 def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: bool, calendar: str | None = None,
@@ -494,8 +523,61 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             "{% elif st == 'no_measurement' or a.get('can_measure') == false %}**" + t["ss_title"] + ":** " + t["ss_none"]
             + "{% else %}**" + t["ss_title"] + ":** " + t["ss_wait"] + "{% endif %}"
         )
+    # the view "today" (0.10.2): what to do today in words (left), the state of charge and "ready" (right), the control below;
+    # the texts come from the plan sensor's attribute `today` (heute.py), every value through .get
+    plan_a = _attrs(ids["charge_plan"])
+    td_left = (
+        "{% set a = " + plan_a + " %}{% set d = a.get('today') or {} %}{% if d.get('title') %}"
+        "_" + t["td_h"] + "_\n## {{ d.get('title') }}\n{{ d.get('text') or '' }}"
+        "{% set m = states('" + ids["mode"] + "') %}{% set e = a.get('evcc_plan') or {} %}"
+        "{% set sr = " + _attrs(ids["switch_ready"]) + " %}\n\n<small>"
+        "{% if a.get('wallbox_decides') %}" + t["ct_trip"] + "{% elif m == 'direct' %}" + t["ct_direct"]
+        + "{% elif m == 'evcc' %}{{ '" + t["ct_evcc_w"] + "' if e.get('written') else '" + t["ct_evcc"] + "' }}"
+        "{% elif m == 'learn' %}" + t["ct_learn"] + "{% elif m == 'off' %}" + t["ct_off"] + "{% endif %}"
+        "{% if sr.get('safety_check') %} **" + t["ct_safety"] + "**{% endif %}</small>{% endif %}"
+    )
+    rs_names = "{" + ", ".join(f"'{k}': '{t['rs_' + k]}'" for k in ("ready", "plug_in", "low", "too_late", "not_reachable", "unknown")) + "}"
+    td_right = (
+        "{% set d = " + plan_a + ".get('today') or {} %}{% if d.get('soc') is not none %}"
+        "# {{ d.get('soc') }} %\n{% if d.get('range_km') %}{{ d.get('range_km') }} " + t["td_range"] + "\n\n{% endif %}"
+        "{% set r = states('" + ids["readiness"] + "') %}**{{ " + rs_names + ".get(r, '') }}**"
+        "{% if d.get('at') %}\n\n<small>" + t["td_at"] + " {{ (d.get('at') | as_datetime | as_local).strftime('%H:%M') }}</small>{% endif %}"
+        "{% endif %}"
+    )
+    # the basis of the week: driving profile, consumption, charging loss, solar factor, deduction for the house, the limit
+    cap_txt = ""
+    if ids.get("daily_cap"):
+        cap_txt = ("{% set cp = states('" + ids["daily_cap"] + "') %}"
+                   "{% set cap = ('" + t["bs_cap"].replace("{p}", "' ~ (cp | float(0)) | round(0) | int ~ '") + "') if cp not in ('unknown', 'unavailable', 'none', '') else '' %}")
+    basis = (
+        "{% set w = " + _attrs(ids["week_plan"]) + " %}{% set n = " + _attrs(ids["need_charge"]) + " %}{% set a = " + plan_a + " %}"
+        + (cap_txt or "{% set cap = '' %}")
+        + "{% set c = w.get('consumption_kwh_per_km') %}{% set src = w.get('consumption_source') or '' %}"
+        "{% set eff = n.get('efficiency') %}"
+        "{% set parts = ["
+        "('" + t["bs_profile"].replace("{n}", "' ~ w.get('history_days') ~ '") + "' if w.get('history_days') else ''),"
+        "(('" + t["bs_cons"].replace("{c}", "' ~ (c * 100) | round(1) ~ '") + "' ~ ' (' ~ ('" + t["bs_fleet"] + "' if 'fleet' in src else ('"
+        + t["bs_learned"] + "' if w.get('consumption_learned') else '" + t["bs_default"] + "')) ~ ')'"
+        " ~ (' ' ~ '" + t["bs_temp"].replace("{t}", "' ~ w.get('departure_temp_c') | round(0) | int ~ '") + "' if w.get('departure_temp_c') is not none else '')) if c else ''),"
+        "(('" + t["bs_loss"].replace("{p}", "' ~ ((1 - eff) * 100) | round(0) | int ~ '") + "' ~ ' (' ~ ('" + t["bs_measured"] + "' if n.get('efficiency_learned') else '"
+        + t["bs_estimated"] + "') ~ ')') if eff else ''),"
+        "('" + t["bs_factor"].replace("{f}", "' ~ a.get('solar_factor') ~ '") + "' if a.get('solar_factor') else ''),"
+        "('" + t["bs_deduct"].replace("{k}", "' ~ a.get('solar_deduct_kw') ~ '") + "' if a.get('solar_deduct_kw') is not none else ''),"
+        "cap] | select | list %}"
+        "{% if parts %}**" + t["bs_h"] + ":** {{ parts | join(' · ') }}{% endif %}"
+    )
     head = (lambda h: f"{name} · {h}") if multi else (lambda h: h)
-    overview = [
+    plan_id = ids["charge_plan"]
+    # tab Today: what to do today, the state of charge to the target, the way to the departure; then the next departure in
+    # numbers, the plan, the messages and "ready to switch?" (0.10.2, docs/ENTWURF_DASHBOARD_HEUTE_WOCHE.md)
+    today = [
+        {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["td_h"]), "icon": "mdi:car-electric-outline"},
+            {"type": "markdown", "content": td_left, "grid_options": {"columns": 8}},
+            {"type": "markdown", "content": td_right, "grid_options": {"columns": 4}},
+            {"type": "markdown", "content": _chart(plan_id, "fill_chart", "fill_alt")},
+            {"type": "markdown", "content": _chart(plan_id, "way_chart", "way_alt")},
+        ]},
         {"type": "grid", "cards": [   # what matters now: ready for the next departure?
             {"type": "heading", "heading": head(t["next"]), "icon": "mdi:car-clock"},
             {"type": "tile", "entity": ids["readiness"], "name": t["ready"]},
@@ -503,11 +585,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "tile", "entity": ids["need_charge"], "name": t["charge"]},
             {"type": "markdown", "content": status},
             {"type": "heading", "heading": head(t["plan_h"]), "icon": "mdi:calendar-clock"},
-            {"type": "markdown", "content": _chart(ids["charge_plan"])
-             + "{% if state_attr('" + ids["charge_plan"] + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}"},
-            {"type": "heading", "heading": head(t["rd_h"]), "icon": "mdi:clipboard-check-outline"},
-            {"type": "tile", "entity": ids["switch_ready"], "name": t["rd_h"]},
-            {"type": "markdown", "content": rd},
+            {"type": "markdown", "content": _chart(plan_id)
+             + "{% if state_attr('" + plan_id + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}"},
         ]},
         {"type": "grid", "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
             {"type": "heading", "heading": head(t["msg_h"]), "icon": "mdi:message-text-clock-outline"},
@@ -517,6 +596,20 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
                 "{% else %}" + t["msg_none"] + "{% endfor %}")},
         ]},
         {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["rd_h"]), "icon": "mdi:clipboard-check-outline"},
+            {"type": "tile", "entity": ids["switch_ready"], "name": t["rd_h"]},
+            {"type": "markdown", "content": _chart(ids["switch_ready"])},
+            {"type": "markdown", "content": rd},
+        ]},
+    ]
+    # tab Week: one row per day and the basis; then the trips of the calendar and the next departures in detail
+    week = [
+        {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["wk_h"]), "icon": "mdi:calendar-week"},
+            {"type": "markdown", "content": _chart(plan_id, "week_chart", "week_alt")},
+            {"type": "markdown", "content": basis},
+        ]},
+        {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["tr_h"]), "icon": "mdi:calendar-month"},
             *([{"type": "calendar", "entities": [calendar], "initial_view": "listWeek"}] if calendar else []),
             {"type": "markdown", "content": trips_md},
@@ -524,14 +617,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ]},
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["hz_h"]), "icon": "mdi:calendar-arrow-right"},
-            {"type": "markdown", "content": _chart(ids["charge_plan"], "horizon_chart")},
-            {"type": "markdown", "content": wk_tpl},
+            {"type": "markdown", "content": _chart(plan_id, "horizon_chart")},
             {"type": "markdown", "content": hz_tpl},
-        ]},
-        {"type": "grid", "cards": [
-            {"type": "heading", "heading": head(t["ep_h"]), "icon": "mdi:calendar-sync"},
-            *([_setting(ids["mode"], t["mode_name"])] if evcc else []),
-            {"type": "markdown", "content": ep},
+            {"type": "markdown", "content": wk_tpl},
         ]},
     ]
     learning = [
@@ -553,6 +641,11 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "markdown", "content": _chart(lc_id)},
         ]},
         {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["sun_h"]), "icon": "mdi:white-balance-sunny"},
+            {"type": "markdown", "content": _chart(plan_id, "sun_chart")},
+            {"type": "markdown", "content": calib_line},
+        ]},
+        {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["hb_h"]), "icon": "mdi:chart-bar-stacked"},
             {"type": "tile", "entity": hb_id, "name": t["hb_tile"]},
             {"type": "markdown", "content": _chart(hb_id)},
@@ -564,23 +657,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "markdown", "content": plugs_line},
         ]},
     ]
+    # tab Details: the settings first (they are what is changed), then the control (evcc), what charging brings, and the
+    # technical card at the end
     details = [
-        {"type": "grid", "cards": [
-            {"type": "heading", "heading": head(t["pot_h"]), "icon": "mdi:chart-bell-curve-cumulative"},
-            {"type": "tile", "entity": ids["potential"], "name": t["pot"]},
-            {"type": "markdown", "content": _chart(ids["potential"])},
-            {"type": "markdown", "content": pot_line},
-        ]},
-        {"type": "grid", "cards": [
-            {"type": "heading", "heading": head(t["sun_h"]), "icon": "mdi:white-balance-sunny"},
-            {"type": "markdown", "content": _chart(ids["charge_plan"], "sun_chart")},
-            {"type": "markdown", "content": calib_line},
-            *([{"type": "markdown", "content": ss_md, "show_empty": True}] if ss_md else []),
-        ]},
-        {"type": "grid", "cards": [
-            {"type": "heading", "heading": head(t["src_h"]), "icon": "mdi:source-branch"},
-            {"type": "markdown", "content": src},
-        ]},
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["settings"]), "icon": "mdi:tune"},
             # one full-width tile per setting: the name gets the whole line (in an entities row it was cut off on a phone)
@@ -588,6 +667,26 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             _setting(ids["learn_km"], t["learn"]),
             _setting(ids["notice_enabled"], t["notice"]),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
+        ]},
+        {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["ep_h"]), "icon": "mdi:calendar-sync"},
+            *([_setting(ids["mode"], t["mode_name"])] if evcc else []),
+            {"type": "markdown", "content": ep},
+        ]},
+        *([{"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["ss_title"]), "icon": "mdi:solar-power-variant"},
+            {"type": "markdown", "content": _chart(ids["sun_share"])},
+            {"type": "markdown", "content": ss_md, "show_empty": True},
+        ]}] if ss_md else []),
+        {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["pot_h"]), "icon": "mdi:chart-bell-curve-cumulative"},
+            {"type": "tile", "entity": ids["potential"], "name": t["pot"]},
+            {"type": "markdown", "content": _chart(ids["potential"])},
+            {"type": "markdown", "content": pot_line},
+        ]},
+        {"type": "grid", "cards": [
+            {"type": "heading", "heading": head(t["src_h"]), "icon": "mdi:source-branch"},
+            {"type": "markdown", "content": src},
         ]},
     ]
     if ids.get("weekly_full"):   # once a week full (0.9.2)
@@ -614,12 +713,12 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
                      "hold_action": {"action": "more-info"}}
                     for d, eid in enumerate(day_ids)]},
             ]
-        details[-1]["cards"] += [
+        details[0]["cards"] += [   # in the settings card
             _setting(sw, t["wf"]),
             {"type": "conditional", "conditions": [{"condition": "state", "entity": sw, "state": "on"}],
              "card": {"type": "vertical-stack", "cards": cards + [{"type": "markdown", "content": status}]}},
         ]
-    return {"overview": overview, "learning": learning, "details": details}
+    return {"overview": today, "week": week, "learning": learning, "details": details}
 
 
 def _setting(entity_id: str, name: str, slider: bool = False) -> dict[str, Any]:
@@ -658,13 +757,14 @@ def _wait_for_sensors(node: Any) -> None:
 
 def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: str | None = None,
                 main_ids: dict[str, str] | None = None, waechter: bool | None = None) -> list[dict[str, Any]]:
-    """Three tabs: Overview (ready for the next departure, plan, trips, look-ahead, plan for evcc), Learning, Details.
+    """Four tabs: Today (what to do today, the way to the departure, the plan, messages, ready to switch), Week (one row per
+    day, trips, the next departures), Learning, Details (settings, plan for evcc, sun share, potential, sources, feedback).
     `waechter` False (the peak guard is not installed) adds the card 'Goes well with' at the end of the overview."""
     t = dict(TEXT["de"] if (language or "").lower().startswith("de") else TEXT["en"])
     cur = {"EUR": "€", "USD": "$", "GBP": "£", "CHF": "CHF"}.get(currency or "EUR", currency or "€")
     t = {k: v.replace("{cur}", cur) for k, v in t.items()}
     t["cur"] = cur
-    tabs: dict[str, list[dict[str, Any]]] = {"overview": [], "learning": [], "details": []}
+    tabs: dict[str, list[dict[str, Any]]] = {"overview": [], "week": [], "learning": [], "details": []}
     for v in vehicles:
         parts = _vehicle_section(v["ids"], t, v["name"], len(vehicles) > 1, v.get("calendar"), bool(v.get("evcc")))
         for key in tabs:
@@ -678,7 +778,8 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
     for tab in tabs.values():
         _wait_for_sensors(tab)
     return [
-        {"title": t["v_overview"], "path": "plugwhen", "icon": "mdi:ev-plug-type2", "type": "sections", "max_columns": 2, "sections": tabs["overview"]},
+        {"title": t["v_today"], "path": "plugwhen", "icon": "mdi:car-electric-outline", "type": "sections", "max_columns": 2, "sections": tabs["overview"]},
+        {"title": t["v_week"], "path": "woche", "icon": "mdi:calendar-week", "type": "sections", "max_columns": 2, "sections": tabs["week"]},
         {"title": t["v_learning"], "path": "lernen", "icon": "mdi:school-outline", "type": "sections", "max_columns": 2, "sections": tabs["learning"]},
         {"title": t["v_details"], "path": "details", "icon": "mdi:tune-variant", "type": "sections", "max_columns": 2, "sections": tabs["details"]},
     ]

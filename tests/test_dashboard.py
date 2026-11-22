@@ -29,7 +29,7 @@ class DashboardTest(unittest.TestCase):
                 self.assertNotIn(f'"entity": "{eid}"', text, key)
             else:
                 self.assertIn(eid, text, key)
-        self.assertEqual([v["path"] for v in views], ["plugwhen", "lernen", "details"])
+        self.assertEqual([v["path"] for v in views], ["plugwhen", "woche", "lernen", "details"])   # 0.10.2: tab Week, the old paths stay
         self.assertEqual(views[0]["type"], "sections")
 
     def test_the_latest_messages_can_be_read_on_the_dashboard(self):
@@ -160,7 +160,7 @@ class DashboardTest(unittest.TestCase):
 
         i = ids("x")
         views = build_views([{"name": "X", "ids": i}], "de")
-        cards = [c for s in views[1]["sections"] for g in s["cards"] for c in g.get("cards", [g])]
+        cards = [c for s in views[2]["sections"] for g in s["cards"] for c in g.get("cards", [g])]
         md = [c for c in cards if c["type"] == "markdown" and "Probelauf aus. Fahrten und Verbrauch lernt Plugwhen trotzdem weiter." in c["content"]]
         self.assertEqual(len(md), 1)
 
@@ -217,7 +217,7 @@ class DashboardTest(unittest.TestCase):
         main = {"feedback_text": "text.fb", "feedback_send": "button.fb", "share_usage": "switch.share"}
         for lang, words in (("de", "Flottenwerte sind aus"), ("en", "Fleet values are off")):
             views = build_views([{"name": "X", "ids": ids("x")}], lang, main_ids=main)
-            first = views[1]["sections"][0]["cards"][0]              # tab Learning, at the top
+            first = views[2]["sections"][0]["cards"][0]              # tab Learning, at the top
             self.assertEqual(first["type"], "conditional")
             self.assertEqual(first["conditions"], [{"condition": "state", "entity": "switch.share", "state": "off"}])
             self.assertIn(words, json.dumps(first, ensure_ascii=False))
@@ -299,7 +299,7 @@ class WeekPreviewTests(unittest.TestCase):
     @staticmethod
     def _card(lang: str) -> str:
         views = build_views([{"name": "Car", "ids": ids("car")}], lang)
-        md = [c["content"] for s in views[0]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'horizon'" in c["content"]]
+        md = [c["content"] for s in views[1]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'horizon'" in c["content"]]
         return md
 
     @staticmethod
@@ -322,10 +322,10 @@ class WeekPreviewTests(unittest.TestCase):
 
     def test_the_table_sits_next_to_the_look_ahead_chart(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
-        section = [s for s in views[0]["sections"] if s["cards"][0].get("heading") == "Die nächsten Abfahrten"][0]
+        section = [s for s in views[1]["sections"] if s["cards"][0].get("heading") == "Die nächsten Abfahrten"][0]
         contents = [c.get("content", "") for c in section["cards"]]
         chart = [i for i, c in enumerate(contents) if "horizon_chart" in c][0]
-        self.assertIn("**Wochenvorschau**", contents[chart + 1])
+        self.assertIn("**Wochenvorschau**", contents[chart + 2])   # 0.10.2: the text first, the table below it
         self.assertEqual(len(self._card("de")), 1)
 
     def test_german_table(self):
@@ -374,7 +374,7 @@ class WallboxStartTests(unittest.TestCase):
     @staticmethod
     def _plan_card(lang):
         views = build_views([{"name": "Car", "ids": ids("car")}], lang)
-        return [c["content"] for s in views[0]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"]][0]
+        return [c["content"] for s in views[0]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"] and "'chart')" in c["content"]][0]
 
     def _render(self, content, attrs):
         import jinja2
@@ -409,12 +409,13 @@ class SunShareCardTests(unittest.TestCase):
     @staticmethod
     def _card(lang):
         views = build_views([{"name": "Car", "ids": ids("car")}], lang)
-        found = [c for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown" and "car_sun_share" in c.get("content", "")]
+        found = [c for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown" and "car_sun_share" in c.get("content", "")
+                 and "'chart')" not in c.get("content", "")]   # 0.10.2: the chart has a card of its own
         return found
 
     def test_one_card_in_the_details_that_stays_visible(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
-        details = json.dumps(views[2])
+        details = json.dumps(views[3])
         self.assertIn("car_sun_share", details)
         self.assertNotIn("car_sun_share", json.dumps(views[0]))
         cards = self._card("de")
@@ -593,3 +594,108 @@ class MissingSensorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TodayWeekCardTests(unittest.TestCase):
+    """0.10.2: the tabs Today and Week. Every new card renders strictly (like the frontend) with full, partial and missing data
+    and while its sensors are unavailable, in German and English."""
+
+    TODAY = {"kind": "later", "title": "Heute nicht anstecken – Dienstagnacht laden", "text": "Mo ca. **27 km**, abends noch **47 %**.",
+             "soc": 59, "range_km": 190, "at": "2026-11-22T12:57:00+01:00", "fill_alt": "Ladestand 59 %, Ziel 90 % [x]",
+             "way_alt": "Zeitstrahl", "week_alt": "7 Tage"}
+
+    @staticmethod
+    def _cards(lang, path):
+        views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+        view = [v for v in views if v["path"] == path][0]
+        return [c for s in view["sections"] for c in s["cards"]]
+
+    @staticmethod
+    def _render(content, attrs, state="planned", states_map=None):
+        import jinja2
+        from datetime import datetime
+
+        ent = type("E", (), {"attributes": attrs, "state": state})()
+
+        class States:
+            def __call__(self, eid):
+                return (states_map or {}).get(eid, state)
+
+            def __getattr__(self, domain):
+                return type("D", (), {"__getattr__": lambda self, name: ent})()
+
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters.update(as_datetime=datetime.fromisoformat, as_local=lambda v: v, urlencode=lambda v: v)
+        return env.from_string(content).render(states=States(), state_attr=lambda e, a: attrs.get(a))
+
+    def test_tabs_and_order(self):
+        for lang, today_h, week_h in (("de", "Was heute zu tun ist", "Die Woche"), ("en", "What to do today", "The week")):
+            views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+            self.assertEqual(views[0]["sections"][0]["cards"][0]["heading"], today_h)          # what to do today first
+            self.assertEqual(views[1]["sections"][0]["cards"][0]["heading"], week_h)
+            heads = [c.get("heading") for v in views for s in v["sections"] for c in s["cards"] if c["type"] == "heading"]
+            for kept in (("Plan für evcc", "Bereit zum Schalten?", "Letzte Hinweise", "Eingetragene Fahrten", "Die nächsten Abfahrten",
+                          "Woher die Daten kommen", "Einstellungen", "Potenzial", "Lernmodus") if lang == "de" else ("Plan for evcc",)):
+                self.assertIn(kept, heads)   # nothing is lost, only moved
+
+    def test_today_card_renders_full_partial_and_empty(self):
+        for lang in ("de", "en"):
+            cards = self._cards(lang, "plugwhen")
+            left, right = cards[1]["content"], cards[2]["content"]
+            self.assertEqual(cards[1]["grid_options"], {"columns": 8})
+            full = {"today": self.TODAY, "wallbox_decides": False, "evcc_plan": None, "safety_check": None}
+            text = self._render(left, full, states_map={"select.car_mode": "learn"})
+            self.assertIn("## Heute nicht anstecken – Dienstagnacht laden", text)
+            self.assertIn("**27 km**", text)
+            self.assertIn("Lernmodus" if lang == "de" else "Learn mode", text)
+            r = self._render(right, full, states_map={"sensor.car_readiness": "ready"})
+            self.assertIn("# 59 %", r)
+            self.assertIn("190", r)
+            self.assertIn("✓", r)
+            self.assertIn("12:57", r)
+            safety = self._render(left, {**full, "safety_check": {"reason": "stall"}}, states_map={"select.car_mode": "direct"})
+            self.assertIn("**" + ("Sicherheitsprüfung" if lang == "de" else "Safety check"), safety)
+            for attrs in ({}, {"today": None}, {"today": {"soc": None}}, {"restored": True}):
+                self.assertEqual(self._render(left, attrs).strip(), "")
+                self.assertEqual(self._render(right, attrs).strip(), "")
+            partial = {"today": {"title": "X", "soc": 40}}
+            self.assertIn("## X", self._render(left, partial))
+            self.assertNotIn("None", self._render(right, partial))
+            for content in (left, right):
+                self.assertEqual(self._render(content, full, "unavailable"), "")
+
+    def test_charts_with_alt_text(self):
+        cards = self._cards("de", "plugwhen")
+        fill = [c["content"] for c in cards if c["type"] == "markdown" and "'fill_chart'" in c["content"]][0]
+        attrs = {"fill_chart": "<svg/>", "today": self.TODAY}
+        self.assertEqual(self._render(fill, attrs), "![Ladestand 59 %, Ziel 90 % (x)](data:image/svg+xml;utf8,<svg/>)")
+        self.assertEqual(self._render(fill, {}), "")
+        self.assertEqual(self._render(fill, {"fill_chart": "<svg/>"}), "![](data:image/svg+xml;utf8,<svg/>)")
+
+    def test_basis_line(self):
+        for lang, words in (("de", ("Grundlagen", "Fahrprofil aus 91 Tagen", "21.0 kWh/100 km (gelernt) bei 3 °C", "Ladeverlust 13 % (gemessen)",
+                                    "Sonnenprognose × 0.98", "Abzug fürs Haus 0.8 kW", "Grenze für mehrere Tage 80 %")),
+                            ("en", ("Basis", "driving profile from 91 days", "charging loss 13 % (measured)"))):
+            basis = [c["content"] for c in self._cards(lang, "woche") if c["type"] == "markdown" and "consumption_kwh_per_km" in c["content"]][0]
+            full = {"history_days": 91, "consumption_kwh_per_km": 0.21, "consumption_learned": True, "departure_temp_c": 3.2,
+                    "efficiency": 0.87, "efficiency_learned": True, "solar_factor": 0.98, "solar_deduct_kw": 0.8}
+            text = self._render(basis, full, states_map={"number.car_daily_cap": "80.0"})
+            for w in words:
+                self.assertIn(w, text)
+            self.assertNotIn("None", text)
+            self.assertEqual(self._render(basis, {}, states_map={"number.car_daily_cap": "unavailable"}), "")
+            self.assertIn("Fahrprofil" if lang == "de" else "driving profile", self._render(basis, {"history_days": 5}))
+            self.assertEqual(self._render(basis, full, "unavailable"), "")
+
+    def test_every_new_card_renders_in_both_languages_with_no_data(self):
+        for lang in ("de", "en"):
+            for path in ("plugwhen", "woche"):
+                for c in self._cards(lang, path):
+                    new = ("'today'", "consumption_kwh_per_km", "'fill_chart'", "'way_chart'", "'week_chart'")
+                    if c["type"] != "markdown" or not any(w in c["content"] for w in new):
+                        continue
+                    for state in ("unknown", "unavailable"):
+                        try:
+                            self._render(c["content"], {}, state)
+                        except Exception as e:  # noqa: BLE001
+                            self.fail(f"{lang} {path} {state}: {type(e).__name__}: {e} | {c['content'][:120]}")
