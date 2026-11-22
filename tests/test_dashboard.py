@@ -283,7 +283,7 @@ class PlanProposalTests(unittest.TestCase):
 
 
 class WeekPreviewTests(unittest.TestCase):
-    """The card 'Week preview' next to the look-ahead chart: one table row per departure from horizon.days, rendered strictly."""
+    """The text next to the look-ahead chart (0.10.2: the week preview table is gone, its columns are chips in the week chart)."""
 
     HORIZON = {"status": "ok", "days": [
         {"departure": "2026-11-23T07:30:00+01:00", "window_start": "2026-11-22T17:00:00+01:00", "need_kwh": 0.0,
@@ -320,56 +320,76 @@ class WeekPreviewTests(unittest.TestCase):
         env.filters.update(as_datetime=datetime.fromisoformat, as_local=lambda v: v)
         return env.from_string(content).render(states=States(), state_attr=lambda e, a: None)
 
-    def test_the_table_sits_next_to_the_look_ahead_chart(self):
-        views = build_views([{"name": "Car", "ids": ids("car")}], "de")
-        section = [s for s in views[1]["sections"] if s["cards"][0].get("heading") == "Die nächsten Abfahrten"][0]
-        contents = [c.get("content", "") for c in section["cards"]]
-        chart = [i for i, c in enumerate(contents) if "horizon_chart" in c][0]
-        self.assertIn("**Wochenvorschau**", contents[chart + 2])   # 0.10.2: the text first, the table below it
+    def test_no_markdown_table_in_the_dashboard(self):
+        """0.10.2: no card is a markdown table any more; the week preview's columns (plug in from, wallbox start) are time chips
+        in the week chart, the sun share and the sources have bars and a list with status signs."""
+        for lang in ("de", "en"):
+            views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+            for v in views:
+                for sec in v["sections"]:
+                    for c in sec["cards"]:
+                        for inner in c.get("cards", [c]):
+                            self.assertNotIn("|---", json.dumps(inner), (lang, v["path"]))
+        section = [s for s in build_views([{"name": "Car", "ids": ids("car")}], "de")[1]["sections"]
+                   if s["cards"][0].get("heading") == "Die nächsten Abfahrten"][0]
+        self.assertEqual(len(section["cards"]), 3)   # heading, chart, text
         self.assertEqual(len(self._card("de")), 1)
 
-    def test_german_table(self):
-        text = self._render(self._card("de")[0], {"horizon": self.HORIZON, "pref_kw": 3.7})
-        self.assertIn("| Tag | Abfahrt | Bedarf kWh | Anstecken ab | Spätestens laden ab | Sonne/Netz |", text)
-        self.assertIn("| Mo 23.11. | 07:30 | 0 | So 17:00 | – nicht nötig | Mit Sonne vorladen 2.0 kWh für Di 07:30 |", text)
-        self.assertIn("| Di 24.11. | 07:30 | 8.4 | Mo 17:30 | Di 05:10 | Sonne 0 · Netz 6.4 · vorgeladen 2.0 |", text)
-        self.assertIn("| Mi 25.11. | 07:30 | 3.1 | Di 16:00 | Mi 07:13 | Sonne 3.1 · Netz 0 |", text)   # no preferred power: full power
-        self.assertIn("_Anstecken ab: ab dann ist das Auto zu Hause.", text)
-
-    def test_english_table(self):
-        text = self._render(self._card("en")[0], {"horizon": self.HORIZON})
-        self.assertIn("**Week preview**", text)
-        self.assertIn("| Day | Departure | Need kWh | Plug in from | Start charging by | Sun/grid |", text)
-        self.assertIn("| Mon 23.11. | 07:30 | 0 | Sun 17:00 | – not needed | Charge ahead with the sun 2.0 kWh for Tue 07:30 |", text)
-        self.assertIn("| Tue 24.11. | 07:30 | 8.4 | Mon 17:30 | Tue 05:10 | sun 0 · grid 6.4 · charged ahead 2.0 |", text)
+    def test_departures_text(self):
+        text = self._render(self._card("de")[0], {"horizon": dict(self.HORIZON, first_need=None, trips_looked_at=3)})
+        self.assertIn("Tage", text)
+        self.assertNotIn("|", text)
+        self.assertIn("Mit Sonne vorladen", text)
 
     def test_without_a_look_ahead_a_short_note(self):
         for lang, none, no_need in (("de", "Noch keine Vorschau", "kein Laden nötig"), ("en", "No preview yet", "No charging is needed")):
             card = self._card(lang)[0]
-            for attrs in ({}, {"horizon": None}, {"horizon": {"status": "unknown_soc", "days": []}}, {"horizon": {"status": "ok"}}):
+            for attrs in ({}, {"horizon": None}, {"horizon": {"status": "unknown_soc", "days": []}}):
                 text = self._render(card, attrs)
                 self.assertIn(none, text, attrs)
                 self.assertNotIn("|", text)
             self.assertIn(no_need, self._render(card, {"horizon": {"status": "no_need", "days": self.HORIZON["days"][:1]}}))
             self.assertEqual(self._render(card, {}, "unavailable"), "")   # right after a restart: nothing at all
-        old = {"status": "ok", "days": [{"departure": "2026-11-23T07:30:00+01:00"}]}   # an older look-ahead without the new fields
-        self.assertIn("| Mo 23.11. | 07:30 | 0 | – | – nicht nötig | – |", self._render(self._card("de")[0], {"horizon": old}))
+
+
+class SourcesListTests(unittest.TestCase):
+    """0.10.2: 'Where the data come from' is a list with a status sign each (no table); entity ids stay complete text."""
+
+    SOURCES = {"soc": {"from": "sensor", "entity": "sensor.car_soc"}, "odometer": {"from": "none"},
+               "plugged": {"from": "evcc"}, "charging": {"from": "sensor", "entity": "binary_sensor.car_charging"},
+               "wallbox_energy": {"from": "sensor", "entity": "sensor.wb_total"},
+               "departure": {"from": "calendar", "entity": "calendar.trips"}, "plan": "recommendation",
+               "evcc": {"address": "guard", "vehicle": "ioniq", "ok": False, "error": "x"}, "taken_from": ["guard"]}
+
+    @staticmethod
+    def _card(lang):
+        views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+        return [c["content"] for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown"
+                and ".get('sources')" in c.get("content", "")][0]
+
+    def test_list_with_status_signs(self):
+        de = WeekPreviewTests._render(self._card("de"), {"sources": self.SOURCES})
+        for line in ("- ✓ **Ladestand:** Sensor `sensor.car_soc`", "- ⚠ **Kilometerstand:** nicht bekannt",
+                     "- ✓ **Angesteckt:** evcc (Ladepunkt)", "- ✓ **Abfahrt:** Kalender `calendar.trips`", "- ⓘ **Ladeplan:**",
+                     "- ✕ **evcc:**", "· ioniq ·", "- ⓘ **Eingerichtet mit Werten aus:**"):
+            self.assertIn(line, de)
+        self.assertNotIn("|", de)
+        self.assertNotIn("None", de)
+        en = WeekPreviewTests._render(self._card("en"), {"sources": dict(self.SOURCES, evcc=None, plan="executed")})
+        self.assertIn("- ✓ **Departure:** calendar `calendar.trips`", en)
+        self.assertNotIn("evcc:**", en)
+        self.assertIn("- ✓ **", en)
+
+    def test_partial_and_missing(self):
+        card = self._card("de")
+        self.assertEqual(WeekPreviewTests._render(card, {}).strip(), "")
+        text = WeekPreviewTests._render(card, {"sources": {"plan": "executed"}})   # an older state with fewer keys: no error
+        self.assertIn("⚠ **Ladestand:** nicht bekannt", text)
+        self.assertEqual(WeekPreviewTests._render(card, {"sources": self.SOURCES}, "unavailable"), "")
 
 
 class WallboxStartTests(unittest.TestCase):
     """0.10.2: a next-trip wallbox starts by itself; its expected start is shown next to Plugwhen's latest start (display only)."""
-
-    def test_week_preview_shows_the_wallbox_start(self):
-        days = [dict(WeekPreviewTests.HORIZON["days"][1], wallbox_start="2026-11-24T06:20:00+01:00"),
-                dict(WeekPreviewTests.HORIZON["days"][0], wallbox_start="2026-11-23T07:00:00+01:00")]   # nothing needed: not shown
-        h = {"status": "ok", "days": days, "precharge": []}
-        de = WeekPreviewTests._render(WeekPreviewTests._card("de")[0], {"horizon": h})
-        self.assertIn("| Di 05:10 (Wallbox 06:20) |", de)
-        self.assertNotIn("07:00)", de)
-        en = WeekPreviewTests._render(WeekPreviewTests._card("en")[0], {"horizon": h})
-        self.assertIn("| Tue 05:10 (wallbox 06:20) |", en)
-        old = WeekPreviewTests._render(WeekPreviewTests._card("de")[0], {"horizon": WeekPreviewTests.HORIZON})
-        self.assertNotIn("Wallbox", old)   # without the learned power: as before
 
     @staticmethod
     def _plan_card(lang):
@@ -462,21 +482,17 @@ class SunShareCardTests(unittest.TestCase):
         for lang, title, none in (("de", "Sonnenanteil beim Laden", "keine Messung"), ("en", "Sun share of charging", "no measurement")):
             content = self._card(lang)[0]["content"]
             ok = WeekPreviewTests._render(content, self.OK, "25")
-            self.assertIn(title, ok)
-            self.assertIn("| 4.0 | 1.0 | 3.0 | 25 |", ok)
-            self.assertIn("| 18.0 | 5.0 | 5.0 | 50 |", ok)
-            self.assertIn("| 28.0 | 15.0 | 5.0 | 75 |", ok)
+            self.assertNotIn(title, ok)                    # the heading of the section and the chart carry it
+            self.assertNotIn("|", ok)                      # 0.10.2: the bars of the chart card show the numbers
             self.assertIn("5.4 kWh", ok)
             self.assertIn("0.71 kWh (0.13)", ok)
             self.assertIn("12", ok)
             self.assertIn(none, WeekPreviewTests._render(content, {"status": "no_measurement"}, "unknown"))
             self.assertEqual(WeekPreviewTests._render(content, self.OK, "unavailable"), "")
-            with_chart = WeekPreviewTests._render(content, {**self.OK, "chart": "<svg/>"}, "25")   # 0.10.2: the bars replace the table
-            self.assertNotIn("| 4.0 | 1.0 | 3.0 | 25 |", with_chart)
-            self.assertIn("5.4 kWh", with_chart)                                                  # the sun windows stay
+
             # an older or partial state: no error
             partial = {"status": "ok", "last": None, "week": None, "month": {}, "windows": [{"f": None}]}
-            self.assertIn(title, WeekPreviewTests._render(content, partial, "unknown"))
+            self.assertIn("0 ", WeekPreviewTests._render(content, partial, "unknown"))   # only the note with the log days
 
 
 class MissingSensorTests(unittest.TestCase):
@@ -559,7 +575,7 @@ class MissingSensorTests(unittest.TestCase):
         """Review 20.11.2026: the status line (soc), readiness (checks), trips (trip_calendar), look-ahead (horizon) and sources
         read attributes without a guard. Every card that reads attributes renders nothing while a sensor is 'unavailable'."""
         gated = [c for c in self._cards() if c.startswith("{% if states.")]
-        for word in ("at.soc", "a.checks", "a.trip_calendar", "a.horizon", ".sources"):   # the five are all behind the gate
+        for word in ("at.soc", "a.checks", "a.trip_calendar", "a.get('horizon')", ".get('sources')"):   # the five are all behind the gate
             self.assertTrue([c for c in gated if word in c], word)
         self.assertGreaterEqual(len(gated), 9)
         for attrs in ({}, {"restored": True, "friendly_name": "Car"}):

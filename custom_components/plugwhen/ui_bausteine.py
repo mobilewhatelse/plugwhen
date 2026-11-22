@@ -163,6 +163,43 @@ def marke(x_ende: float, y: float, label: str, farbe: str) -> str:
             + text(x_ende - w / 2, y + 1, label, "middle", size=11, weight="700", fill=TEXT_STARK))
 
 
+def symbol(form: str, x: float, y: float, farbe: str) -> str:
+    """A small drawn symbol in a 12 x 12 box (top left x, y): stecker (plug), blitz (start), uhr (time), fahne (departure).
+    Drawn, not a font: an image cannot load the mdi icons."""
+    if form == "stecker":
+        return (f"<rect x='{x + 2:.1f}' y='{y + 4:.1f}' width='8' height='6' rx='2' fill='{farbe}'/>"
+                f"<rect x='{x + 3.5:.1f}' y='{y:.1f}' width='1.6' height='4.5' fill='{farbe}'/>"
+                f"<rect x='{x + 6.9:.1f}' y='{y:.1f}' width='1.6' height='4.5' fill='{farbe}'/>"
+                f"<rect x='{x + 5.2:.1f}' y='{y + 9.5:.1f}' width='1.6' height='2.5' fill='{farbe}'/>")
+    if form == "blitz":
+        return f"<path d='M{x + 7:.1f} {y:.1f} L{x + 2:.1f} {y + 7:.1f} L{x + 6:.1f} {y + 7:.1f} L{x + 5:.1f} {y + 12:.1f} L{x + 10:.1f} {y + 5:.1f} L{x + 6:.1f} {y + 5:.1f} Z' fill='{farbe}'/>"
+    if form == "uhr":
+        return (f"<circle cx='{x + 6:.1f}' cy='{y + 6:.1f}' r='5' fill='none' stroke='{farbe}' stroke-width='1.6'/>"
+                f"<path d='M{x + 6:.1f} {y + 3:.1f} V{y + 6:.1f} H{x + 8.5:.1f}' fill='none' stroke='{farbe}' stroke-width='1.4'/>")
+    if form == "fahne":
+        return (f"<rect x='{x + 2:.1f}' y='{y:.1f}' width='1.6' height='12' fill='{farbe}'/>"
+                f"<path d='M{x + 3.6:.1f} {y + 0.5:.1f} H{x + 10.5:.1f} L{x + 8.5:.1f} {y + 3.5:.1f} L{x + 10.5:.1f} {y + 6.5:.1f} H{x + 3.6:.1f} Z' fill='{farbe}'/>")
+    return ""
+
+
+def chips(x: float, y: float, eintraege: list[tuple[str, str, str]], bis: float = BREITE - 4) -> str:
+    """A row of time chips (symbol, text, colour), y = top. A chip that does not fit any more is left out (the numbers are
+    in the alt text too). Empty texts are skipped."""
+    out, xx = [], x
+    for form, label, farbe in eintraege:
+        if not label:
+            continue
+        w = breite_von(label, 11) + 26
+        if xx + w > bis:
+            break
+        out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='18' rx='5' fill='{farbe}' fill-opacity='0.14' "
+                   f"stroke='{farbe}' stroke-opacity='0.5' stroke-width='1'/>")
+        out.append(symbol(form, xx + 5, y + 3, farbe))
+        out.append(text(xx + 21, y + 13, label, size=11, weight="700", fill=TEXT_STARK))
+        xx += w + 6
+    return "".join(out)
+
+
 def legende(x: float, y: float, eintraege: list[tuple[str, str, str]], w: int = BREITE) -> str:
     """One line of shapes and words; entries that do not fit are left out. Shapes: kreis, ring, quadrat, strich."""
     out, xx = [], x

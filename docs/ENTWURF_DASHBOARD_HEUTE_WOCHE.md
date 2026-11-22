@@ -18,8 +18,8 @@ Neue Attribute (alle nicht aufgezeichnet, `_unrecorded_attributes`):
 
 - **Kernaussage „bereit zur Abfahrt“:** oben steht, was heute zu tun ist (anstecken, angesteckt lassen, nichts tun), daneben
   der Ladestand und ob das Auto für die nächste Abfahrt bereit ist.
-- **Grafik statt Tabelle:** Zahlen als Balken, Zeitstrahl und Tageszeilen (SVG wie `charts.py`), dazu wenige große Kennzahlen.
-  Tabellen nur, wo Text wirklich Tabelle ist (Quellen, Einstellungen).
+- **Grafik statt Tabelle:** Zahlen als Balken, Zeitstrahl, Tageszeilen und Zeit-Chips (SVG wie `charts.py`), dazu wenige große
+  Kennzahlen. Im Dashboard bleibt keine Markdown-Tabelle (Einstellungen sind Kacheln, Quellen eine Liste mit Statuszeichen).
 - **Fehlt eine Angabe, fehlt das Element:** kein „None“, kein Fehler. Jede Karte wartet wie bisher auf ihre Sensoren
   (`_wait_for_sensors`), jedes Attribut wird mit `.get` gelesen.
 - **Hell und dunkel:** Texte in Markdown-Karten kommen aus dem Theme (Schrift und Farbe). SVG-Grafiken werden als Bild
@@ -80,7 +80,13 @@ Eine Grafik, je Tag eine Zeile, kein Tabellenraster:
   abend* (zwei Punkte, verbunden), gestrichelte Linie = Grenze für mehrere Tage, kWh Verbrauch, Quelle als kleine Marke
   (Sonne, vorgeladen, Netz, Akku).
 - **Ladezeile** zwischen den Tagen, umrandet: „Laden Di 22:40–02:17“ (aus den Plan-Fenstern, sonst „spätestens ab“), Pfeil
-  von Ladestand vorher zu nachher, kWh ins Auto / aus der Wallbox, Verlust.
+  von Ladestand vorher zu nachher, kWh ins Auto / aus der Wallbox, Verlust. Darunter **Zeit-Chips** (die früheren Spalten der
+  Tabelle *Wochenvorschau*): Stecker „anstecken ab Mo 17:30“ (`window_start`, ab dann ist das Auto zu Hause), Blitz
+  „Wallbox Di 06:20“ (`wallbox_start`, Abfahrtsmodus) und, wenn beides lädt, „Sonne 2,0 · Netz 6,4“. Jeder Chip nur mit
+  Daten; passt einer am Handy nicht mehr in die Zeile, fehlt er in der Grafik und steht nur im Alternativtext.
+- **Abfahrtszeit** klein neben dem Wochentag (erste Abfahrt des Tages; früher Spalte „Abfahrt“).
+- **Entschieden:** Chips in der Ladezeile statt einer eigenen Abfahrtsgrafik. Die Zeiten gehören zu genau einer Ladung; eine
+  zweite Grafik mit Zeitachse je Tag wiederholte Tag, Ladestand und kWh und wäre am Handy doppelt so lang.
 - **Legende** unter der Grafik, darunter als Text (Theme) die Zeile **Grundlagen**: Fahrprofil aus N Tagen, Verbrauch
   kWh/100 km (gelernt/Flotte/Vorgabe, bei °C), Ladeverlust (gemessen/geschätzt), Sonnenprognose × Faktor, Abzug fürs Haus,
   Grenze für mehrere Tage.
@@ -107,22 +113,22 @@ Pfade bleiben (`plugwhen`, `lernen`, `details`), `woche` kommt dazu. Der Wächte
 | Bereit zum Schalten? | Übersicht | Heute (unten) | Häkchenliste → Fortschrittsbalken je Prüfung mit Ziel-Marke, erfüllt ✓, offen gestrichelter Ring (SVG, Zahlen im Alternativtext); die Textzeilen nur noch ohne Grafik (älterer Stand) |
 | – | – | Woche (oben) | neu: Tageszeilen, Grundlagen |
 | Eingetragene Fahrten | Übersicht | Woche | Liste wie bisher, Hilfetext kürzer |
-| Die nächsten Abfahrten (Grafik, Tabelle, Text) | Übersicht | Woche | Grafik + Text; die Tabelle *Wochenvorschau* bleibt darunter (sie trägt Spalten, die die Grafik nicht hat: Anstecken ab, Wallbox-Start) |
+| Die nächsten Abfahrten (Grafik, Tabelle, Text) | Übersicht | Woche | Grafik + Text; die Tabelle *Wochenvorschau* ist weg: Abfahrt neben dem Wochentag, Anstecken ab und Wallbox-Start als Zeit-Chips, Sonne/Netz als Chip und Marke in der Wochengrafik, Vorladen mit Sonne im Text; ohne Vorschau ein kurzer Satz |
 | Plan für evcc | Übersicht | Details (Gruppe Steuerung) | Text wie bisher (Zeitstrahl offen, siehe unten) |
 | Lernmodus, Bringt das Lernen?, Wann laden Sie?, Steckzeiten | Lernen | Lernen | Grafiken wie bisher |
 | Sonne und gelernte Werte | Details | Lernen | Grafik + Zeile |
 | Einstellungen | Details | Details (oben) | Kacheln (Einstellungen sind Bedienelemente) |
-| Sonnenanteil beim Laden | Details | Details | Tabelle → gestapelte Balken Sonne/Netz je Zeitraum (letzte Ladung, 7, 30 Tage) mit „X % Sonne“, Zahlen im Alternativtext; die Sonnenfenster Prognose/Messung bleiben als Text; ohne Grafik (älterer Stand) die Tabelle wie bisher |
+| Sonnenanteil beim Laden | Details | Details | Tabelle → gestapelte Balken Sonne/Netz je Zeitraum (letzte Ladung, 7, 30 Tage) mit „X % Sonne“, Zahlen im Alternativtext; die Sonnenfenster Prognose/Messung bleiben als Text; keine Tabelle mehr |
 | Potenzial | Details | Details | Balken wie bisher |
-| Woher die Daten kommen | Details | Details (unten) | Tabelle bleibt (Entitätsnamen sind Text; Symbolzeile mit Ampel offen, siehe unten) |
+| Woher die Daten kommen | Details | Details (unten) | Tabelle → Liste mit Statuszeichen je Quelle (✓ Sensor/evcc/Kalender, ⓘ gelernt/Empfehlung, ⚠ nicht bekannt, ✕ evcc antwortet nicht); Entitätsnamen bleiben vollständiger Text |
 | Rückmeldung, Daten teilen | Details | Details (ganz unten) | wie bisher |
 
 ### Noch offen (nicht in 0.10.2)
 
 - **Plan für evcc als Zeitstrahl:** der Baustein `zeitstrahl` passt, die Karte ist aber an `evcc_plan` gebunden, dessen
   Attribute je evcc-Fassung anders aussehen; dafür braucht es eigene Tests mit echten evcc-Ständen.
-- **Quellen als Symbolzeile mit Ampelpunkt:** braucht je Quelle einen Zustand (frisch, alt, fehlt); den rechnet heute
-  niemand. Das wäre Logik, keine Darstellung.
+- **Quellen mit Ampel „frisch/alt“:** die Liste zeigt, woher ein Wert kommt (✓ ⓘ ⚠ ✕). Ob ein Sensor gerade frisch oder
+  veraltet ist, rechnet heute niemand; das wäre Logik, keine Darstellung.
 - **Lernstand als Fortschrittsbalken:** die Karten im Reiter Lernen sind schon Grafiken (`charts.py`); umgestellt wurde nur
   „Bereit zum Schalten“, das bisher eine Häkchenliste war.
 

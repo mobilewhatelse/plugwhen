@@ -51,12 +51,8 @@ TEXT = {
         hb_c="Prozent, am Wochenende", hb_d="Prozent. Mo bis Fr nachts:", hb_few="Noch zu wenig Daten für die Ladegewohnheit (28 Tage nötig).",
         hz_covered="Bei normalem Verhalten reicht der Ladestand bis", hz_must="Danach muss geladen werden: spätestens ab", hz_all="Bei normalem Verhalten reicht der Ladestand für alle Abfahrten der nächsten", hz_days="Tage",
         hz_sun_ok="die Sonne kann es decken", hz_forecast="Die Sonnenprognose reicht nur so weit, wie Ihr Anbieter sie liefert.",
-        hz_h="Die nächsten Abfahrten", hz_next="Nächstes nötiges Laden", hz_for="für", hz_latest="spätestens ab", hz_at="bei", hz_pre="Mit Sonne vorladen",
+        hz_h="Die nächsten Abfahrten", hz_none="Noch keine Vorschau: Ladestand oder Abfahrten fehlen.", hz_no_need="Für die nächsten Abfahrten ist kein Laden nötig.", hz_next="Nächstes nötiges Laden", hz_for="für", hz_latest="spätestens ab", hz_at="bei", hz_pre="Mit Sonne vorladen",
         hz_replaces="ersetzt Netzstrom vor", hz_note="Eine Empfehlung: Plugwhen schaltet nichts. Ohne Solaranlage zeigt die Grafik nur den Bedarf je Abfahrt.",
-        wk_title="Wochenvorschau", wk_day="Tag", wk_dep="Abfahrt", wk_need="Bedarf kWh", wk_plug="Anstecken ab", wk_latest="Spätestens laden ab",
-        wk_sungrid="Sonne/Netz", wk_sun="Sonne", wk_grid="Netz", wk_pre_in="vorgeladen", wk_not_needed="nicht nötig",
-        wk_none="Noch keine Vorschau: Ladestand oder Abfahrten fehlen.", wk_no_need="Für die nächsten Abfahrten ist kein Laden nötig.",
-        wk_note="Anstecken ab: ab dann ist das Auto zu Hause. Spätestens laden ab: mit der bevorzugten Leistung, sonst mit voller Leistung.",
         learn_h="Lernmodus", mode_name="Betriebsart", would="Würde schalten",
         msg_h="Letzte Hinweise", msg_none="Noch keine Hinweise. Hier stehen die Meldungen ans Handy, auch wenn sie dort weggeklickt wurden.",
         w_charge="Laden", w_pause="Pausieren", w_none="Keine Entscheidung", w_off="Aus",
@@ -93,7 +89,7 @@ TEXT = {
         no_plug="Kein Stecker-Sensor eingetragen.",
         src_h="Woher die Daten kommen", src_soc="Ladestand", src_odo="Kilometerstand", src_plug="Angesteckt", src_chg="Lädt",
         src_wb="Energiezähler Wallbox", src_dep="Abfahrt", src_plan="Ladeplan", src_evcc="evcc", src_set="Eingerichtet mit Werten aus",
-        src_sensor="Sensor", src_from_evcc="evcc (Ladepunkt)", src_none="nicht bekannt", src_learned="gelernt",
+        src_sensor="Sensor", src_cal="Kalender", src_from_evcc="evcc (Ladepunkt)", src_none="nicht bekannt", src_learned="gelernt",
         src_rec="nur Empfehlung, es wird nichts geschaltet", src_exec="wird ausgeführt", src_own="eigene Adresse",
         src_guard_addr="Adresse aus dem Wächter", src_ok="antwortet", src_fail="antwortet nicht", src_unused="kein Auto in evcc gewählt",
         src_guard="Wächter", src_manual="von Hand",
@@ -122,7 +118,6 @@ TEXT = {
         ss_win="Letztes Sonnenfenster", ss_fc="Prognose", ss_ist="gemessen", ss_log="Protokoll", ss_days="Tage",
         ss_note="Nur zur Anzeige: die Planung bleibt wie bisher.",
         wb_assumed="Die Wallbox rechnet mit etwa", wb_starts="und beginnt voraussichtlich", wb_few="Leistung der Wallbox: noch zu wenige Ladungen im Abfahrtsmodus",
-        wk_wallbox="Wallbox",
         rd_h="Bereit zum Schalten?", rd_trips="Fahrten gelernt", rd_cmp="Tage mit Vergleich (Lernmodus)", rd_agree="Gleich entschieden",
         rd_solar="Sonnenprognose geprüft", rd_days="Tage", rd_wd="Wochentage", rd_est="voraussichtlich ab",
         rd_ready="Bereit: Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit. Ohne evcc kann jetzt die Betriebsart „Direkt“ (Plugwhen schaltet die Wallbox) gewählt werden.",
@@ -185,12 +180,8 @@ TEXT = {
         hb_c="percent, at the weekend", hb_d="percent. Mon to Fri at night:", hb_few="Too little data for the charging habit yet (28 days needed).",
         hz_covered="With normal behaviour the charge lasts until", hz_must="After that charging is needed: latest start", hz_all="With normal behaviour the charge is enough for all departures of the next", hz_days="days",
         hz_sun_ok="the sun can cover it", hz_forecast="The solar forecast only reaches as far as your provider delivers it.",
-        hz_h="The next departures", hz_next="Next charging needed", hz_for="for", hz_latest="latest start", hz_at="at", hz_pre="Charge ahead with the sun",
+        hz_h="The next departures", hz_none="No preview yet: the state of charge or the departures are missing.", hz_no_need="No charging is needed for the next departures.", hz_next="Next charging needed", hz_for="for", hz_latest="latest start", hz_at="at", hz_pre="Charge ahead with the sun",
         hz_replaces="replaces grid energy before", hz_note="A recommendation: Plugwhen switches nothing. Without a solar plant the chart only shows the need per departure.",
-        wk_title="Week preview", wk_day="Day", wk_dep="Departure", wk_need="Need kWh", wk_plug="Plug in from", wk_latest="Start charging by",
-        wk_sungrid="Sun/grid", wk_sun="sun", wk_grid="grid", wk_pre_in="charged ahead", wk_not_needed="not needed",
-        wk_none="No preview yet: the state of charge or the departures are missing.", wk_no_need="No charging is needed for the next departures.",
-        wk_note="Plug in from: the car is at home from then on. Start charging by: at the preferred power, otherwise at full power.",
         learn_h="Learn mode", mode_name="Mode", would="Would switch",
         msg_h="Latest messages", msg_none="No messages yet. The messages to the phone appear here, even when swiped away there.",
         w_charge="Charge", w_pause="Pause", w_none="No decision", w_off="Off",
@@ -227,7 +218,7 @@ TEXT = {
         no_plug="No plug sensor set.",
         src_h="Where the data comes from", src_soc="State of charge", src_odo="Odometer", src_plug="Plugged in", src_chg="Charging",
         src_wb="Wallbox energy counter", src_dep="Departure", src_plan="Charge plan", src_evcc="evcc", src_set="Set up with values from",
-        src_sensor="sensor", src_from_evcc="evcc (loadpoint)", src_none="not known", src_learned="learned",
+        src_sensor="sensor", src_cal="calendar", src_from_evcc="evcc (loadpoint)", src_none="not known", src_learned="learned",
         src_rec="recommendation only, nothing is switched", src_exec="executed", src_own="own address",
         src_guard_addr="address of the guard", src_ok="answers", src_fail="does not answer", src_unused="no car chosen in evcc",
         src_guard="guard", src_manual="by hand",
@@ -256,7 +247,6 @@ TEXT = {
         ss_win="Last sun window", ss_fc="forecast", ss_ist="measured", ss_log="Log", ss_days="days",
         ss_note="Only shown: the planning stays as it was.",
         wb_assumed="The wallbox plans with about", wb_starts="and is expected to start", wb_few="Power of the wallbox: too few charges in the next-trip mode yet",
-        wk_wallbox="wallbox",
         rd_h="Ready to switch?", rd_trips="Trips learned", rd_cmp="Days with a comparison (learn mode)", rd_agree="Decided the same",
         rd_solar="Solar forecast checked", rd_days="days", rd_wd="weekdays", rd_est="expected from",
         rd_ready="Ready: Plugwhen decided like reality often enough. Without evcc the mode \u201cdirect\u201d (Plugwhen switches the wallbox) can be chosen now.",
@@ -366,8 +356,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         f"{{% if a.get('spread_floor_kw') %}} · {t['cal_floor']} {{{{ a.get('spread_floor_kw') }}}} kW{{% endif %}}{{% endif %}}"
     )
     hz_tpl = (
-        "{% set wd = " + t["wd"] + " %}{% set a = " + _attrs(ids["charge_plan"]) + " %}{% set h = a.horizon %}"
-        "{% if h and h.status == 'ok' %}"
+        "{% set wd = " + t["wd"] + " %}{% set a = " + _attrs(ids["charge_plan"]) + " %}{% set h = a.get('horizon') or {} %}"
+        "{% if h.get('status') == 'ok' %}"
         "{% set fn = h.first_need %}"
         "{% if fn %}"
         "{% if h.lasts_until %}{% set lu = h.lasts_until | as_datetime | as_local %}**@COVERED@** {{ wd[lu.weekday()] }} {{ lu.strftime('%H:%M') }}. {% endif %}"
@@ -380,40 +370,11 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% for p in h.precharge if p.sun_from and p.sun_to and p.for_departure %}{% set sf = p.sun_from | as_datetime | as_local %}{% set st = p.sun_to | as_datetime | as_local %}{% set fd = p.for_departure | as_datetime | as_local %}"
         "\n\n**@PRE@:** {{ wd[sf.weekday()] }} {{ sf.strftime('%H:%M') }}–{{ st.strftime('%H:%M') }}: {{ p.kwh }} kWh (@REPL@ {{ wd[fd.weekday()] }} {{ fd.strftime('%H:%M') }})"
         "{% endfor %}"
-        "{% endif %}"
-    )
-    for key, text in (("@COVERED@", t["hz_covered"]), ("@MUST@", t["hz_must"]), ("@ALL@", t["hz_all"]), ("@DAYS@", t["hz_days"]), ("@SUNOK@", t["hz_sun_ok"]), ("@NEXT@", t["hz_next"]), ("@FOR@", t["hz_for"]), ("@LATEST@", t["hz_latest"]), ("@AT@", t["hz_at"]), ("@PRE@", t["hz_pre"]), ("@REPL@", t["hz_replaces"])):
-        hz_tpl = hz_tpl.replace(key, text)
-    # week preview: one row per departure of the look-ahead (horizon.days); every value through .get, the card shows a short note
-    # while there is no look-ahead (status not 'ok')
-    wk_tpl = (
-        "{% set wd = " + t["wd"] + " %}{% set a = " + _attrs(ids["charge_plan"]) + " %}{% set h = a.get('horizon') or {} %}"
-        "{% set days = h.get('days') or [] %}**@TITLE@**\n\n"
-        "{% if h.get('status') == 'ok' and days %}"
-        "| @DAY@ | @DEP@ | @NEED@ | @PLUG@ | @LATEST@ | @SUNGRID@ |\n|---|---|---:|---|---|---|\n"
-        "{% for d in days if d.get('departure') %}{% set dp = d.get('departure') | as_datetime | as_local %}{% set need = d.get('need_kwh') or 0 %}"
-        "| {{ wd[dp.weekday()] }} {{ dp.strftime('%d.%m.') }} | {{ dp.strftime('%H:%M') }} | {{ need }} | "
-        "{% if d.get('window_start') %}{% set ws = d.get('window_start') | as_datetime | as_local %}{{ wd[ws.weekday()] }} {{ ws.strftime('%H:%M') }}{% else %}–{% endif %} | "
-        "{% set ls = d.get('latest_start_pref') or d.get('latest_start') %}"
-        "{% if need > 0 and ls %}{% set l = ls | as_datetime | as_local %}{{ wd[l.weekday()] }} {{ l.strftime('%H:%M') }}{% else %}– @NOTNEEDED@{% endif %}"
-        # a wallbox with its own next-trip mode starts by itself: when, learned from its starts (only shown)
-        "{% if need > 0 and d.get('wallbox_start') %}{% set wbs = d.get('wallbox_start') | as_datetime | as_local %} (@WALLBOX@ {{ wbs.strftime('%H:%M') }}){% endif %} | "
-        "{% if need > 0 %}@SUN@ {{ d.get('sun_direct_kwh') or 0 }} · @GRID@ {{ d.get('grid_kwh') or 0 }}"
-        "{% if (d.get('precharge_kwh') or 0) > 0 %} · @PREIN@ {{ d.get('precharge_kwh') }}{% endif %}{% endif %}"
-        # charging ahead with the sun in this window for a later departure (horizon.precharge, same window start)
-        "{% for p in h.get('precharge') or [] if p.get('window_start') == d.get('window_start') and p.get('for_departure') and p.get('kwh') %}"
-        "{% set fd = p.get('for_departure') | as_datetime | as_local %}{% if need > 0 or not loop.first %} · {% endif %}"
-        "@PRE@ {{ p.get('kwh') }} kWh @FOR@ {{ wd[fd.weekday()] }} {{ fd.strftime('%H:%M') }}"
-        "{% else %}{% if not need > 0 %}–{% endif %}{% endfor %} |\n"
-        "{% endfor %}\n_@NOTE@_"
+        # 0.10.2: the short notes of the former week preview table (the week chart above is empty then)
         "{% elif h.get('status') == 'no_need' %}@NONEED@{% else %}@NONE@{% endif %}"
     )
-    for key, text in (("@TITLE@", t["wk_title"]), ("@DAY@", t["wk_day"]), ("@DEP@", t["wk_dep"]), ("@NEED@", t["wk_need"]),
-                      ("@PLUG@", t["wk_plug"]), ("@LATEST@", t["wk_latest"]), ("@SUNGRID@", t["wk_sungrid"]), ("@SUN@", t["wk_sun"]),
-                      ("@GRID@", t["wk_grid"]), ("@PREIN@", t["wk_pre_in"]), ("@NOTNEEDED@", t["wk_not_needed"]), ("@PRE@", t["hz_pre"]),
-                      ("@FOR@", t["hz_for"]), ("@NOTE@", t["wk_note"]), ("@NONEED@", t["wk_no_need"]), ("@NONE@", t["wk_none"]),
-                      ("@WALLBOX@", t["wk_wallbox"])):
-        wk_tpl = wk_tpl.replace(key, text)
+    for key, text in (("@NONEED@", t["hz_no_need"]), ("@NONE@", t["hz_none"]), ("@COVERED@", t["hz_covered"]), ("@MUST@", t["hz_must"]), ("@ALL@", t["hz_all"]), ("@DAYS@", t["hz_days"]), ("@SUNOK@", t["hz_sun_ok"]), ("@NEXT@", t["hz_next"]), ("@FOR@", t["hz_for"]), ("@LATEST@", t["hz_latest"]), ("@AT@", t["hz_at"]), ("@PRE@", t["hz_pre"]), ("@REPL@", t["hz_replaces"])):
+        hz_tpl = hz_tpl.replace(key, text)
     hb_id = ids["habit"]
     habit_line = (
         "{% set a = " + _attrs(hb_id) + " %}"
@@ -421,21 +382,25 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         f" {t['hb_c']} **{{{{ a.get('weekend_share_pct') }}}}** {t['hb_d']} **{{{{ a.get('weekdays_night_share_pct') }}}} %**."
         f"{{% else %}}{t['hb_few']}{{% endif %}}"
     )
+    # where the data come from (0.10.2: a list with a status sign each instead of a table; the entity ids stay text, complete
+    # and copyable): ✓ a sensor or evcc, ⓘ learned or a recommendation, ⚠ not known, ✕ evcc does not answer
     src = (
-        "{% set s = " + need + ".sources %}{% if s %}"
-        "{% macro row(label, x) %}| " + "{{ label }}" + " | {% if x['from'] == 'sensor' %}" + t["src_sensor"] + " `{{ x.entity }}`"
-        "{% elif x['from'] == 'evcc' %}" + t["src_from_evcc"] + "{% elif x['from'] == 'learned' %}" + t["src_learned"]
-        + "{% else %}" + t["src_none"] + "{% endif %} |\n{% endmacro %}"
-        "| | |\n|---|---|\n"
-        "{{ row('" + t["src_soc"] + "', s.soc) }}{{ row('" + t["src_odo"] + "', s.odometer) }}"
-        "{{ row('" + t["src_plug"] + "', s.plugged) }}{{ row('" + t["src_chg"] + "', s.charging) }}"
-        "{{ row('" + t["src_wb"] + "', s.wallbox_energy) }}{{ row('" + t["src_dep"] + "', s.departure) }}"
-        "| " + t["src_plan"] + " | {{ '" + t["src_exec"] + "' if s.plan == 'executed' else '" + t["src_rec"] + "' }} |\n"
-        "{% if s.evcc %}| " + t["src_evcc"] + " | {{ '" + t["src_own"] + "' if s.evcc.address == 'own' else '" + t["src_guard_addr"] + "' }}"
-        "{% if s.evcc.vehicle %} · {{ s.evcc.vehicle }}{% endif %} · "
-        "{% if s.evcc.ok is none %}" + t["src_unused"] + "{% elif s.evcc.ok %}" + t["src_ok"] + "{% else %}" + t["src_fail"] + "{% endif %} |\n{% endif %}"
-        "| " + t["src_set"] + " | {% set tf = s.taken_from %}{% if tf %}{{ tf | map('replace', 'guard', '" + t["src_guard"]
-        + "') | join(', ') }}{% else %}" + t["src_manual"] + "{% endif %} |"
+        "{% set s = " + need + ".get('sources') %}{% if s %}"
+        "{% macro row(label, x) %}{% set f = (x or {}).get('from') %}"
+        "- {{ '✓' if f in ('sensor', 'evcc', 'calendar') else ('ⓘ' if f == 'learned' else '⚠') }} **{{ label }}:** "
+        "{% if f in ('sensor', 'calendar') %}{{ '" + t["src_cal"] + "' if f == 'calendar' else '" + t["src_sensor"] + "' }} `{{ x.get('entity') }}`"
+        "{% elif f == 'evcc' %}" + t["src_from_evcc"] + "{% elif f == 'learned' %}" + t["src_learned"]
+        + "{% else %}" + t["src_none"] + "{% endif %}\n{% endmacro %}"
+        "{{ row('" + t["src_soc"] + "', s.get('soc')) }}{{ row('" + t["src_odo"] + "', s.get('odometer')) }}"
+        "{{ row('" + t["src_plug"] + "', s.get('plugged')) }}{{ row('" + t["src_chg"] + "', s.get('charging')) }}"
+        "{{ row('" + t["src_wb"] + "', s.get('wallbox_energy')) }}{{ row('" + t["src_dep"] + "', s.get('departure')) }}"
+        "- {{ '✓' if s.get('plan') == 'executed' else 'ⓘ' }} **" + t["src_plan"] + ":** {{ '" + t["src_exec"] + "' if s.get('plan') == 'executed' else '" + t["src_rec"] + "' }}\n"
+        "{% set ev = s.get('evcc') %}{% if ev %}- {{ 'ⓘ' if ev.get('ok') is none else ('✓' if ev.get('ok') else '✕') }} **" + t["src_evcc"] + ":** "
+        "{{ '" + t["src_own"] + "' if ev.get('address') == 'own' else '" + t["src_guard_addr"] + "' }}"
+        "{% if ev.get('vehicle') %} · {{ ev.get('vehicle') }}{% endif %} · "
+        "{% if ev.get('ok') is none %}" + t["src_unused"] + "{% elif ev.get('ok') %}" + t["src_ok"] + "{% else %}" + t["src_fail"] + "{% endif %}\n{% endif %}"
+        "- ⓘ **" + t["src_set"] + ":** {% set tf = s.get('taken_from') %}{% if tf %}{{ tf | map('replace', 'guard', '" + t["src_guard"]
+        + "') | join(', ') }}{% else %}" + t["src_manual"] + "{% endif %}"
         "{% endif %}"
     )
     ep_reasons = "{" + ", ".join(f"'{k}': '{t['ep_r_' + k]}'" for k in ("not_needed", "unknown_soc", "no_departure", "no_target")) + "}"
@@ -509,14 +474,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ss_md = (
             "{% set a = " + _attrs(ids["sun_share"]) + " %}{% set st = a.get('status') %}"
             "{% if st == 'ok' %}{% set l = a.get('last') or {} %}{% set w = a.get('week') or {} %}{% set m = a.get('month') or {} %}"
-            "{% if not a.get('chart') %}"   # 0.10.2: the chart shows it as bars; an older state: the table
-            "**" + t["ss_title"] + "**\n\n| | kWh | " + t["ss_sun"] + " | " + t["ss_grid"] + " | % |\n|---|---:|---:|---:|---:|\n"
-            "{% if l.get('s') %}| " + t["ss_last"] + " {{ (l.get('s') | as_datetime | as_local).strftime('%d.%m.') }} | {{ l.get('kwh') }} | "
-            "{{ l.get('sun_kwh') }} | {{ l.get('grid_kwh') }} | {{ l.get('sun_pct') }} |\n{% endif %}"
-            "| " + t["ss_week"] + " ({{ w.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ w.get('kwh') or 0 }} | {{ w.get('sun_kwh') or 0 }} | "
-            "{{ w.get('grid_kwh') or 0 }} | {{ w.get('sun_pct') if w.get('sun_pct') is not none else '–' }} |\n"
-            "| " + t["ss_month"] + " ({{ m.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ m.get('kwh') or 0 }} | {{ m.get('sun_kwh') or 0 }} | "
-            "{{ m.get('grid_kwh') or 0 }} | {{ m.get('sun_pct') if m.get('sun_pct') is not none else '–' }} |\n{% endif %}"
+            # 0.10.2: the bars of the chart above show last charge, 7 and 30 days (no table any more); the sun window stays text
             "{% set win = (a.get('windows') or []) | first %}{% if win and win.get('f') and win.get('ist') is not none %}"
             "{% set wf = win.get('f') | as_datetime | as_local %}{% set wt = (win.get('t') or win.get('f')) | as_datetime | as_local %}"
             "\n**" + t["ss_win"] + "** {{ wf.strftime('%d.%m. %H:%M') }}–{{ wt.strftime('%H:%M') }}: " + t["ss_fc"]
@@ -621,7 +579,6 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "heading", "heading": head(t["hz_h"]), "icon": "mdi:calendar-arrow-right"},
             {"type": "markdown", "content": _chart(plan_id, "horizon_chart")},
             {"type": "markdown", "content": hz_tpl},
-            {"type": "markdown", "content": wk_tpl},
         ]},
     ]
     learning = [

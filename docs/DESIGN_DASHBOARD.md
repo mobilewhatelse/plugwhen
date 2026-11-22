@@ -10,7 +10,7 @@ Wächter kopiert die Datei unverändert als `ui_bausteine.py` und ändert nur di
 |---|---|---|
 | Wichtiges zuerst | Jeder Reiter beginnt mit einer Aussage („Was heute zu tun ist“), Technik steht unten | Wer das Dashboard öffnet, will wissen, ob er etwas tun muss |
 | Wenige große Zahlen | Höchstens 4 Kennzahlen nebeneinander, eine Hauptzahl je Karte | Am Handy ist Platz für 4 Kacheln à ~95 px |
-| Grafik vor Text | Balken, Zeitstrahl, Tageszeilen statt Tabellen; Tabellen nur, wo Text Tabelle ist (Entitätsnamen, Einstellungen) | Zahlen in Zeilen werden nicht gelesen, Längen schon |
+| Grafik vor Text | Balken, Zeitstrahl, Tageszeilen, Zeit-Chips statt Tabellen; keine Markdown-Tabelle im Dashboard (Einstellungen sind Kacheln, Quellen eine Liste mit Statuszeichen) | Zahlen in Zeilen werden nicht gelesen, Längen schon; eine Tabelle läuft am Handy seitlich über |
 | Ruhe | Keine Rahmen um alles; Flächen nur mit 8–16 % Deckkraft; ein Akzent je Grafik | Ruhige Seite, die Hervorhebung fällt auf |
 | Fehlt eine Angabe, fehlt das Element | Bausteine liefern `""` oder lassen eine Zeile weg; nie „None“, nie ein Template-Fehler | Leere Felder verunsichern, Fehler stehen im Log |
 | Barrierefrei | Jede Grafik hat `<title>` und einen Alternativtext mit den Zahlen; Status nie nur über Farbe | Bildschirmleser, Farbenblindheit |
@@ -70,7 +70,9 @@ geschätzter Breite (0,56 × Größe je Zeichen) mit „…“ gekürzt, damit a
 `mdi:car-electric-outline` heute/Auto, `mdi:calendar-week` Woche, `mdi:calendar-clock` Plan, `mdi:school-outline`
 Lernen, `mdi:white-balance-sunny` Sonne, `mdi:transmission-tower` Netz, `mdi:home-lightning-bolt-outline` Haus,
 `mdi:shield-check-outline` Wächter/Sicherheit, `mdi:tune` Einstellungen, `mdi:source-branch` Quellen,
-`mdi:message-text-clock-outline` Hinweise. In Grafiken keine Bildsymbole, sondern Formen (Kreis, Quadrat, Dreieck).
+`mdi:message-text-clock-outline` Hinweise. In Grafiken keine Schrift-Symbole (ein Bild lädt die mdi-Schrift nicht), sondern
+Formen (Kreis, Quadrat, Dreieck) und wenige selbst gezeichnete Zeichen in einem 12-px-Feld (`symbol`): **Stecker** = anstecken
+ab, **Blitz** = Start der Wallbox, **Uhr** = Zeit/Aufteilung, **Fahne** = Abfahrt.
 
 ## 6. Bausteine (`ui_bausteine.py`)
 
@@ -84,6 +86,7 @@ Lernen, `mdi:white-balance-sunny` Sonne, `mdi:transmission-tower` Netz, `mdi:hom
 | Hantel (Tageszeile) | `hantel(x0, x1, y, frueh, abend, grenze)` | Ladestand früh → abend auf einer Spur | Spur 4, Punkte r 5 | `abend` fehlt → ein Punkt |
 | Pfeil (Ladezeile) | `pfeil(x0, x1, y, von, bis, farbe)` | Ladestand vorher → nachher | 4 px + Spitze | fehlt einer → nichts |
 | Status-Marke (Pille) | `marke(x_ende, y, label, farbe)` | Quelle, Zustand | h 17, rechtsbündig | leer → nichts |
+| Zeit-Chip | `chips(x, y, eintraege, bis)` mit `symbol(form, x, y, farbe)` | Zeitpunkte in einer Zeile: „anstecken ab Mo 17:30“, „Wallbox Di 06:20“ | h 18, r 5, Fläche 14 %, Rand 50 %, Symbol 12 px | leerer Text → Chip fehlt; passt er nicht mehr in die Zeile → fehlt (steht im Alternativtext) |
 | Zeitstrahl | `zeitstrahl(titel, etappen)` | Etappen mit Zeit links, Marke, Titel/Untertitel, Wert rechts als Kapsel | Etappe 46 px | keine Etappe → nur Titel |
 | Legende | `legende(x, y, eintraege)` | Formen + Wörter, bricht nicht um, lässt Überzähliges weg | 11 px | – |
 | Hinweiszeile | `hinweis(text, status)` | eine Zeile mit Statusform und Text | 400 × 28 | leer → `""` |
@@ -98,6 +101,9 @@ Zeitstrahl-Etappe (`dict`): `main`, `sub` (links), `title`, `line` (Mitte), `rig
 - Steuerung und Stand: `<small>…</small>`.
 - Kennzahl rechts: `# 59 %` in einer schmalen Karte (`grid_options.columns: 4`).
 - Jede Karte, die Attribute liest, wartet auf ihre Sensoren (`_wait_for_sensors`), jedes Attribut über `.get`.
+- Keine Tabellen. Listen von Zuständen als Aufzählung mit Statuszeichen vorne (✓ ok, ⓘ Hinweis, ⚠ Warnung, ✕ Fehler) und
+  dem Namen fett: `- ✓ **Ladestand:** Sensor `sensor.x``. Entitätsnamen bleiben Text (vollständig, kopierbar) und kommen
+  darum nicht in eine Grafik.
 
 ## 8. Migration Wächter (nur Plan, im Wächter-Repo noch nichts geändert)
 

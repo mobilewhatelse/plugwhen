@@ -56,6 +56,8 @@ T = {
         src_sun="Sonne", src_pre="vorgeladen", src_grid="Netz", src_batt="Akku",
         ch_night="Nachtladung", ch_day="Laden", ch_sun="Sonnenladung", ch_sub_latest="spät. ab {t}", ch_sub_sun="Sonne {t}",
         ch_amounts="Auto {car}", ch_loss="−{kwh} Verlust",
+        cp_plug="anstecken ab {t}", cp_wb="Wallbox {t}", cp_split="Sonne {s} · Netz {g}",
+        alt_charge="{label} {sub}: {kwh} kWh",
         lg_morning="früh", lg_evening="abends", lg_limit="Grenze", lg_note="kWh = Verbrauch der Fahrten",
         alt_fill="Ladestand {soc} %, Ziel {target} %", alt_week="{n} Tage, {km} km, {c}× laden, {kwh} kWh aus der Wallbox",
         alt_way="Zeitstrahl bis {d}: ",
@@ -93,6 +95,8 @@ T = {
         src_sun="sun", src_pre="ahead", src_grid="grid", src_batt="battery",
         ch_night="Overnight", ch_day="Charging", ch_sun="Sun charge", ch_sub_latest="by {t}", ch_sub_sun="sun {t}",
         ch_amounts="car {car}", ch_loss="−{kwh} loss",
+        cp_plug="plug in from {t}", cp_wb="wallbox {t}", cp_split="sun {s} · grid {g}",
+        alt_charge="{label} {sub}: {kwh} kWh",
         lg_morning="morning", lg_evening="evening", lg_limit="limit", lg_note="kWh = used by the trips",
         alt_fill="State of charge {soc} %, target {target} %", alt_week="{n} days, {km} km, {c}x charging, {kwh} kWh from the wallbox",
         alt_way="Timeline until {d}: ",
@@ -477,6 +481,7 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
     level = float(soc)
     d = now.date()
     n_days = 0
+    alts: list[str] = []
     while d <= last_day:
         g = by_date.get(d)
         if g is not None and g["need"] >= 0.2:   # the charging before this day's trip, in a frame of its own
@@ -497,8 +502,21 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
             sunny = g["grid"] < 0.2 and sun_part > 0
             label = t["ch_sun"] if sunny else (t["ch_night"] if start is not None and (start.hour >= 18 or start.hour < 6) else t["ch_day"])
             colour = ui.SONNE if sunny else ui.NETZ
-            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='48' rx='12' fill='{colour}' fill-opacity='0.08' "
+            # time chips (0.10.2, they were columns of the week preview table): from when the car is at home to plug in, when a
+            # next-trip wallbox starts by itself, sun and grid when both charge; each only when the look-ahead has it
+            plug_at, wb_at = _local(row.get("window_start"), now), _local(row.get("wallbox_start"), now)
+            sun_k, grid_k = sun_part, g["grid"]
+            chip_list = [("stecker", t["cp_plug"].format(t=_when(plug_at, now, t)) if plug_at else "", ui.AKZENT),
+                         ("blitz", t["cp_wb"].format(t=_when(wb_at, now, t)) if wb_at else "", ui.NETZ),
+                         ("uhr", t["cp_split"].format(s=_n(sun_k, t), g=_n(grid_k, t)) if sun_k >= 0.2 and grid_k >= 0.2 else "", ui.SONNE)]
+            has_chips = any(c[1] for c in chip_list)
+            frame = 72 if has_chips else 48
+            body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='{frame}' rx='12' fill='{colour}' fill-opacity='0.08' "
                         f"stroke='{colour}' stroke-opacity='0.8' stroke-width='1.5'/>")
+            if has_chips:
+                body.append(ui.chips(10, y + 40, chip_list, W - 10))
+            alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":")]
+                                  + [c[1] for c in chip_list if c[1]]))
             body.append(ui.text(10, y + 12, ui.fit(label, 13, B0 - 16), weight="700", size=13, fill=ui.TEXT_STARK))
             body.append(ui.text(10, y + 30, ui.fit(sub, 11, B0 - 16), size=11))
             body.append(ui.spur(B0, B1, y + 8, cap))
@@ -510,11 +528,13 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
             body.append(ui.text(XE, y + 30, t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t)), "end", size=11))
             body.append(ui.marke(XS, y + 12, t["src_sun"] if sunny else t["src_grid"], colour))
             body.append(ui.text(XS, y + 30, ui.fit(t["ch_amounts"].format(car=_n(g["need"] * eff, t)), 10, XS - XE - 4), "end", size=10))
-            y += 54
+            y += frame + 6
         if d == now.date():   # today: a mark on the left and a light background
             body.append(f"<rect x='2' y='{y - 6}' width='{W - 4}' height='44' rx='8' fill='{ui.FLAECHE}' fill-opacity='0.08'/>"
                         f"<rect x='2' y='{y - 2}' width='4' height='36' rx='2' fill='{ui.AKZENT}'/>")
         body.append(ui.text(12, y + 12, t["wd"][d.weekday()], weight="700", size=14, fill=ui.TEXT_STARK))
+        if g is not None:   # the first departure of the day (it was a column of the week preview table)
+            body.append(ui.text(44, y + 12, f"{g['first']:%H:%M}", size=11))
         body.append(ui.text(12, y + 30, t["today"] if d == now.date() else f"{d:%d.%m.}", size=11))
         body.append(ui.spur(B0, B1, y + 8, cap))
         if g is None:
@@ -545,7 +565,7 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
                                    ("strich", ui.TEXT_STARK, t["lg_limit"]), ("quadrat", ui.SONNE, t["src_sun"]),
                                    ("quadrat", ui.NETZ, t["src_grid"])]))
     body.append(ui.text(6, ly + 18, t["lg_note"], size=11))
-    alt = t["alt_week"].format(n=n_days, km=_n(km, t, 0), c=len(charges), kwh=_n(wb, t, 0))
+    alt = "; ".join([t["alt_week"].format(n=n_days, km=_n(km, t, 0), c=len(charges), kwh=_n(wb, t, 0)), *alts])
     return ui.svg(ly + 26, alt, "".join(body)), alt
 
 

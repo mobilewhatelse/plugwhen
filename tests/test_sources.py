@@ -47,7 +47,7 @@ class CardTest(unittest.TestCase):
         for lang, title in (("de", "Woher die Daten kommen"), ("en", "Where the data comes from")):
             text = json.dumps(build_views([{"name": "Car", "ids": ids}], lang))
             self.assertIn(title, text)
-            self.assertIn(".sources", text)
+            self.assertIn("get('sources')", text)
 
 
 class CalendarCardTest(unittest.TestCase):

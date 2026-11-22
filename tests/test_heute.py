@@ -273,5 +273,48 @@ class MoreChartTests(unittest.TestCase):
             self.assertEqual(heute.chart_sun_share(x, "de"), ("", ""))
 
 
+class TimeChipTests(unittest.TestCase):
+    """0.10.2: the columns of the former week preview table as time chips in the charging rows of the week chart."""
+
+    @staticmethod
+    def _h(wallbox=True):
+        h = horizon(soc=30.0, with_sun=False)
+        for d in h["days"]:
+            if wallbox and (d.get("need_kwh") or 0) > 0.2:
+                d["wallbox_start"] = d.get("latest_start")
+        return h
+
+    def test_plug_in_and_wallbox_chips(self):
+        for lang, words in (("de", ("anstecken ab", "Wallbox")), ("en", ("plug in from", "wallbox"))):
+            svg, alt = heute.chart_week(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=self._h(), lang=lang)
+            valid(svg)
+            for w in words:
+                self.assertIn(w, svg)
+                self.assertIn(w, alt)            # the times are in the alt text too
+            self.assertIn("07:30", svg)          # the departure time next to the weekday
+            self.assertNotIn("None", svg + alt)
+
+    def test_no_chip_without_data(self):
+        svg, _ = heute.chart_week(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=self._h(False), lang="de")
+        self.assertNotRegex(svg, r"Wallbox (heute|morgen|Mo|Di|Mi|Do|Fr|Sa|So) ")
+        h = self._h(False)
+        for d in h["days"]:
+            d.pop("window_start", None)
+        svg, _ = heute.chart_week(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=h, lang="de")
+        valid(svg)
+        self.assertNotIn("anstecken ab", svg)
+
+    def test_chips_block(self):
+        row = ui.chips(10, 0, [("stecker", "anstecken ab Mo 17:30", ui.AKZENT), ("blitz", "", ui.NETZ),
+                               ("uhr", "x" * 80, ui.SONNE)], 390)
+        ET.fromstring(ui.svg(20, "t", row))
+        self.assertIn("anstecken ab Mo 17:30", row)
+        self.assertNotIn("xxxx", row)            # does not fit: left out, never over the edge
+        self.assertEqual(ui.chips(0, 0, []), "")
+        for form in ("stecker", "blitz", "uhr", "fahne"):
+            ET.fromstring(ui.svg(12, "t", ui.symbol(form, 0, 0, ui.AKZENT)))
+        self.assertEqual(ui.symbol("?", 0, 0, ui.AKZENT), "")
+
+
 if __name__ == "__main__":
     unittest.main()
