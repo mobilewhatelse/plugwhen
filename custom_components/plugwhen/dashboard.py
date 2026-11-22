@@ -298,11 +298,11 @@ def _attrs(entity_id: str) -> str:
 
 
 def _chart(entity_id: str, attribute: str = "chart", alt: str | None = None) -> str:
-    """A markdown card body that shows the SVG chart of an attribute (nothing while it is missing). `alt`: the key in the
-    attribute `today` with a text for the alt attribute (the numbers of the chart for a screen reader)."""
+    """A markdown card body that shows the SVG chart of an attribute (nothing while it is missing). `alt`: the attribute with a
+    text for the alt attribute (the numbers of the chart, for a screen reader)."""
     text = ""
     if alt:
-        text = ("{{ ((state_attr('" + entity_id + "', 'today') or {}).get('" + alt + "') or '') | replace('[', '(') | replace(']', ')')"
+        text = ("{{ (state_attr('" + entity_id + "', '" + alt + "') or '') | string | replace('[', '(') | replace(']', ')')"
                 " | replace('\\n', ' ') }}")
     return ("{% set c = state_attr('" + entity_id + "', '" + attribute + "') %}"
             "{% if c %}![" + text + "](data:image/svg+xml;utf8,{{ c | urlencode }}){% endif %}")
@@ -481,10 +481,11 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% macro row(checks, key, label, unit) %}{% set x = checks | selectattr('key', 'eq', key) | list | first %}"
         "{% if x %}{{ '✅' if x.ok else '⏳' }} {{ label }}: {{ x.value if x.value is not none else '–' }}"
         "{% if x.need %} / {{ x.need }}{% endif %} {{ unit }}\n\n{% endif %}{% endmacro %}"
+        "{% if not a.get('chart') %}"   # 0.10.2: the chart above shows the checks as bars; an older state: the lines
         "{{ row(checks, 'trips', '" + t["rd_trips"] + "', '" + t["rd_wd"] + "') }}"
         "{{ row(checks, 'compare_days', '" + t["rd_cmp"] + "', '" + t["rd_days"] + "') }}"
         "{{ row(checks, 'agree', '" + t["rd_agree"] + "', '%') }}"
-        "{{ row(checks, 'solar', '" + t["rd_solar"] + "', '" + t["rd_days"] + "') }}"
+        "{{ row(checks, 'solar', '" + t["rd_solar"] + "', '" + t["rd_days"] + "') }}{% endif %}"
         "**" + t["rd_wb"] + ":** {{ {'trip': '" + t["rd_wb_trip"] + "', 'mode': '" + t["rd_wb_mode"] + "', 'buttons': '"
         + t["rd_wb_buttons"] + "'}.get(a.wallbox_control, '" + t["rd_wb_none"] + "') }}\n\n"
         + ("_" + t["rd_evcc_note"] + "_\n\n" if evcc else "")
@@ -508,13 +509,14 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ss_md = (
             "{% set a = " + _attrs(ids["sun_share"]) + " %}{% set st = a.get('status') %}"
             "{% if st == 'ok' %}{% set l = a.get('last') or {} %}{% set w = a.get('week') or {} %}{% set m = a.get('month') or {} %}"
+            "{% if not a.get('chart') %}"   # 0.10.2: the chart shows it as bars; an older state: the table
             "**" + t["ss_title"] + "**\n\n| | kWh | " + t["ss_sun"] + " | " + t["ss_grid"] + " | % |\n|---|---:|---:|---:|---:|\n"
             "{% if l.get('s') %}| " + t["ss_last"] + " {{ (l.get('s') | as_datetime | as_local).strftime('%d.%m.') }} | {{ l.get('kwh') }} | "
             "{{ l.get('sun_kwh') }} | {{ l.get('grid_kwh') }} | {{ l.get('sun_pct') }} |\n{% endif %}"
             "| " + t["ss_week"] + " ({{ w.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ w.get('kwh') or 0 }} | {{ w.get('sun_kwh') or 0 }} | "
             "{{ w.get('grid_kwh') or 0 }} | {{ w.get('sun_pct') if w.get('sun_pct') is not none else '–' }} |\n"
             "| " + t["ss_month"] + " ({{ m.get('charges') or 0 }} " + t["ss_charges"] + ") | {{ m.get('kwh') or 0 }} | {{ m.get('sun_kwh') or 0 }} | "
-            "{{ m.get('grid_kwh') or 0 }} | {{ m.get('sun_pct') if m.get('sun_pct') is not none else '–' }} |\n"
+            "{{ m.get('grid_kwh') or 0 }} | {{ m.get('sun_pct') if m.get('sun_pct') is not none else '–' }} |\n{% endif %}"
             "{% set win = (a.get('windows') or []) | first %}{% if win and win.get('f') and win.get('ist') is not none %}"
             "{% set wf = win.get('f') | as_datetime | as_local %}{% set wt = (win.get('t') or win.get('f')) | as_datetime | as_local %}"
             "\n**" + t["ss_win"] + "** {{ wf.strftime('%d.%m. %H:%M') }}–{{ wt.strftime('%H:%M') }}: " + t["ss_fc"]
@@ -598,7 +600,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["rd_h"]), "icon": "mdi:clipboard-check-outline"},
             {"type": "tile", "entity": ids["switch_ready"], "name": t["rd_h"]},
-            {"type": "markdown", "content": _chart(ids["switch_ready"])},
+            {"type": "markdown", "content": _chart(ids["switch_ready"], "chart", "chart_alt")},
             {"type": "markdown", "content": rd},
         ]},
     ]
@@ -675,7 +677,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ]},
         *([{"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["ss_title"]), "icon": "mdi:solar-power-variant"},
-            {"type": "markdown", "content": _chart(ids["sun_share"])},
+            {"type": "markdown", "content": _chart(ids["sun_share"], "chart", "chart_alt")},
             {"type": "markdown", "content": ss_md, "show_empty": True},
         ]}] if ss_md else []),
         {"type": "grid", "cards": [

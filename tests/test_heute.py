@@ -225,5 +225,53 @@ class BlockTests(unittest.TestCase):
         self.assertNotIn("homeassistant", src)
 
 
+class MoreChartTests(unittest.TestCase):
+    """0.10.2: ready to switch and sun share as graphics instead of lines and a table."""
+
+    CHECKS = [{"key": "trips", "value": 9, "need": 10, "ok": False}, {"key": "compare_days", "value": 14, "need": 14, "ok": True},
+              {"key": "agree", "value": 92, "need": 90, "ok": True}, {"key": "solar", "value": 2, "need": 5, "ok": False},
+              {"key": "other", "value": 1}]
+    SUN = {"status": "ok", "last": {"kwh": 4.0, "sun_kwh": 1.0, "grid_kwh": 3.0, "sun_pct": 25},
+           "week": {"kwh": 18.0, "sun_kwh": 5.0, "grid_kwh": 5.0, "sun_pct": 50}, "month": {"kwh": 0}}
+
+    @staticmethod
+    def _ok(svg):
+        ET.fromstring(svg)
+        return svg
+
+    def test_checks_as_bars_with_numbers_in_the_alt_text(self):
+        for lang, words in (("de", ("Fahrten gelernt 9 von 10 (offen)", "Gleich entschieden 92 % · ab 90 % (erfüllt)")),
+                            ("en", ("trips learned 9 of 10 (open)", "decided the same 92 % · min. 90 % (done)"))):
+            svg, alt = heute.chart_checks(self.CHECKS, lang)
+            self._ok(svg)
+            self.assertIn("width='400'", svg)
+            self.assertIn("<title>", svg)
+            self.assertNotIn("None", svg + alt)
+            for w in words:
+                self.assertIn(w, alt)
+            self.assertEqual(alt.count(";"), 3)          # four checks, the unknown one is left out
+            self.assertIn("✓", svg)                      # done is not told by colour alone
+
+    def test_checks_without_data(self):
+        for x in (None, [], [{"key": "other"}], ["x"]):
+            self.assertEqual(heute.chart_checks(x, "de"), ("", ""))
+        svg, alt = heute.chart_checks([{"key": "trips"}], "de")
+        self._ok(svg)
+        self.assertIn("– von –", alt)
+
+    def test_sun_share_as_bars(self):
+        for lang, words in (("de", ("Letzte Ladung: 4.0 kWh, davon 25 % Sonne", "7 Tage")), ("en", ("last charge", "50 % of it sun"))):
+            svg, alt = heute.chart_sun_share(self.SUN, lang)
+            self._ok(svg)
+            self.assertNotIn("None", svg + alt)
+            for w in words:
+                self.assertIn(w.replace("4.0", heute._n(4.0, heute._t(lang))), alt)
+            self.assertNotIn("30", alt)                  # no energy in 30 days: no row
+
+    def test_sun_share_without_data(self):
+        for x in (None, {}, {"status": "no_data"}, {"status": "ok"}, {"status": "ok", "last": {"kwh": 0}}):
+            self.assertEqual(heute.chart_sun_share(x, "de"), ("", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

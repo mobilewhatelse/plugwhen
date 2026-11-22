@@ -59,6 +59,11 @@ T = {
         lg_morning="früh", lg_evening="abends", lg_limit="Grenze", lg_note="kWh = Verbrauch der Fahrten",
         alt_fill="Ladestand {soc} %, Ziel {target} %", alt_week="{n} Tage, {km} km, {c}× laden, {kwh} kWh aus der Wallbox",
         alt_way="Zeitstrahl bis {d}: ",
+        ck_title="Was noch fehlt, bis Plugwhen selbst schalten darf", ck_trips="Fahrten gelernt", ck_compare="Tage mit Vergleich",
+        ck_agree="Gleich entschieden", ck_solar="Sonnenprognose", ck_of="{v} von {n}", ck_pct="{v} % · ab {n} %",
+        ck_ok="erfüllt", ck_open="offen",
+        ss_title="Wie viel Sonne ins Auto ging", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage",
+        ss_row="{p} % Sonne", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, davon {p} % Sonne",
     ),
     "en": dict(
         wd=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -91,6 +96,11 @@ T = {
         lg_morning="morning", lg_evening="evening", lg_limit="limit", lg_note="kWh = used by the trips",
         alt_fill="State of charge {soc} %, target {target} %", alt_week="{n} days, {km} km, {c}x charging, {kwh} kWh from the wallbox",
         alt_way="Timeline until {d}: ",
+        ck_title="Before Plugwhen may switch itself", ck_trips="trips learned", ck_compare="days compared",
+        ck_agree="decided the same", ck_solar="solar forecast", ck_of="{v} of {n}", ck_pct="{v} % · min. {n} %",
+        ck_ok="done", ck_open="open",
+        ss_title="How much sun went into the car", ss_last="last charge", ss_week="7 days", ss_month="30 days",
+        ss_row="{p} % sun", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, {p} % of it sun",
     ),
 }
 
@@ -579,4 +589,65 @@ def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consump
         pass
     if out["today"] is not None:
         out["today"] = {**out["today"], **extra}
+    out.update({k: extra.get(k) for k in ("fill_alt", "way_alt", "week_alt")})
     return out
+
+
+# ---------- more graphics for the other cards (instead of tables and lists of numbers) ----------
+
+def chart_checks(checks: list[dict[str, Any]] | None, lang: str | None = None) -> tuple[str, str]:
+    """Ready to switch: one progress bar per check (value towards what is needed), done with a check mark and the OK colour."""
+    t = _t(lang)
+    rows = [c for c in checks or [] if isinstance(c, dict) and c.get("key") in ("trips", "compare_days", "agree", "solar")]
+    if not rows:
+        return "", ""
+    names = {"trips": t["ck_trips"], "compare_days": t["ck_compare"], "agree": t["ck_agree"], "solar": t["ck_solar"]}
+    body = [ui.text(4, 20, ui.fit(t["ck_title"], 14, W - 8), weight="700", size=14, fill=ui.TEXT_STARK)]
+    alts, y = [], 40.0
+    for c in rows:
+        v, need, ok = _f(c, "value"), _f(c, "need"), bool(c.get("ok"))
+        pct = c["key"] == "agree"
+        maximum = 100.0 if pct else max(need or 0.0, v or 0.0, 1.0)
+        label = names[c["key"]]
+        value = (t["ck_pct"] if pct else t["ck_of"]).format(v=_pct(v) if v is not None else "–", n=_pct(need) if need is not None else "–")
+        colour = ui.OK if ok else ui.AKZENT
+        body.append(ui.text(4, y + 12, ui.fit(label, 13, 132), size=13, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.fortschritt(140, y + 2, 112, [(v or 0.0, colour)], need if (need and not ok) else None, maximum, h=12))
+        body.append(ui.text(W - 28, y + 12, ui.fit(value, 12, 110), "end", size=12))
+        if ok:
+            body.append(f"<circle cx='{W - 12}' cy='{y + 8}' r='9' fill='{ui.OK}'/>" + ui.text(W - 12, y + 12.5, "✓", "middle", fill="#ffffff", weight="700"))
+        else:
+            body.append(f"<circle cx='{W - 12}' cy='{y + 8}' r='8' fill='none' stroke='{ui.AKZENT}' stroke-width='2' stroke-dasharray='3 2'/>")
+        alts.append(f"{label} {value} ({t['ck_ok'] if ok else t['ck_open']})")
+        y += 34
+    alt = "; ".join(alts)
+    return ui.svg(y, alt, "".join(body)), alt
+
+
+def chart_sun_share(data: dict[str, Any] | None, lang: str | None = None) -> tuple[str, str]:
+    """Sun share of charging: the last charge, 7 and 30 days as stacked bars (sun, grid) with the share as a large number."""
+    t = _t(lang)
+    d = data or {}
+    if d.get("status") != "ok":
+        return "", ""
+    rows = []
+    for key, label in (("last", t["ss_last"]), ("week", t["ss_week"]), ("month", t["ss_month"])):
+        x = d.get(key)
+        if isinstance(x, dict) and (_f(x, "kwh") or 0) > 0:
+            rows.append((label, x))
+    if not rows:
+        return "", ""
+    body = [ui.text(4, 20, ui.fit(t["ss_title"], 14, W - 8), weight="700", size=14, fill=ui.TEXT_STARK)]
+    alts, y = [], 40.0
+    for label, x in rows:
+        kwh, sun, grid, pct = _f(x, "kwh") or 0.0, _f(x, "sun_kwh") or 0.0, _f(x, "grid_kwh") or 0.0, _f(x, "sun_pct")
+        body.append(ui.text(4, y + 10, ui.fit(label, 13, 96), size=13, weight="700", fill=ui.TEXT_STARK))
+        body.append(ui.text(4, y + 26, t["ss_kwh"].format(k=_n(kwh, t)), size=11))
+        body.append(ui.stapel(104, y + 4, 196, [(sun, ui.SONNE), (grid, ui.NETZ)], max(kwh, sun + grid), h=12))
+        if pct is not None:
+            body.append(ui.text(W - 4, y + 16, t["ss_row"].format(p=_pct(pct)), "end", size=15, weight="700", fill=ui.TEXT_STARK))
+            alts.append(t["ss_alt"].format(label=label, k=_n(kwh, t), p=_pct(pct)))
+        y += 40
+    body.append(ui.legende(104, y + 2, [("quadrat", ui.SONNE, t["src_sun"]), ("quadrat", ui.NETZ, t["src_grid"])]))
+    alt = "; ".join(alts)
+    return ui.svg(y + 12, alt, "".join(body)), alt

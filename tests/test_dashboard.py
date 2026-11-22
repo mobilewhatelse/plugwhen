@@ -410,7 +410,7 @@ class SunShareCardTests(unittest.TestCase):
     def _card(lang):
         views = build_views([{"name": "Car", "ids": ids("car")}], lang)
         found = [c for v in views for s in v["sections"] for c in s["cards"] if c.get("type") == "markdown" and "car_sun_share" in c.get("content", "")
-                 and "'chart')" not in c.get("content", "")]   # 0.10.2: the chart has a card of its own
+                 and not c.get("content", "").startswith("{% set c = state_attr(")]   # 0.10.2: the chart has a card of its own
         return found
 
     def test_one_card_in_the_details_that_stays_visible(self):
@@ -471,6 +471,9 @@ class SunShareCardTests(unittest.TestCase):
             self.assertIn("12", ok)
             self.assertIn(none, WeekPreviewTests._render(content, {"status": "no_measurement"}, "unknown"))
             self.assertEqual(WeekPreviewTests._render(content, self.OK, "unavailable"), "")
+            with_chart = WeekPreviewTests._render(content, {**self.OK, "chart": "<svg/>"}, "25")   # 0.10.2: the bars replace the table
+            self.assertNotIn("| 4.0 | 1.0 | 3.0 | 25 |", with_chart)
+            self.assertIn("5.4 kWh", with_chart)                                                  # the sun windows stay
             # an older or partial state: no error
             partial = {"status": "ok", "last": None, "week": None, "month": {}, "windows": [{"f": None}]}
             self.assertIn(title, WeekPreviewTests._render(content, partial, "unknown"))
@@ -667,7 +670,7 @@ class TodayWeekCardTests(unittest.TestCase):
     def test_charts_with_alt_text(self):
         cards = self._cards("de", "plugwhen")
         fill = [c["content"] for c in cards if c["type"] == "markdown" and "'fill_chart'" in c["content"]][0]
-        attrs = {"fill_chart": "<svg/>", "today": self.TODAY}
+        attrs = {"fill_chart": "<svg/>", "fill_alt": "Ladestand 59 %, Ziel 90 % [x]"}
         self.assertEqual(self._render(fill, attrs), "![Ladestand 59 %, Ziel 90 % (x)](data:image/svg+xml;utf8,<svg/>)")
         self.assertEqual(self._render(fill, {}), "")
         self.assertEqual(self._render(fill, {"fill_chart": "<svg/>"}), "![](data:image/svg+xml;utf8,<svg/>)")

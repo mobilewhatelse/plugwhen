@@ -15,7 +15,7 @@ from . import PlugwhenEntry
 from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_windows)
 from .evcc_plan import evcc_plan
-from .heute import today_view
+from .heute import chart_checks, chart_sun_share, today_view
 from .messages import ahead_text, evening_text
 from .notice import tip_ahead
 from .sources import data_sources
@@ -134,7 +134,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     (for example the quarter-hour peak guard): `windows`, `needed_kwh`, `planned_kwh`, `departure`, `target_soc`, `executed`."""
 
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
-                                        "fill_chart", "way_chart", "week_chart"})
+                                        "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -419,7 +419,7 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
     the latest sun windows (forecast against measured surplus) and how many days the local log covers. From the local log only;
     nothing of it is sent."""
 
-    _unrecorded_attributes = frozenset({"last", "week", "month", "windows"})
+    _unrecorded_attributes = frozenset({"last", "week", "month", "windows", "chart", "chart_alt"})
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_suggested_display_precision = 0
     _attr_icon = "mdi:solar-power-variant"
@@ -441,13 +441,19 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._data()
-        return {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days")}
+        out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days")}
+        try:   # the same numbers as bars (0.10.2, only shown)
+            out["chart"], out["chart_alt"] = chart_sun_share(d, self.hass.config.language)
+        except Exception:  # noqa: BLE001 - a display must never break the sensor
+            pass
+        return out
 
 
 class SwitchReadySensor(PlugwhenEntity, SensorEntity):
     """Ready to switch? `ready` once the learn mode has shown that the decisions match reality (then the mode 'direct' can be
     offered), else `learning`. Attributes: the checklist and a rough date."""
 
+    _unrecorded_attributes = frozenset({"chart", "chart_alt"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = ["learning", "ready"]
     _attr_icon = "mdi:clipboard-check-outline"
@@ -465,4 +471,11 @@ class SwitchReadySensor(PlugwhenEntity, SensorEntity):
         caps = self.plug.wallbox_control(self.vehicle)
         return {"checks": r["checks"], "estimate": r["estimate"], "wallbox_control": caps.get("variant"),
                 "wallbox_entities": {k: v for k, v in caps.items() if k != "variant"}, "direct_last": self.vehicle.direct_last,
-                "safety_check": self.vehicle.safety}
+                "safety_check": self.vehicle.safety, **self._chart(r["checks"])}
+
+    def _chart(self, checks) -> dict[str, Any]:
+        try:   # the checklist as progress bars (0.10.2, only shown)
+            svg, alt = chart_checks(checks, self.hass.config.language)
+            return {"chart": svg or None, "chart_alt": alt or None}
+        except Exception:  # noqa: BLE001 - a display must never break the sensor
+            return {}
