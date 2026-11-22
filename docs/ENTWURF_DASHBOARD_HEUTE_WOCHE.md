@@ -2,7 +2,17 @@
 
 Nur Darstellung. Planung, Koordinator, Meldungen, Direktsteuerung und Dienste bleiben unverändert; keine neuen Entitäten
 (28 je Auto im Installationstest). Neu sind reine Anzeige-Attribute am bestehenden Sensor `sensor.<auto>_ladeplan` und
-drei Anzeige-Schlüssel je Zeile im Attribut `horizon.days`, die nur Werte ausgeben, die die Vorausschau ohnehin rechnet.
+Anzeige-Schlüssel je Zeile im Attribut `horizon.days` (`km`, `km_high`, `soc_start_pct`, `soc_after_pct`, `range_km`),
+die nur Werte ausgeben, die die Vorausschau ohnehin rechnet. Farben, Formen und Bausteine: `docs/DESIGN_DASHBOARD.md`,
+`custom_components/plugwhen/ui_bausteine.py`.
+
+Neue Attribute (alle nicht aufgezeichnet, `_unrecorded_attributes`):
+
+| Sensor (Schlüssel) | Attribute |
+|---|---|
+| Ladeplan (`charge_plan`) | `today`, `fill_chart`, `way_chart`, `week_chart`, `fill_alt`, `way_alt`, `week_alt` |
+| Bereit zum Schalten (`switch_ready`) | `chart`, `chart_alt` |
+| Sonnenanteil Laden (`sun_share`) | `chart`, `chart_alt` |
 
 ## Grundsätze
 
@@ -14,7 +24,8 @@ drei Anzeige-Schlüssel je Zeile im Attribut `horizon.days`, die nur Werte ausge
   (`_wait_for_sensors`), jedes Attribut wird mit `.get` gelesen.
 - **Hell und dunkel:** Texte in Markdown-Karten kommen aus dem Theme (Schrift und Farbe). SVG-Grafiken werden als Bild
   (data-URI) eingebunden und können keine Theme-Variablen lesen; sie nutzen deshalb wie `charts.py` Mitteltöne, die auf
-  hellem und dunklem Grund lesbar sind (geprüft: Grau `#8a94a6`, Blau `#5b8def`, Sonne `#f2b632`, Orange `#f0883e`).
+  hellem und dunklem Grund lesbar sind (geprüft: Grau `#8a94a6`, Blau `#5b8def`, Sonne `#f2b632`, Netz erdbraun `#a1887f`, erfüllt `#43a047`). Orange lag
+  zu nah an Gelb, ein Blau-Grau zu nah am Akku-Blau; Erdbraun ist von beiden klar getrennt.
 - **Handy:** Grafiken 400 px breit (viewBox), Texte werden nach geschätzter Breite gekürzt, damit nichts überläuft.
 - **Barrierefreiheit:** jede neue Grafik hat einen Alternativtext mit den wichtigen Zahlen (Markdown `![Text](...)`) und
   ein `<title>` im SVG; die Kernaussage steht zusätzlich als Text in der Karte.
@@ -41,7 +52,7 @@ Regeln der Überschrift (nur Anzeige, keine Entscheidung):
 
 ### 2. Balken „Ladestand bis zum Ziel“
 
-Eine Pille: Blau = im Akku, Gelb = was die Sonne laut Plan beiträgt, Orange = Rest aus dem Netz, Dreieck über dem Balken =
+Eine Pille: Blau = im Akku, Gelb = was die Sonne laut Plan beiträgt, Erdbraun = Rest aus dem Netz, Dreieck über dem Balken =
 Ziel. Beschriftung „im Akku 59 % · Sonne +5 · Netz +25 · Ziel ▾ 90 %“. Quelle: `soc`, `need.target_soc`, Plan
 `available_kwh`, Ladewirkungsgrad, Akkugröße (beides kennt der Sensor schon).
 
@@ -93,18 +104,27 @@ Pfade bleiben (`plugwhen`, `lernen`, `details`), `woche` kommt dazu. Der Wächte
 | Nächste Abfahrt (3 Kacheln, Statuszeile) | Übersicht | Heute | unverändert (Kacheln + kurze Zeile) |
 | Ladeplan (Grafik) | Übersicht | Heute | Grafik wie bisher |
 | Letzte Hinweise | Übersicht | Heute | Liste wie bisher (Text ist Text) |
-| Bereit zum Schalten? | Übersicht | Heute (unten) | Häkchenliste → Fortschrittsbalken je Prüfung (SVG) mit Text darunter |
+| Bereit zum Schalten? | Übersicht | Heute (unten) | Häkchenliste → Fortschrittsbalken je Prüfung mit Ziel-Marke, erfüllt ✓, offen gestrichelter Ring (SVG, Zahlen im Alternativtext); die Textzeilen nur noch ohne Grafik (älterer Stand) |
 | – | – | Woche (oben) | neu: Tageszeilen, Grundlagen |
 | Eingetragene Fahrten | Übersicht | Woche | Liste wie bisher, Hilfetext kürzer |
 | Die nächsten Abfahrten (Grafik, Tabelle, Text) | Übersicht | Woche | Grafik + Text; die Tabelle *Wochenvorschau* bleibt darunter (sie trägt Spalten, die die Grafik nicht hat: Anstecken ab, Wallbox-Start) |
-| Plan für evcc | Übersicht | Details (Gruppe Steuerung) | Text wie bisher |
+| Plan für evcc | Übersicht | Details (Gruppe Steuerung) | Text wie bisher (Zeitstrahl offen, siehe unten) |
 | Lernmodus, Bringt das Lernen?, Wann laden Sie?, Steckzeiten | Lernen | Lernen | Grafiken wie bisher |
 | Sonne und gelernte Werte | Details | Lernen | Grafik + Zeile |
 | Einstellungen | Details | Details (oben) | Kacheln (Einstellungen sind Bedienelemente) |
-| Sonnenanteil beim Laden | Details | Details | Tabelle → Balken (SVG) je Zeitraum, Zahlen im Alternativtext |
+| Sonnenanteil beim Laden | Details | Details | Tabelle → gestapelte Balken Sonne/Netz je Zeitraum (letzte Ladung, 7, 30 Tage) mit „X % Sonne“, Zahlen im Alternativtext; die Sonnenfenster Prognose/Messung bleiben als Text; ohne Grafik (älterer Stand) die Tabelle wie bisher |
 | Potenzial | Details | Details | Balken wie bisher |
-| Woher die Daten kommen | Details | Details (unten) | Tabelle bleibt (Entitätsnamen sind Text) |
+| Woher die Daten kommen | Details | Details (unten) | Tabelle bleibt (Entitätsnamen sind Text; Symbolzeile mit Ampel offen, siehe unten) |
 | Rückmeldung, Daten teilen | Details | Details (ganz unten) | wie bisher |
+
+### Noch offen (nicht in 0.10.2)
+
+- **Plan für evcc als Zeitstrahl:** der Baustein `zeitstrahl` passt, die Karte ist aber an `evcc_plan` gebunden, dessen
+  Attribute je evcc-Fassung anders aussehen; dafür braucht es eigene Tests mit echten evcc-Ständen.
+- **Quellen als Symbolzeile mit Ampelpunkt:** braucht je Quelle einen Zustand (frisch, alt, fehlt); den rechnet heute
+  niemand. Das wäre Logik, keine Darstellung.
+- **Lernstand als Fortschrittsbalken:** die Karten im Reiter Lernen sind schon Grafiken (`charts.py`); umgestellt wurde nur
+  „Bereit zum Schalten“, das bisher eine Häkchenliste war.
 
 ## Worin sich unsere Karten bewusst von der Vorlage unterscheiden
 
@@ -115,8 +135,7 @@ Die Idee (Empfehlung oben, Zeitleiste, Woche mit Tageszeilen) stammt aus einer f
   Sicherheitsprüfung), nicht nur eine Empfehlung.
 - **Eigene Wörter:** „Was heute zu tun ist“, „anstecken“, „Der Weg bis zur Abfahrt“, „im Akku / Sonne / Netz / Ziel“,
   „Die Woche bis …“, „Grundlagen“ (unser Begriff ist alt: Statuszeile „Grundlage“).
-- **Eigene Formen und Farben:** Ladestand als glatte Pille in Blau, Sonne gelb, Netz orange (unsere Diagrammfarben aus
-  `charts.py`), Ziel als Dreieck über dem Balken statt Strich; kein Streifen- oder Schraffurmuster, kein Grün/Rosa.
+- **Eigene Formen und Farben:** Ladestand als glatte Pille in Blau, Sonne gelb, Netz erdbraun (siehe `DESIGN_DASHBOARD.md`), Ziel als Dreieck über dem Balken statt Strich; kein Streifen- oder Schraffurmuster, kein Grün/Rosa.
   Zeitstrahl mit abgerundeten Quadraten als Marken, Ladestand rechts als Kapsel. Woche als Hantel (früh → abend) statt
   gefülltem Balken, Grenze gestrichelt.
 - **Eigener Schwerpunkt:** Sonnenanteil der Ladungen, gemessener statt angenommener Ladeverlust, Steuerung über evcc oder
@@ -131,3 +150,4 @@ Die Idee (Empfehlung oben, Zeitleiste, Woche mit Tageszeilen) stammt aus einer f
 - `tests/test_dashboard.py`: neue Reiter und Pfade, neue Karten rendern strikt (StrictUndefined) mit vollen, fehlenden und
   `unavailable`-Daten, DE/EN; alle Karten bleiben erreichbar.
 - `tests/test_horizon.py`: die neuen Anzeige-Schlüssel, alte Werte unverändert.
+- `tests/test_unrecorded.py`: die neuen Grafik-Attribute landen nicht in der Datenbank.
