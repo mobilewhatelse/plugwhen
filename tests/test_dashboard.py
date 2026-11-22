@@ -432,6 +432,26 @@ class SunShareCardTests(unittest.TestCase):
                  and not c.get("content", "").startswith("{% set c = state_attr(")]   # 0.10.2: the chart has a card of its own
         return found
 
+    def test_chart_cards_that_can_be_empty_are_hidden_while_there_is_no_chart(self):
+        """22.11.2026: a chart card without its attribute (no charge measured yet) drew an empty box. Every markdown card that only
+        shows a chart is hidden while it has no content."""
+        views = build_views([{"name": "Car", "ids": ids("car")}], "de")
+
+        def walk(node):
+            if isinstance(node, dict):
+                if node.get("type") == "markdown" and str(node.get("content", "")).startswith("{% set c = state_attr("):
+                    yield node
+                for v in node.values():
+                    yield from walk(v)
+            elif isinstance(node, list):
+                for v in node:
+                    yield from walk(v)
+
+        cards = list(walk(views))
+        self.assertGreaterEqual(len(cards), 8)
+        for c in cards:
+            self.assertIs(c.get("show_empty"), False, c["content"][:80])
+
     def test_one_card_in_the_details_that_stays_visible(self):
         views = build_views([{"name": "Car", "ids": ids("car")}], "de")
         details = json.dumps(views[2])

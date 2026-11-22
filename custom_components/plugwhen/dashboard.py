@@ -523,9 +523,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["td_h"]), "icon": "mdi:car-electric-outline"},
             {"type": "markdown", "content": td_left},
-            {"type": "markdown", "content": _chart(plan_id, "next_chart", "next_alt")
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "next_chart", "next_alt")
              + "{% if not state_attr('" + plan_id + "', 'next_chart') %}" + status + "{% endif %}"},   # an older state: the line as before
-            {"type": "markdown", "content": _chart(plan_id, "way_chart", "way_alt")},
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "way_chart", "way_alt")},
         ]},
         {"type": "grid", "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
             {"type": "heading", "heading": head(t["msg_h"]), "icon": "mdi:message-text-clock-outline"},
@@ -539,7 +539,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
     week = [
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["wk_h"]), "icon": "mdi:calendar-week"},
-            {"type": "markdown", "content": _chart(plan_id, "week_chart", "week_alt")},
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "week_chart", "week_alt")},
             {"type": "markdown", "content": hz_tpl},
             {"type": "markdown", "content": basis},
         ]},
@@ -561,24 +561,24 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "markdown", "content": learn_line},
             # the chart is empty while the learn mode is off (for example in the mode 'direct'): no empty card then
             {"type": "conditional", "conditions": [{"condition": "state", "entity": ids["would_switch"], "state_not": "off"}],
-             "card": {"type": "markdown", "content": _chart(ids["would_switch"])}},
+             "card": {"type": "markdown", "show_empty": False, "content": _chart(ids["would_switch"])}},
             sub(t["rd_h"], "mdi:clipboard-check-outline"),
             {"type": "tile", "entity": ids["switch_ready"], "name": t["rd_h"]},
-            {"type": "markdown", "content": _chart(ids["switch_ready"], "chart", "chart_alt")},
+            {"type": "markdown", "show_empty": False, "content": _chart(ids["switch_ready"], "chart", "chart_alt")},
             {"type": "markdown", "content": rd},
             sub(t["lc_h"], "mdi:scale-balance"),
             {"type": "tile", "entity": ids["learning_check"], "name": t["lc_tile"]},
             {"type": "markdown", "content": lc_line},
-            {"type": "markdown", "content": _chart(lc_id)},
+            {"type": "markdown", "show_empty": False, "content": _chart(lc_id)},
             sub(t["sun_h"], "mdi:white-balance-sunny"),
-            {"type": "markdown", "content": _chart(plan_id, "sun_chart")},
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "sun_chart")},
             {"type": "markdown", "content": calib_line},
             sub(t["hb_h"], "mdi:chart-bar-stacked"),
             {"type": "tile", "entity": hb_id, "name": t["hb_tile"]},
-            {"type": "markdown", "content": _chart(hb_id)},
+            {"type": "markdown", "show_empty": False, "content": _chart(hb_id)},
             {"type": "markdown", "content": habit_line},
             sub(t["plugs_h"], "mdi:ev-plug-type2"),
-            {"type": "markdown", "content": _chart(ids["readiness"], "plug_chart")},
+            {"type": "markdown", "show_empty": False, "content": _chart(ids["readiness"], "plug_chart")},
             {"type": "markdown", "content": plugs_line},
         ]},
     ]
@@ -595,14 +595,14 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["g_plan"]), "icon": "mdi:calendar-clock"},
             sub(t["plan_h"], "mdi:calendar-clock"),
-            {"type": "markdown", "content": _chart(plan_id)
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id)
              + "{% if state_attr('" + plan_id + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}"},
             sub(t["g_values"], "mdi:car-clock"),
             {"type": "tile", "entity": ids["readiness"], "name": t["ready"]},
             {"type": "tile", "entity": ids["departure"], "name": t["departure"]},
             {"type": "tile", "entity": ids["need_charge"], "name": t["charge"]},
             *([sub(t["ss_title"], "mdi:solar-power-variant"),
-               {"type": "markdown", "content": _chart(ids["sun_share"], "chart", "chart_alt")},
+               {"type": "markdown", "show_empty": False, "content": _chart(ids["sun_share"], "chart", "chart_alt")},
                {"type": "markdown", "content": ss_md, "show_empty": True}] if ss_md else []),
         ]},
         {"type": "grid", "cards": [
@@ -615,7 +615,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["pot_h"]), "icon": "mdi:chart-bell-curve-cumulative"},
             {"type": "tile", "entity": ids["potential"], "name": t["pot"]},
-            {"type": "markdown", "content": _chart(ids["potential"])},
+            {"type": "markdown", "show_empty": False, "content": _chart(ids["potential"])},
             {"type": "markdown", "content": pot_line},
         ]},
     ]
