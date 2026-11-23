@@ -138,6 +138,14 @@ def tip_ahead(horizon: dict[str, Any] | None, now: datetime) -> Ahead | None:
     return check_ahead(horizon, now, 0.0)
 
 
+def covered_by_plan(a: Ahead | None, plan_kwh: float | None, source: str | None) -> bool:
+    """Does the charge that is planned now already bring what the heads-up says is missing tomorrow? Then "tomorrow charging will
+    be needed" is wrong: it is charged now (several days at once, weekly full charge, the evening before). Only a plan that
+    charges beyond the next trip counts (`ahead`, `weekly_full`, `evening_before`), not the plain need of the next trip."""
+    return (a is not None and a.kind == "charge" and plan_kwh is not None and source in ("ahead", "weekly_full", "evening_before")
+            and float(plan_kwh) >= float(a.kwh) - 0.5)
+
+
 def ahead_key(a: Ahead) -> str:
     """Once per day of charging and kind."""
     return f"ahead:{a.day.isoformat()}:{a.kind}"

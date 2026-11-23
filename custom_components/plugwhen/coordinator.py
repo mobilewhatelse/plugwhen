@@ -54,7 +54,7 @@ from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
 from .startwerte import charge_efficiency
-from .notice import (Notice, ahead_key, check_ahead, check_ready, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
+from .notice import (Notice, ahead_key, check_ahead, check_ready, covered_by_plan, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
                      trip_route_key)
 from .plan import make_plan
 from . import vollladen as vl
@@ -2642,6 +2642,8 @@ class Plugwhen:
         a = check_ahead(v.horizon, now, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR)))
         if a is None or (a.kind == "charge" and v.pre_evening):   # charged in the standing time before: no heads-up needed
             return
+        if covered_by_plan(a, v.need.charge_kwh if v.need else None, v.need.source if v.need else None):
+            return   # the plan charges it already (several days at once, weekly full): "tomorrow charging is needed" would be wrong
         key = ahead_key(a)
         if key in self._sent.setdefault(v.sub_id, []):
             return

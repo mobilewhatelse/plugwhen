@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"
 import horizon  # noqa: E402
 import messages  # noqa: E402
 import vorabend as vb  # noqa: E402
+from notice import Ahead, covered_by_plan  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 NOW = datetime(2026, 11, 18, 19, 10, tzinfo=TZ)
@@ -85,6 +86,17 @@ class EveningBeforeTests(unittest.TestCase):
         for now in (datetime(2026, 11, 19, 5, 10, tzinfo=TZ), datetime(2026, 11, 19, 6, 55, tzinfo=TZ)):
             self.assertIsNotNone(vb.earlier_departure(now, h, cal, 81.0, 66.0, 0.9, True), now)
         self.assertIsNone(vb.earlier_departure(datetime(2026, 11, 19, 7, 0, tzinfo=TZ), h, cal, 81.0, 66.0, 0.9, True))
+
+    def test_heads_up_not_shown_when_the_plan_charges_it(self):
+        # 23.11.2026: "tomorrow charging needed, 16 kWh for Wed 07:00" while the plan charges 34 kWh tonight (several days at once)
+        a = Ahead("charge", NOW.date() + timedelta(days=1), NOW + timedelta(days=1), 16.0, None, None)
+        self.assertTrue(covered_by_plan(a, 34.2, "ahead"))
+        self.assertTrue(covered_by_plan(a, 16.0, "weekly_full"))
+        self.assertFalse(covered_by_plan(a, 0.7, "ahead"))          # the plan charges less than what is missing
+        self.assertFalse(covered_by_plan(a, 34.2, "reserve"))        # the plain need of the next trip says nothing about tomorrow
+        self.assertFalse(covered_by_plan(None, 34.2, "ahead"))
+        sun = Ahead("sun", NOW.date(), NOW, 5.0, None, None)
+        self.assertFalse(covered_by_plan(sun, 34.2, "ahead"))
 
     def test_text_in_both_languages(self):
         e = vb.evening_before(NOW, hz(), 81.0, 66.0, 0.9, True)
