@@ -50,6 +50,7 @@ V_CHARGE_MIN = "charge_kw_min"            # lowest charging power (1 phase, 6 A 
 V_CHARGE_PREF = "charge_kw_pref"          # preferred lowest power: spread no flatter than this (the car's charger wastes more below)
 DEFAULT_CHARGE_PREF = 4.0
 CALIBRATE_INTERVAL = timedelta(hours=24)  # learn the house-specific numbers again (quarter add, base load, solar accuracy)
+V_PRESENCE = "presence_entity"            # optional: where the car is (its own device_tracker) or a phone/person that is home with it; "plug in" is only sent while home
 V_NOTIFY = "notify_service"               # optional: e.g. notify.mobile_app_phone
 V_CALENDAR = "trip_calendar"               # optional: calendar whose events are trips of this car (start = departure, km in the title or from the location)
 V_RESERVE_MODE = "reserve_mode"            # what the reserve means: left after the trip (default) or the least range at the departure

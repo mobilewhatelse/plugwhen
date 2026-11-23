@@ -124,6 +124,49 @@ def check_ahead(horizon: dict[str, Any] | None, now: datetime, from_hour: float,
     return None
 
 
+def check_ahead_all(horizon: dict[str, Any] | None, now: datetime, from_hour: float, min_kwh: float = 1.0) -> list[Ahead]:
+    """All heads-ups of this evening for tomorrow (a sun pre-charge and/or charging that is needed), in the order charge first:
+    they are sent together as one message."""
+    if not horizon or horizon.get("status") != "ok" or now.hour + now.minute / 60.0 < from_hour:
+        return []
+    tomorrow = (now + timedelta(days=1)).date()
+    out: list[Ahead] = []
+    for d in horizon.get("days") or []:
+        start, dep = _dt(d.get("window_start")), _dt(d.get("departure"))
+        if start is not None and dep is not None and start.date() == tomorrow and float(d.get("grid_kwh") or 0) >= min_kwh:
+            out.append(Ahead("charge", tomorrow, dep, float(d["grid_kwh"]), _dt(d.get("latest_start")), _dt(d.get("latest_start_pref"))))
+            break
+    for p in horizon.get("precharge") or []:
+        start, dep = _dt(p.get("sun_from")), _dt(p.get("for_departure"))
+        if start is not None and dep is not None and start.date() == tomorrow and float(p.get("kwh") or 0) >= max(2.0, min_kwh):
+            out.append(Ahead("sun", tomorrow, dep, float(p["kwh"]), None, None, start, _dt(p.get("sun_to"))))
+            break
+    return out
+
+
+SUN_DAYS_MAX = 2   # a sun pre-charge is only worth a message for a departure within this many days
+
+
+def worth_sending(items: list[Ahead], now: datetime, plan_kwh: float | None, source: str | None, pre_evening: bool) -> list[Ahead]:
+    """What of the heads-ups still deserves a message: no "charging is needed tomorrow" if the plan charges it already (several days
+    at once, weekly full, the evening before), no sun pre-charge for a departure far away (a week ahead is not a phone message)."""
+    out = []
+    for a in items:
+        if a.kind == "charge" and (pre_evening or covered_by_plan(a, plan_kwh, source)):
+            continue
+        if a.kind == "sun" and (a.departure.date() - now.date()).days > SUN_DAYS_MAX:
+            continue
+        out.append(a)
+    return out
+
+
+def presence_holds(kind: str | None, home: bool | None) -> bool:
+    """Should a warning wait because nobody is home? "Plug in" is only useful where the car is: with a known location that says
+    "not home" the message waits until the car (or the phone) is home. Unknown location (nothing set, sensor unavailable): as before.
+    Urgent kinds (target not reachable, too late) never wait."""
+    return home is False and kind in ("plug_in", "low")
+
+
 def tip_ahead(horizon: dict[str, Any] | None, now: datetime) -> Ahead | None:
     """The same heads-up for the dashboard, at any hour: a pre-charge with the sun today whose window has not ended yet comes first
     (the notification of last evening is then still valid), otherwise what the evening notification says for tomorrow."""

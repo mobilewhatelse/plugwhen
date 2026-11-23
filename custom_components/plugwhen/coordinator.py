@@ -21,7 +21,7 @@ from .const import (
     DEFAULT_CHARGE_MAX, DEFAULT_CHARGE_MIN, DEFAULT_MODE, LEARNING_MODES, DEFAULT_CONSUMPTION_100, DEFAULT_NOTIFY_HOUR, DEFAULT_RESERVE_KM, DEFAULT_SOC_MAX_AGE_H, DOMAIN,
     HISTORY_DAYS, HISTORY_INTERVAL, O_AVAIL, O_GRID_ENERGY, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW, O_PRICE_THRESHOLD,
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, O_SOLAR, O_SOLAR_DEDUCT, DEFAULT_SOLAR_DEDUCT, SOLAR_REFRESH, O_WAECHTER, POTENTIAL_DAYS, POTENTIAL_FIXED_KW, POTENTIAL_INTERVAL, POTENTIAL_QUARTER_ADD_KW, SUBENTRY_VEHICLE, UPDATE_INTERVAL, V_CAPACITY, V_CHARGE_MAX,
-    V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED,
+    V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED, V_PRESENCE,
     V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
     O_OUTDOOR_TEMP, O_WEATHER, WEATHER_REFRESH, O_GRID_POWER, O_PV_POWER,
 )
@@ -49,12 +49,12 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import PlugLog
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_text, notice_text, trip_route_text
+from .messages import ahead_digest, ahead_text, notice_text, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
 from .startwerte import charge_efficiency
-from .notice import (Notice, ahead_key, check_ahead, check_ready, covered_by_plan, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
+from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_ready, covered_by_plan, presence_holds, worth_sending, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
                      trip_route_key)
 from .plan import make_plan
 from . import vollladen as vl
@@ -2635,21 +2635,30 @@ class Plugwhen:
         return list(self._messages.get(v.sub_id, []))
 
     async def _send_ahead(self, v: Vehicle, now: datetime) -> None:
-        """The heads-up of the evening before the day on which charging has to happen (or pays with the sun)."""
+        """The heads-up of the evening before the day on which charging has to happen (or pays with the sun): ONE message per
+        evening with everything in it (no flood of messages on the phone), only what the plan does not cover already."""
         services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
         if not services or not v.notice_enabled or v.horizon is None:
             return
-        a = check_ahead(v.horizon, now, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR)))
-        if a is None or (a.kind == "charge" and v.pre_evening):   # charged in the standing time before: no heads-up needed
+        items = worth_sending(check_ahead_all(v.horizon, now, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR))), now,
+                              v.need.charge_kwh if v.need else None, v.need.source if v.need else None, bool(v.pre_evening))
+        if not items:
             return
-        if covered_by_plan(a, v.need.charge_kwh if v.need else None, v.need.source if v.need else None):
-            return   # the plan charges it already (several days at once, weekly full): "tomorrow charging is needed" would be wrong
-        key = ahead_key(a)
+        key = f"ahead:{items[0].day.isoformat()}"   # one per evening, whatever kind
         if key in self._sent.setdefault(v.sub_id, []):
             return
-        title, message = ahead_text(self.hass.config.language, a, v.name, float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF)))
+        title, message = ahead_digest(self.hass.config.language, items, v.name, float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF)),
+                                      today=now.date())
         if await self._deliver(v, services, title, message, key):
-            _LOGGER.info("Plugwhen: heads-up '%s' for tomorrow sent for %s", a.kind, v.name)
+            _LOGGER.info("Plugwhen: heads-up for tomorrow sent for %s (%s)", v.name, "+".join(a.kind for a in items))
+
+    def _home(self, v: Vehicle) -> bool | None:
+        """Is the car (or the phone/person set for it) at home? None = not known (nothing set, unavailable, no state yet)."""
+        entity = str(v.cfg.get(V_PRESENCE) or "").strip()
+        st = self.hass.states.get(entity) if entity else None
+        if st is None or st.state in ("unknown", "unavailable", ""):
+            return None
+        return st.state == "home"
 
     async def _send_ready(self, v: Vehicle, now: datetime) -> None:
         n = v.notice
@@ -2659,6 +2668,8 @@ class Plugwhen:
         hours = (v.departure - now).total_seconds() / 3600.0
         now_hour, from_hour = now.hour + now.minute / 60.0, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR))
         if not should_check(now_hour, from_hour, hours):
+            return
+        if presence_holds(n.kind, self._home(v)):   # "plug in" only where the car is: waits until it (or the phone) is home
             return
         key = dedupe_key(n, v.departure.date())
         evening = reminder_key(n, v.departure.date(), now_hour, from_hour)

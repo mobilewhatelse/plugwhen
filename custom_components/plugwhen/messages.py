@@ -131,3 +131,9 @@ def evening_text(language: str, pre: dict, name: str = "") -> str:
     by, dep = _dt.fromisoformat(pre["by"]), _dt.fromisoformat(pre["for_departure"])
     return t["evening_before"].format(name=name, kwh=f"{float(pre['kwh']):.1f}", by_day=wd[by.weekday()], by=by.strftime("%H:%M"),
                                       dep_day=wd[dep.weekday()], dep=dep.strftime("%H:%M"))
+
+
+def ahead_digest(language: str, items: list, name: str, pref_kw: float | None = None, today: Any = None) -> tuple[str, str]:
+    """One message for all heads-ups of the evening: the first title, the texts one below the other."""
+    parts = [ahead_text(language, a, name, pref_kw, today=today) for a in items]
+    return parts[0][0], chr(10).join(m for _t, m in parts)

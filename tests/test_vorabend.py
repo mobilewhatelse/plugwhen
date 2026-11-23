@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"
 import horizon  # noqa: E402
 import messages  # noqa: E402
 import vorabend as vb  # noqa: E402
-from notice import Ahead, covered_by_plan  # noqa: E402
+from notice import Ahead, check_ahead_all, covered_by_plan, presence_holds, worth_sending  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 NOW = datetime(2026, 11, 18, 19, 10, tzinfo=TZ)
@@ -97,6 +97,32 @@ class EveningBeforeTests(unittest.TestCase):
         self.assertFalse(covered_by_plan(None, 34.2, "ahead"))
         sun = Ahead("sun", NOW.date(), NOW, 5.0, None, None)
         self.assertFalse(covered_by_plan(sun, 34.2, "ahead"))
+
+    def test_digest_one_message_and_filters(self):
+        # 23.11.2026: three messages in 76 minutes; now one for the evening, no sun message for a departure a week away
+        tom = (NOW + timedelta(days=1)).isoformat()
+        h = {"status": "ok",
+             "days": [{"window_start": tom, "departure": (NOW + timedelta(days=2)).isoformat(), "grid_kwh": 16.0}],
+             "precharge": [{"sun_from": tom, "sun_to": (NOW + timedelta(days=1, hours=5)).isoformat(), "kwh": 6.0,
+                            "for_departure": (NOW + timedelta(days=7)).isoformat()}]}
+        items = check_ahead_all(h, NOW, 19.0)
+        self.assertEqual([a.kind for a in items], ["charge", "sun"])
+        self.assertEqual([a.kind for a in worth_sending(items, NOW, None, None, False)], ["charge"])   # sun: departure a week away
+        self.assertEqual(worth_sending(items, NOW, 34.2, "ahead", False), [])                          # the plan charges it already
+        self.assertEqual(check_ahead_all(h, NOW.replace(hour=18), 19.0), [])                           # before the evening hour
+        near = {**h, "precharge": [{**h["precharge"][0], "for_departure": (NOW + timedelta(days=2)).isoformat()}]}
+        title, text = messages.ahead_digest("de", check_ahead_all(near, NOW, 19.0), "Mercedes", 4.0, today=NOW.date())
+        self.assertEqual(text.count(chr(10)), 1)
+        self.assertIn("Laden nötig", text)
+        self.assertIn("Sonne", text)
+
+    def test_presence_only_holds_plug_in_when_known_away(self):
+        self.assertTrue(presence_holds("plug_in", False))
+        self.assertTrue(presence_holds("low", False))
+        self.assertFalse(presence_holds("plug_in", True))
+        self.assertFalse(presence_holds("plug_in", None))        # no location: as before
+        self.assertFalse(presence_holds("too_late", False))      # urgent: never waits
+        self.assertFalse(presence_holds("not_reachable", False))
 
     def test_text_in_both_languages(self):
         e = vb.evening_before(NOW, hz(), 81.0, 66.0, 0.9, True)

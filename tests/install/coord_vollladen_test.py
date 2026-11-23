@@ -197,6 +197,35 @@ class EveningBeforeCoordinatorTests(unittest.TestCase):
         self.assertEqual(v.need.source, "weekly_full")
 
 
+class PresenceTests(unittest.TestCase):
+    """23.11.2026: "plug in" only where the car is. The location is the car's tracker or, without one, the phone (optional)."""
+
+    def _co(self, states):
+        class St:
+            def __init__(s, state):
+                s.state = state
+
+        class States:
+            def get(s, e):
+                return St(states[e]) if e in states else None
+
+        p = bare()
+        p.hass = type("H", (), {"states": States()})()
+        return p
+
+    def test_home_known_unknown_and_away(self):
+        v = car(50.0)
+        v.cfg["presence_entity"] = "device_tracker.iphone_17"
+        self.assertTrue(self._co({"device_tracker.iphone_17": "home"})._home(v))
+        self.assertFalse(self._co({"device_tracker.iphone_17": "not_home"})._home(v))
+        self.assertFalse(self._co({"device_tracker.iphone_17": "Work"})._home(v))    # another zone: away
+        self.assertIsNone(self._co({"device_tracker.iphone_17": "unavailable"})._home(v))
+        self.assertIsNone(self._co({})._home(v))                                       # entity not there
+
+    def test_nothing_set_is_unknown(self):
+        self.assertIsNone(self._co({"device_tracker.x": "home"})._home(car(50.0)))
+
+
 class WeeklyReopenTests(unittest.TestCase):
     """Field test 18.11.2026: 'done this week' could not be opened again; ticking a day (or the main switch) does."""
 
