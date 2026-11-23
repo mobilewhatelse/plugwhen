@@ -34,7 +34,8 @@ from . import rueckmeldung as rm
 from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_connection, live_vehicle, loadpoint_index, note_loadpoint_mode
 from .evcc_plan import decide_write, evcc_plan
 from .readiness import switch_readiness
-from .direct import detect as detect_wallbox, in_grid_window, next_action, trip_energy_due, trip_settings
+from .direct import (detect as detect_wallbox, in_grid_window, next_action, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
+                     trip_settings)
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
 from .freshness import soc_is_stale
@@ -1352,7 +1353,10 @@ class Plugwhen:
                 done += [r] if r else []
                 v.safety["switched"] = switched
             elif v.mode == "direct" and variant:
-                if variant == "trip":
+                mine_trip = self._direct.setdefault(v.sub_id, {})
+                if variant == "trip" and soc_gap_hold(mine_trip, v.soc, now):
+                    pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
+                elif variant == "trip":
                     # a charge ahead cut to what fits: the wallbox gets the whole wish and charges as much as it can
                     want = (v.ahead or {}).get("wanted_kwh") or (v.need.charge_kwh if v.need else None)
                     by = dt_util.parse_datetime(str((v.pre_evening or {}).get("by") or "")) or v.departure
@@ -1368,16 +1372,18 @@ class Plugwhen:
                                 if eid == caps["trip_energy"] and not mine.get("trip_written"):
                                     mine["trip_written"] = {"kwh": kwh, "soc": soc}   # already there (e.g. after a restart)
                                 continue
-                            if eid == caps["trip_energy"] and not trip_energy_due(
-                                    kwh, mine.get("trip_written"), soc,
-                                    float(v.cfg.get(V_CAPACITY) or 60.0), self.efficiency_of(v)):
-                                continue   # only charging progress: writing it would stop the wallbox to plan again
+                            if eid == caps["trip_energy"] and not trip_energy_write_ok(
+                                    mine, kwh, soc, v.plugged, float(v.cfg.get(V_CAPACITY) or 60.0), self.efficiency_of(v)):
+                                # only charging progress (writing it would stop the wallbox to plan again), or less than this
+                                # charge delivered already (the wallbox would take it as done and stop)
+                                continue
                             await self._set_entity(eid, val)
                             done.append(f"{eid}={val}")
                             if eid == caps["trip_energy"]:
-                                mine["trip_written"] = {"kwh": kwh, "soc": soc}
+                                trip_energy_written(mine, kwh, soc, v.plugged)
                     else:   # no trip ahead: the next one is written fresh
                         self._direct.get(v.sub_id, {}).pop("trip_written", None)
+                        self._direct.get(v.sub_id, {}).pop("trip_soc0", None)
                     r = await self._own(v, caps["mode"], caps["mode_trip"] if ts else caps.get("mode_sun"), now)
                     done += [r] if r else []
                 elif variant == "mode":

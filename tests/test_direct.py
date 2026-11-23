@@ -9,7 +9,8 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from direct import detect, in_grid_window, next_action, trip_energy_due, trip_settings  # noqa: E402
+from direct import (SOC_GAP_GRACE, below_delivered, detect, in_grid_window, next_action, soc_gap_hold,  # noqa: E402
+                    trip_energy_due, trip_energy_write_ok, trip_energy_written, trip_settings)
 
 CET = timezone(timedelta(hours=1))
 NOW = datetime(2026, 11, 12, 18, 0, tzinfo=CET)
@@ -117,6 +118,73 @@ class TripEnergyResendTest(unittest.TestCase):
     def test_without_soc_only_the_written_value_counts(self):
         self.assertFalse(self.due(12.0, {"kwh": 12.6, "soc": None}, None))
         self.assertTrue(self.due(8.0, {"kwh": 12.6, "soc": None}, None))
+
+
+class SocGapTest(unittest.TestCase):
+    """Field test night 22./23.11.2026: Wattpilot in Next Trip, 32 kWh written at 20:00 (51 %), charging 04:05-06:01 to 83 %.
+    At 06:01:45 the state of charge was unavailable for two seconds: 38.5 kWh (counted from 0 %) and then 8.7 kWh were written,
+    the Wattpilot had delivered 17.5 kWh in this charge already and stopped. The car left with 83 % instead of 95 %."""
+
+    CAP, EFF = 66.0, 0.907
+    T0 = datetime(2026, 11, 22, 20, 0, tzinfo=CET)
+
+    def need(self, soc):
+        # 95 % for several days at once; without a state of charge the need counts from 0 % up to the must (52.9 %)
+        if soc is None:
+            return round(52.9 / 100 * self.CAP / self.EFF, 1)
+        return round(max(0.0, 95.0 - soc) / 100 * self.CAP / self.EFF, 1)
+
+    def run_night(self, steps):
+        """steps: (minutes after 20:00, state of charge). Like the coordinator: what is written as next-trip energy (Wh)."""
+        mine: dict = {}
+        written = []
+        for minutes, soc in steps:
+            now = self.T0 + timedelta(minutes=minutes)
+            if soc_gap_hold(mine, soc, now):
+                continue
+            kwh = self.need(soc)
+            if trip_energy_write_ok(mine, kwh, soc, True, self.CAP, self.EFF):
+                trip_energy_written(mine, kwh, soc, True)
+                written.append(round(kwh * 1000))
+        return written
+
+    def night(self, gap_minutes):
+        steps = [(0, 51.0)] + [(m, 51.0) for m in range(1, 485, 30)]                       # plugged in, waiting
+        steps += [(485 + i * 6, 51.0 + i * 1.6) for i in range(21)]                         # 04:05-06:01: 51 % -> 83 %
+        gap = [(601 + 45 / 60, None)] + [(601 + 45 / 60 + m, None) for m in range(1, gap_minutes + 1)]
+        return steps + gap + [(601 + 47 / 60 + gap_minutes, 83.0), (610 + gap_minutes, 83.0)]
+
+    def test_two_seconds_without_state_of_charge_change_nothing(self):
+        self.assertEqual(self.run_night(self.night(0)), [32000])          # only the write of 20:00, never 38500 or 8700
+
+    def test_a_long_gap_behaves_as_before_but_never_below_what_was_delivered(self):
+        written = self.run_night(self.night(15))
+        self.assertEqual(written, [32000, 38500])            # as before: after the grace the need counts from 0 % again
+        self.assertNotIn(8700, written)                       # 8.7 kWh after 23 kWh delivered: never written
+
+    def test_hold_only_within_the_grace_and_after_a_write(self):
+        mine: dict = {}
+        self.assertFalse(soc_gap_hold(mine, None, self.T0))    # nothing written yet: nothing to keep
+        mine["trip_written"] = {"kwh": 32.0, "soc": 51.0}
+        self.assertTrue(soc_gap_hold(mine, None, self.T0 + timedelta(seconds=2)))
+        self.assertFalse(soc_gap_hold(mine, None, self.T0 + SOC_GAP_GRACE))
+        self.assertFalse(soc_gap_hold(mine, 83.0, self.T0 + SOC_GAP_GRACE))
+        self.assertNotIn("soc_none_since", mine)              # a known state of charge ends the gap
+
+    def test_never_below_what_this_charge_delivered(self):
+        self.assertTrue(below_delivered(8.7, 51.0, 83.0, self.CAP, self.EFF))      # 23 kWh delivered
+        self.assertFalse(below_delivered(30.0, 51.0, 83.0, self.CAP, self.EFF))    # raising is always possible
+        self.assertFalse(below_delivered(8.7, None, 83.0, self.CAP, self.EFF))     # start unknown: as before
+        self.assertFalse(below_delivered(2.0, 51.0, 51.2, self.CAP, self.EFF))     # nothing delivered yet
+
+    def test_unplugging_starts_a_new_charge(self):
+        mine: dict = {}
+        trip_energy_written(mine, 32.0, 51.0, True)
+        self.assertFalse(trip_energy_write_ok(mine, 8.7, 83.0, True, self.CAP, self.EFF))
+        trip_energy_written(mine, 32.0, 51.0, False)          # unplugged: the charge is over
+        self.assertNotIn("trip_soc0", mine)
+        mine["trip_written"] = {"kwh": 20.0, "soc": 80.0}
+        self.assertTrue(trip_energy_write_ok(mine, 8.7, 83.0, True, self.CAP, self.EFF))   # new charge, from 83 %
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from typing import Any
 TRIP_HORIZON = timedelta(hours=24)   # a wallbox's "next trip" is a time of day: only for a departure within 24 hours
 MIN_KWH = 0.5
 TRIP_RESEND_KWH = 1.5   # the energy is written again only if the need differs this much from what charging explains
+SOC_GAP_GRACE = timedelta(minutes=10)   # a state of charge that is gone for less than this is a hiccup: the wallbox keeps what it has
 
 _TRIP = re.compile(r"next.?trip|n(ä|ae)chste.?fahrt|abfahrt", re.IGNORECASE)
 _SUN = re.compile(r"\beco\b|pv|sonne|solar|surplus|überschuss", re.IGNORECASE)
@@ -82,6 +83,64 @@ def trip_energy_due(new_kwh: float, written: dict[str, Any] | None, soc_now: flo
         charged = max(0.0, float(soc_now) - float(written["soc"])) / 100.0 * capacity_kwh / max(0.1, efficiency)
     expected = max(0.0, float(written["kwh"]) - charged)
     return abs(float(new_kwh) - expected) >= TRIP_RESEND_KWH
+
+
+def soc_gap_hold(mine: dict[str, Any], soc: float | None, now: datetime, grace: timedelta = SOC_GAP_GRACE) -> bool:
+    """True while the state of charge is unknown only for a moment and something was written already: nothing is written then.
+
+    Field test 23.11.2026, 06:01:45: the state of charge was `unavailable` for two seconds in the middle of a charge. The need
+    without it counts from 0 % (38.5 kWh), that was written, and right after it the real rest (8.7 kWh) - the Wattpilot had
+    delivered 17.5 kWh in this charge already, took 8.7 kWh as done and stopped. A gap up to `grace` keeps everything as it was;
+    a longer one behaves as before. `mine` keeps when the gap began (key "soc_none_since")."""
+    if soc is not None:
+        mine.pop("soc_none_since", None)
+        return False
+    since = mine.get("soc_none_since")
+    try:
+        start = datetime.fromisoformat(str(since)) if since else None
+    except ValueError:
+        start = None
+    if start is None:
+        start = now
+        mine["soc_none_since"] = now.isoformat()
+    return bool(mine.get("trip_written")) and now - start < grace
+
+
+def trip_session(mine: dict[str, Any], soc: float | None, plugged: bool | None) -> float | None:
+    """The state of charge at the start of this charge (this plugging in, while next-trip values are written): what the wallbox
+    has delivered since is counted from it. Ends when the car is unplugged; None = not known yet."""
+    if plugged is False:
+        mine.pop("trip_soc0", None)
+        return None
+    if mine.get("trip_soc0") is None and soc is not None:
+        mine["trip_soc0"] = float(soc)
+    return mine.get("trip_soc0")
+
+
+def below_delivered(new_kwh: float, soc0: float | None, soc_now: float | None, capacity_kwh: float, efficiency: float) -> bool:
+    """True if `new_kwh` is less than the wallbox has delivered in this charge already: such a value is never written. A wallbox
+    that counts the next-trip energy from the start of the charge (the Wattpilot, as seen on 23.11.2026) takes it as done and
+    stops. Raising, or keeping, is always possible."""
+    if soc0 is None or soc_now is None:
+        return False
+    delivered = max(0.0, float(soc_now) - float(soc0)) / 100.0 * capacity_kwh / max(0.1, efficiency)
+    return delivered >= MIN_KWH and float(new_kwh) < delivered
+
+
+def trip_energy_write_ok(mine: dict[str, Any], kwh: float, soc: float | None, plugged: bool | None, capacity_kwh: float,
+                         efficiency: float) -> bool:
+    """Must the next-trip energy `kwh` be written now (the value on the wallbox differs)? Not for charging progress alone
+    (`trip_energy_due`), and never below what this charge delivered already (`below_delivered`). `mine` holds the last write
+    ("trip_written") and the start of the charge ("trip_soc0")."""
+    if not trip_energy_due(kwh, mine.get("trip_written"), soc, capacity_kwh, efficiency):
+        return False
+    return not below_delivered(kwh, trip_session(mine, soc, plugged), soc, capacity_kwh, efficiency)
+
+
+def trip_energy_written(mine: dict[str, Any], kwh: float, soc: float | None, plugged: bool | None) -> None:
+    """Remember a write of the next-trip energy (and the start of the charge it belongs to)."""
+    mine["trip_written"] = {"kwh": kwh, "soc": soc}
+    trip_session(mine, soc, plugged)
 
 
 def in_grid_window(windows: list[dict[str, Any]] | None, now: datetime) -> bool:
