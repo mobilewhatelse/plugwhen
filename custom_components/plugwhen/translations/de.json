@@ -382,7 +382,7 @@
           "plug_in": "Bitte anstecken",
           "low": "Zu niedrig",
           "too_late": "Zu spät",
-          "not_reachable": "Nicht erreichbar",
+          "not_reachable": "Reichweite knapp",
           "unknown": "Unbekannt"
         }
       },

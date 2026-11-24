@@ -13,6 +13,7 @@ except ImportError:  # pragma: no cover
 TEXTS = {
     "de": {
         "title": "{name}: morgen nicht bereit",
+        "title_range": "{name}: Reichweite knapp",
         "title_today": "{name}: heute nicht bereit",
         "title_day": "{name}: nicht bereit für {day}",
         "plug_anyway": " Bitte trotzdem anstecken: Plugwhen lädt so viel wie möglich.",
@@ -21,6 +22,8 @@ TEXTS = {
         "low": "{name} liegt bei {soc} %, bis {dep} fehlen {kwh} kWh (Ziel {target} %, {km} km Reichweite). Ob angesteckt ist, ist unbekannt.",
         "too_late": "{name} wird bis {dep} nicht mehr voll: es fehlen {kwh} kWh, möglich sind noch höchstens {possible} kWh (Ziel {target} %).",
         "not_reachable": "{name}: das Ziel von {target} % ({km} km Reichweite) ist mit dem Akku nicht erreichbar.",
+        "not_reachable_reserve": "{name}: bis {dep} reicht auch ein voller Akku nicht für die ganze Reserve. Eingeplant sind {km} km (Fahrt plus {reserve} km Reserve), möglich sind etwa {max_km} km. Nach der Fahrt bleiben etwa {left} km Reserve. Geladen wird auf {target} %.",
+        "not_reachable_far": "{name}: bis {dep} ist das Ziel nicht erreichbar: nötig sind {trip} km, ein voller Akku reicht für etwa {max_km} km. Geladen wird auf {target} %.",
         "unknown_dep": "der nächsten Abfahrt",
         "unknown_soc": "?",
         "ahead_title": "{name}: morgen laden",
@@ -39,6 +42,7 @@ TEXTS = {
     },
     "en": {
         "title": "{name}: not ready for tomorrow",
+        "title_range": "{name}: range is tight",
         "title_today": "{name}: not ready for today",
         "title_day": "{name}: not ready for {day}",
         "plug_anyway": " Please plug in all the same: Plugwhen charges as much as it can.",
@@ -47,6 +51,8 @@ TEXTS = {
         "low": "{name} is at {soc} %, {kwh} kWh are missing by {dep} (target {target} %, {km} km range). It is not known whether it is plugged in.",
         "too_late": "{name} will not be full by {dep}: {kwh} kWh are missing, at most {possible} kWh can still be charged (target {target} %).",
         "not_reachable": "{name}: the target of {target} % ({km} km range) cannot be reached with this battery.",
+        "not_reachable_reserve": "{name}: by {dep} even a full battery does not cover the whole reserve. {km} km are planned (trip plus {reserve} km reserve), about {max_km} km are possible. After the trip about {left} km of reserve remain. Charging to {target} %.",
+        "not_reachable_far": "{name}: by {dep} the destination cannot be reached: {trip} km are needed, a full battery gives about {max_km} km. Charging to {target} %.",
         "unknown_dep": "the next departure",
         "unknown_soc": "?",
         "ahead_title": "{name}: charge tomorrow",
@@ -83,12 +89,23 @@ def notice_text(language: str, n: Notice, name: str, departure: datetime | None,
         elif days > 1:
             title = t["title_day"]
             values["day"] = t["weekdays"][departure.weekday()]
+    key = n.kind
+    if n.kind == "not_reachable" and n.max_km is not None:   # the trip is possible, the reserve is not: say so, not "target not reachable"
+        reserve = n.reserve_km or 0.0
+        trip = n.km - reserve if n.source == "plus" else n.km   # the trip alone, without the reserve
+        values.update(max_km=f"{n.max_km:.0f}", reserve=f"{reserve:.0f}", trip=f"{trip:.0f}",
+                      left=f"{max(0.0, reserve - max(0.0, n.km - n.max_km)):.0f}")
+        if trip > n.max_km:   # even a full battery does not get there: only now "not reachable"
+            key = "not_reachable_far"
+        else:                 # the trip is possible, only the reserve does not fully remain
+            key = "not_reachable_reserve"
+            title = t["title_range"]
     if reminder:
         msg = t["reminder"].format(**values)
         if n.kind in ("not_reachable", "too_late"):
             msg += t["plug_anyway"]
         return title.format(**values), msg
-    msg = t[n.kind].format(**values)
+    msg = t[key].format(**values)
     if n.plugged_out and n.kind in ("not_reachable", "too_late"):
         msg += t["plug_anyway"]
     return title.format(**values), msg

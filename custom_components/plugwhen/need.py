@@ -39,6 +39,8 @@ class Need:
     charge_kwh: float     # energy to take from the wallbox now (0 if the car is full enough)
     reachable: bool       # False if the range needs more than max_soc allows
     source: str           # "reserve", "learned", "away" or "plus"
+    max_km: float | None = None      # range a car at the highest allowed state of charge gives (for the message "not reachable")
+    reserve_km: float | None = None  # the reserve that is part of `km` (source "plus": trip plus reserve)
 
 
 def compute_need(
@@ -73,7 +75,9 @@ def compute_need(
     target = min(max_soc, max(min_soc, wanted_soc))
     start = 0.0 if soc is None else soc
     charge = max(0.0, (target - start) / 100.0 * capacity_kwh) / max(0.1, efficiency)
+    per_km = consumption_kwh_per_km * winter_factor
+    max_km = round(max_soc / 100.0 * capacity_kwh / per_km, 1) if per_km > 0 and capacity_kwh > 0 else None
     return Need(
         km=round(km, 1), kwh=round(kwh, 1), target_soc=round(target, 1), charge_kwh=round(charge, 1),
-        reachable=wanted_soc <= max_soc + 1e-9, source=source,
+        reachable=wanted_soc <= max_soc + 1e-9, source=source, max_km=max_km, reserve_km=round(reserve_km, 1),
     )

@@ -388,7 +388,7 @@ class NextDepartureTests(unittest.TestCase):
         self.assertIn("Bis morgen 07:30 auf 60 %", to)
         self.assertNotIn("angesteckt", to)    # unknown: no chip
         no, _ = heute.chart_next(NOW, soc=40.0, plugged=True, target_soc=99.0, km=None, departure=at(1, 7, 30), reachable=False, lang="de")
-        self.assertIn("Ziel mit dem Akku nicht erreichbar", no)
+        self.assertIn("Voller Akku reicht nicht ganz", no)
         sun, alt = heute.chart_next(NOW, soc=50.0, plugged=None, target_soc=60.0, km=None, departure=None, lang="en",
                                     tip={"kind": "sun", "day": "2026-11-23", "kwh": 5.0, "sun_from": at(1, 10).isoformat(),
                                          "sun_to": at(1, 13).isoformat()})

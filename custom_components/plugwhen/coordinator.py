@@ -905,7 +905,7 @@ class Plugwhen:
                                     if v.weekly_day else "diese Woche erledigt" if v.weekly_done == vl.week_key(now.date()) else "kein Tag mehr"))
             if v.need:
                 a["bedarf"] = (f"Ziel {v.need.target_soc:.0f} %, {v.need.charge_kwh:.1f} kWh laden, Quelle {v.need.source}"
-                               + ("" if v.need.reachable else ", nicht erreichbar"))
+                               + ("" if v.need.reachable else ", voller Akku reicht nicht ganz"))
             a["ladeplan"] = fb.windows_text(v.charge_plan, now)
             # the local log itself never goes into the report (clock times of departures and charges): only how many days it covers
             a["ladeprotokoll"] = fb.log_days_text(self.protokoll.days_count(v.sub_id) if getattr(self, "protokoll", None) else 0)

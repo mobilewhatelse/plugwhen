@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components"
 
 import horizon  # noqa: E402
 import messages  # noqa: E402
+from notice import Notice  # noqa: E402
+from need import compute_need  # noqa: E402
 import vorabend as vb  # noqa: E402
 from notice import Ahead, check_ahead_all, covered_by_plan, presence_holds, worth_sending  # noqa: E402
 
@@ -123,6 +125,33 @@ class EveningBeforeTests(unittest.TestCase):
         self.assertFalse(presence_holds("plug_in", None))        # no location: as before
         self.assertFalse(presence_holds("too_late", False))      # urgent: never waits
         self.assertFalse(presence_holds("not_reachable", False))
+
+    def test_reserve_text_when_the_trip_is_possible(self):
+        # 24.11.2026: "target not reachable" was wrong: the trip (136 km) is fine, only the reserve (50 km) does not fully remain
+        n = Notice("not_reachable", 12.0, 77.0, 100.0, 186.0, 10.0, None, False, 181.0, 50.0, "plus")
+        dep = datetime(2026, 11, 25, 7, 0, tzinfo=TZ)
+        title, msg = messages.notice_text("de", n, "Mercedes", dep)
+        self.assertNotIn("nicht erreichbar", msg)
+        self.assertIn("186 km", msg)
+        self.assertIn("181 km", msg)
+        self.assertIn("45 km Reserve", msg)           # 50 km reserve minus the 5 km that do not fit
+        self.assertIn("Reichweite knapp", title)
+        title_en, msg_en = messages.notice_text("en", n, "Car", dep)
+        self.assertIn("45 km of reserve", msg_en)
+        # without a source for the range the old text stays
+        old = Notice("not_reachable", 12.0, 77.0, 100.0, 186.0, 10.0, None, False)
+        self.assertIn("nicht erreichbar", messages.notice_text("de", old, "Mercedes", dep)[1])
+        # a trip longer than a full battery says so plainly
+        far = Notice("not_reachable", 30.0, 50.0, 100.0, 300.0, 10.0, None, False, 181.0, 50.0, "learned")
+        msg_far = messages.notice_text("de", far, "Mercedes", dep)[1]
+        self.assertIn("Ziel nicht erreichbar", msg_far)
+        self.assertIn("nötig sind 300 km", msg_far)
+        # trip plus reserve, but the trip alone is too long for a full battery: also "not reachable", the trip without the reserve counts
+        far_plus = Notice("not_reachable", 30.0, 50.0, 100.0, 250.0, 10.0, None, False, 181.0, 50.0, "plus")
+        self.assertIn("nötig sind 200 km", messages.notice_text("de", far_plus, "Mercedes", dep)[1])
+        # the trip fits (130 km), only the reserve does not: no "not reachable"
+        ok_trip = Notice("not_reachable", 12.0, 77.0, 100.0, 186.0, 10.0, None, False, 181.0, 50.0, "plus")
+        self.assertNotIn("nicht erreichbar", messages.notice_text("de", ok_trip, "Mercedes", dep)[1])
 
     def test_text_in_both_languages(self):
         e = vb.evening_before(NOW, hz(), 81.0, 66.0, 0.9, True)

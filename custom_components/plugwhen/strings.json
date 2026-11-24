@@ -382,7 +382,7 @@
           "plug_in": "Plug in",
           "low": "Too low",
           "too_late": "Too late",
-          "not_reachable": "Not reachable",
+          "not_reachable": "Range is tight",
           "unknown": "Unknown"
         }
       },

@@ -44,6 +44,9 @@ class Notice:
     hours_left: float | None
     max_possible_kwh: float | None  # most that can still be charged before departure (too_late)
     plugged_out: bool = False       # known not to be plugged in (also for not_reachable / too_late)
+    max_km: float | None = None     # not_reachable: range of a full battery
+    reserve_km: float | None = None  # not_reachable: the reserve inside `km`
+    source: str = ""                # not_reachable: where `km` comes from ("plus" = trip plus reserve)
 
 
 def check_ready(
@@ -63,7 +66,9 @@ def check_ready(
 
     def notice(kind: str, possible: float | None = None) -> Notice:
         return Notice(kind, round(shortfall, 1), soc, need.target_soc, need.km, hours_to_departure,
-                      None if possible is None else round(possible, 1), plugged is False)
+                      None if possible is None else round(possible, 1), plugged is False,
+                      need.max_km if kind == "not_reachable" else None, need.reserve_km if kind == "not_reachable" else None,
+                      need.source if kind == "not_reachable" else "")
 
     if not need.reachable:
         return notice("not_reachable")
