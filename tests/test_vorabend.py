@@ -12,7 +12,7 @@ import messages  # noqa: E402
 from notice import Notice  # noqa: E402
 from need import compute_need  # noqa: E402
 import vorabend as vb  # noqa: E402
-from notice import Ahead, check_ahead_all, covered_by_plan, presence_holds, worth_sending  # noqa: E402
+from notice import Ahead, check_ahead_all, covered_by_plan, presence_holds, reserve_only, worth_sending  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 NOW = datetime(2026, 11, 18, 19, 10, tzinfo=TZ)
@@ -152,6 +152,18 @@ class EveningBeforeTests(unittest.TestCase):
         # the trip fits (130 km), only the reserve does not: no "not reachable"
         ok_trip = Notice("not_reachable", 12.0, 77.0, 100.0, 186.0, 10.0, None, False, 181.0, 50.0, "plus")
         self.assertNotIn("nicht erreichbar", messages.notice_text("de", ok_trip, "Mercedes", dep)[1])
+
+    def test_reserve_only_sends_nothing_to_the_phone(self):
+        # 24.11.2026: the safety check charges the car anyway; "range is tight" (only the reserve) is dashboard only
+        tight = Notice("not_reachable", 12.0, 77.0, 100.0, 186.0, 10.0, None, False, 181.0, 50.0, "plus")
+        self.assertTrue(reserve_only(tight))
+        far = Notice("not_reachable", 30.0, 50.0, 100.0, 300.0, 10.0, None, False, 181.0, 50.0, "learned")
+        self.assertFalse(reserve_only(far))                              # the trip itself does not go: stays a message
+        far_plus = Notice("not_reachable", 30.0, 50.0, 100.0, 250.0, 10.0, None, False, 181.0, 50.0, "plus")
+        self.assertFalse(reserve_only(far_plus))
+        self.assertFalse(reserve_only(Notice("too_late", 5.0, 60.0, 90.0, 100.0, 1.0, 3.0, False)))
+        self.assertFalse(reserve_only(Notice("not_reachable", 1.0, 1.0, 1.0, 1.0, 1.0, None, False)))   # range unknown: as before
+        self.assertFalse(reserve_only(None))
 
     def test_text_in_both_languages(self):
         e = vb.evening_before(NOW, hz(), 81.0, 66.0, 0.9, True)

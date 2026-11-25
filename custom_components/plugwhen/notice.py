@@ -165,6 +165,15 @@ def worth_sending(items: list[Ahead], now: datetime, plan_kwh: float | None, sou
     return out
 
 
+def reserve_only(n: Notice | None) -> bool:
+    """A "not reachable" where the trip itself is possible with a full battery and only the reserve does not fully remain: nothing to do
+    (the safety check charges the car in any case), so no message to the phone, only the dashboard says it. Urgent kinds stay."""
+    if n is None or n.kind != "not_reachable" or n.max_km is None:
+        return False
+    trip = n.km - (n.reserve_km or 0.0) if n.source == "plus" else n.km
+    return trip <= n.max_km
+
+
 def presence_holds(kind: str | None, home: bool | None) -> bool:
     """Should a warning wait because nobody is home? "Plug in" is only useful where the car is: with a known location that says
     "not home" the message waits until the car (or the phone) is home. Unknown location (nothing set, sensor unavailable): as before.

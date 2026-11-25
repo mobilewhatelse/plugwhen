@@ -54,7 +54,7 @@ from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
 from .startwerte import charge_efficiency
-from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_ready, covered_by_plan, presence_holds, worth_sending, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
+from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_ready, covered_by_plan, presence_holds, reserve_only, worth_sending, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
                      trip_route_key)
 from .plan import make_plan
 from . import vollladen as vl
@@ -2670,6 +2670,8 @@ class Plugwhen:
         if not should_check(now_hour, from_hour, hours):
             return
         if presence_holds(n.kind, self._home(v)):   # "plug in" only where the car is: waits until it (or the phone) is home
+            return
+        if reserve_only(n):   # only the reserve is tight: nothing to do (the safety check charges anyway), the dashboard says it
             return
         key = dedupe_key(n, v.departure.date())
         evening = reminder_key(n, v.departure.date(), now_hour, from_hour)
