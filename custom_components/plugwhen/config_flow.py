@@ -110,7 +110,7 @@ async def evcc_state(hass: HomeAssistant, url: str, password: str | None, timeou
         await client.check_password()   # a wrong password shows right away, not never
         return state
     finally:
-        await session.close()
+        session.detach()   # auto_cleanup=False: released with detach() (Home Assistant 2026.10+; close() only logs a warning)
 
 
 async def find_local_evcc(hass: HomeAssistant) -> str | None:

@@ -292,7 +292,7 @@ class Plugwhen:
     async def async_stop(self) -> None:
         logging.getLogger(__package__).removeHandler(self._diag_lines)
         if self._evcc_session is not None and not self._evcc_session.closed:
-            await self._evcc_session.close()
+            self._evcc_session.detach()   # released with detach() (Home Assistant 2026.10+ warns about close())
         self._evcc_session = None
         for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None)):
             if unsub:
