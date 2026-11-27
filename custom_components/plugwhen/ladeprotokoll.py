@@ -229,8 +229,15 @@ class ChargeLog:
         if o is None:
             return None
         s = Integrator(o.get("int")).s
-        start, end = _parse(o["s"]), _parse(o.get("la")) or _parse(o["s"])
-        hours = max((end - start).total_seconds() / 3600.0, 1.0 / 60.0)
+        start, end = _parse(o.get("s")), _parse(o.get("la"))
+        if start is None:   # a broken running charge: dropped, it must never stop the log (review 27.11.2026)
+            return None
+        try:
+            seconds = (end - start).total_seconds() if end is not None else 0.0
+        except TypeError:   # one with and one without a time zone: ends at its start
+            end, seconds = None, 0.0
+        end = end or start
+        hours = max(seconds / 3600.0, 1.0 / 60.0)
         e0, e1 = _num(o.get("e0")), _num(o.get("e1"))
         by_counter = e1 - e0 if e0 is not None and e1 is not None and e1 > e0 else None
         kwh = by_counter if by_counter is not None else s["charge"]
