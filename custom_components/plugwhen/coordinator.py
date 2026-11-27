@@ -143,6 +143,7 @@ class Vehicle:
     weekly_days_old: frozenset[int] | None = None       # the days of the former selection (0.9.2 builds before the day bar)
     weekly_target: float = vl.DEFAULT_TARGET  # target of the full charge in % (number)
     weekly_done: str | None = None           # ISO week in which the car was full (restored with the switch)
+    weekly_done_day: date | None = None      # the day that full charge counted for (done only while it stays ticked)
     weekly_day: date | None = None           # the day chosen this week (None = done or none left)
     weekly_active: bool = False              # the full charge counts for the current plan
     weekly_hold: datetime | None = None      # the departure the full charge counted for; kept past midnight (restored with the switch)
@@ -902,7 +903,8 @@ class Plugwhen:
             if v.weekly_full:   # weekday only, never a clock time
                 a["volladen"] = (f"an, {vl.days_text(v.weekly_days)}, Ziel {v.weekly_target:.0f} %, "
                                  + ("läuft" if v.weekly_active else f"geplant {('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So')[v.weekly_day.weekday()]}"
-                                    if v.weekly_day else "diese Woche erledigt" if v.weekly_done == vl.week_key(now.date()) else "kein Tag mehr"))
+                                    if v.weekly_day else "diese Woche erledigt" if vl.done_this_week(now.date(), v.weekly_days, v.weekly_done, v.weekly_done_day)
+                                    else "kein Tag mehr"))
             if v.need:
                 a["bedarf"] = (f"Ziel {v.need.target_soc:.0f} %, {v.need.charge_kwh:.1f} kWh laden, Quelle {v.need.source}"
                                + ("" if v.need.reachable else ", voller Akku reicht nicht ganz"))
@@ -2460,7 +2462,8 @@ class Plugwhen:
                 # only lengthens a full charge, it never prevents one - choose again as if nothing was kept (field test 16.11.2026)
                 v.weekly_hold = v.weekly_hold_day = None
         if v.weekly_hold is None:
-            v.weekly_day = vl.choose_day(now.date(), v.weekly_days, avail, v.weekly_done) if v.weekly_full else None
+            v.weekly_day = (vl.choose_day(now.date(), v.weekly_days, avail, v.weekly_done, v.weekly_done_day)
+                            if v.weekly_full else None)
             v.weekly_active = vl.applies(now, v.departure, v.weekly_day)
             if v.weekly_active and v.departure is not None:
                 v.weekly_hold, v.weekly_hold_day = v.departure, v.weekly_day
@@ -2468,6 +2471,7 @@ class Plugwhen:
             return
         if vl.reached(v.soc, v.weekly_target):
             v.weekly_done = vl.week_key(v.weekly_day or now.date())   # the week of the chosen day, also when reached on Monday
+            v.weekly_done_day = v.weekly_day or now.date()           # done counts only while this day stays ticked
             v.weekly_day, v.weekly_active = None, False
             v.weekly_hold = v.weekly_hold_day = None
             return

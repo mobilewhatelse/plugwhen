@@ -2,7 +2,9 @@
 
 A switch per car; the allowed days (e.g. Saturday and Sunday) and the target (e.g. 100 %) are settings. Rules (wish of a user, 15.11.2026):
 
-* Once per week (Monday to Sunday), even if several days are allowed. Done as soon as the car reached the target that week.
+* Once per week (Monday to Sunday), even if several days are allowed. Done as soon as the car reached the target that week
+  for a chosen day - but only while that day is still ticked (live 27.11.2026: full on Tuesday, Tuesday unticked later, only
+  Sa/So left: the weekend was not planned; the user: the ticked days count, not "full some time this week").
 * With a solar forecast the day with the most expected sun among the allowed days still ahead this week is chosen; without
   one (no PV) the first of them. Days the forecast does not reach count as no sun, so a later day can still win once the
   forecast reaches it (the choice is made again every run).
@@ -61,12 +63,26 @@ def sun_kwh_per_day(available_kw: dict[datetime, float] | None) -> dict[date, fl
     return out
 
 
-def choose_day(today: date, days, available_kw: dict[datetime, float] | None, done_week: str | None) -> date | None:
+def _allowed(days) -> tuple[int, ...]:
+    """The ticked weekdays (0=Monday) from the day switches, or from a former selection name."""
+    return DAY_SETS.get(days or DEFAULT_DAYS, DAY_SETS[DEFAULT_DAYS]) if isinstance(days, str) or days is None else tuple(days)
+
+
+def done_this_week(today: date, days, done_week: str | None, done_day: date | None = None) -> bool:
+    """Is this week done? Only when the car was full for a day that is still ticked. Without a day (stored by an older version)
+    the week alone counts, as before."""
+    if done_week != week_key(today):
+        return False
+    return done_day is None or done_day.weekday() in _allowed(days)
+
+
+def choose_day(today: date, days, available_kw: dict[datetime, float] | None, done_week: str | None,
+               done_day: date | None = None) -> date | None:
     """The day of this week for the full charge, or None (done this week, or no allowed day left this week, or no day ticked).
-    `days` = the ticked weekdays (0=Monday), or a former selection name."""
-    if done_week == week_key(today):
+    `days` = the ticked weekdays (0=Monday), or a former selection name; `done_day` = the day the full charge counted for."""
+    if done_this_week(today, days, done_week, done_day):
         return None
-    allowed = DAY_SETS.get(days or DEFAULT_DAYS, DAY_SETS[DEFAULT_DAYS]) if isinstance(days, str) or days is None else tuple(days)
+    allowed = _allowed(days)
     ahead = [today + timedelta(days=k) for k in range(7 - today.weekday()) if (today + timedelta(days=k)).weekday() in allowed]
     if not ahead:
         return None

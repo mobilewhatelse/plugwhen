@@ -119,7 +119,7 @@ class WeeklyDaySwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
         was_on = self.is_on
         self._set(True)
         if not was_on:   # ticked from off to on: "once more this week" opens the week again (a day that is on already does not)
-            self.vehicle.weekly_done = None
+            self.vehicle.weekly_done = self.vehicle.weekly_done_day = None
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 
@@ -177,6 +177,13 @@ class WeeklyFullSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
 
             from homeassistant.util import dt as dt_util
 
+            done_day = last.attributes.get("done_day")   # missing from older versions: then the week alone counts
+            if isinstance(done_day, str):
+                try:
+                    self.vehicle.weekly_done_day = _date.fromisoformat(done_day)
+                except ValueError:
+                    pass
+
             hold, day = dt_util.parse_datetime(str(last.attributes.get("hold_until") or "")), last.attributes.get("hold_day")
             if hold is not None and isinstance(day, str):
                 try:
@@ -195,14 +202,15 @@ class WeeklyFullSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
 
         from . import vollladen as vl
 
-        return {"done_week": v.weekly_done, "done": v.weekly_done == vl.week_key(dt_util.now().date()),
+        return {"done_week": v.weekly_done, "done_day": v.weekly_done_day.isoformat() if v.weekly_done_day else None,
+                "done": vl.done_this_week(dt_util.now().date(), v.weekly_days, v.weekly_done, v.weekly_done_day),
                 "day": v.weekly_day.isoformat() if v.weekly_day else None, "active": v.weekly_active,
                 "hold_until": v.weekly_hold.isoformat() if v.weekly_hold else None,
                 "hold_day": v.weekly_hold_day.isoformat() if v.weekly_hold_day else None}
 
     async def async_turn_on(self, **kwargs) -> None:
         self.vehicle.weekly_full = True
-        self.vehicle.weekly_done = None   # switched on by the user: a done week is open again
+        self.vehicle.weekly_done = self.vehicle.weekly_done_day = None   # switched on by the user: a done week is open again
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 
