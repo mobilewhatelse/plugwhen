@@ -74,7 +74,9 @@ von den erlaubten Tagen, die in dieser Woche noch kommen, den mit der meisten So
 diesen Tag enthält, gilt das höhere Ziel: zuerst mit Sonne, der Rest aus dem Netz, damit das Auto sicher voll wird. Wie immer verteilt
 der Plan den Netzanteil in die ruhigen Stunden vor der Abfahrt, so steht der Akku nicht lange voll. Ohne Abfahrt an dem Tag ist das Auto
 bis 20 Uhr voll. Einmal je Woche (Montag bis Sonntag): ist das Ziel erreicht, gilt bis zur nächsten Woche wieder das normale Ziel.
-Die Karte *Einstellungen* zeigt, für welchen Tag das Volladen geplant ist.
+Ändern sich nach einer Vollladung die Tage, öffnet das die Woche erneut, wenn ein Tag dazu angehakt oder der Tag der Vollladung
+abgewählt wird (ab 0.10.2); eine schon vor dem Update auf 0.10.2 als erledigt gespeicherte Woche zählt weiter als erledigt, den
+Schalter aus- und wieder einschalten öffnet sie. Die Karte *Einstellungen* zeigt, für welchen Tag das Volladen geplant ist.
 
 **Sicherheitsprüfung vor jeder Abfahrt (ab 0.9.2).** Ab drei Stunden vor jeder Abfahrt prüft Plugwhen jeden Tag, ob das Auto das
 zugesagte Ziel noch erreicht. Ist das geplante Ziel gesunken, lädt die Wallbox nicht, obwohl sie laut Plan laden sollte, oder wird die

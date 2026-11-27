@@ -68,7 +68,9 @@ of charge stays right). Per car there is the switch *Once a week full* (default 
 allowed day still ahead this week with the most sun, without solar the first one. A plan that includes that day gets the higher
 target: sun first, the rest from the grid, so that the car really gets full. As always the plan puts the grid part into the quiet
 hours before the departure, so the battery does not sit full for long. Without a departure that day the car is full by 8 pm.
-Once per week (Monday to Sunday): when the target is reached the normal target counts again until next week. The card
+Once per week (Monday to Sunday): when the target is reached the normal target counts again until next week.
+A change of the days after a full charge opens the week again when a day is ticked in addition or the day of the full charge is
+unticked (from 0.10.2); a week stored as done before the update to 0.10.2 stays done, switching the switch off and on opens it. The card
 *Settings* shows for which day the full charge is planned.
 
 **Safety check before every departure (from 0.9.2).** From three hours before every departure Plugwhen checks every day whether
