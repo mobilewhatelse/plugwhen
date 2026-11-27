@@ -244,6 +244,27 @@ class ChargeLogTests(unittest.TestCase):
         charge(log, at(21, 10, 0), 30, 4.0, None, None, info=lambda: calls.append(1) or {"mode": "direct"})
         self.assertEqual(calls, [1])
 
+    def test_finish_with_a_broken_start_drops_the_charge(self):
+        # review 27.11.2026: a running charge whose start is no time made finish() fail with a TypeError
+        for s in ("kaputt", None, 5):
+            log = lp.ChargeLog()
+            log.open = {"s": s, "la": "2026-11-21T11:00:00+01:00", "e0": 10.0, "e1": 20.0, "mx": 6.0, "int": {}}
+            self.assertIsNone(log.finish(), s)
+            self.assertEqual(log.rows, [])
+            self.assertIsNone(log.open)
+        log = lp.ChargeLog()
+        log.open = {"la": "2026-11-21T11:00:00+01:00", "e0": 10.0, "e1": 20.0}   # no start at all
+        self.assertIsNone(log.finish())
+
+    def test_finish_with_a_broken_end_ends_at_the_start(self):
+        for la in ("kaputt", None, "2026-11-21T11:00:00"):   # the last one without a time zone: cannot be compared
+            log = lp.ChargeLog()
+            log.open = {"s": "2026-11-21T10:00:00+01:00", "la": la, "e0": 10.0, "e1": 16.0, "mx": 6.0, "int": {}}
+            r = log.finish()
+            self.assertIsNotNone(r, la)
+            self.assertEqual(r["e"], r["s"])
+            self.assertEqual(r["kwh"], 6.0)
+
     def test_a_broken_store_starts_empty(self):
         for data in (None, [], {"rows": "x"}, {"rows": [{"s": "kaputt"}, 5], "open": {"s": None}}):
             log = lp.ChargeLog(data)
