@@ -269,6 +269,123 @@ class WeeklyReopenTests(unittest.TestCase):
         self.assertIsNone(s.vehicle.weekly_done)
 
 
+class DoneOnAnAllowedDayCoordinatorTests(unittest.TestCase):
+    """Live 27.11.2026 (Friday, 'Mercedes'): 'once a week full' on, target 100 %, only Sa and So ticked. weekly_day empty,
+    weekly_active False, the week preview showed Sa/So without charging. The week counted as done from a full charge on
+    Tuesday 24.11., a day that was ticked then and unticked later (unticking keeps 'done'). Decision of the user: the full charge
+    on the chosen weekend is planned even when the car was full once this week already; the ticked days count."""
+
+    TUE_MORNING = datetime(2026, 11, 24, 6, 0, tzinfo=TZ)
+    FRI = datetime(2026, 11, 27, 18, 0, tzinfo=TZ)
+    NEXT_MON = datetime(2026, 11, 30, 7, 0, tzinfo=TZ)
+
+    @staticmethod
+    def untick(v: co.Vehicle, weekday: int) -> None:
+        import asyncio
+
+        from custom_components.plugwhen import switch as sw
+
+        class Plug:
+            async def async_recompute(self, vehicle):
+                pass
+
+        s = sw.WeeklyDaySwitch.__new__(sw.WeeklyDaySwitch)
+        s.vehicle, s.plug, s.weekday = v, Plug(), weekday
+        s.async_write_ha_state = lambda: None
+        asyncio.run(s.async_turn_off())
+
+    def full_on_tuesday(self) -> co.Vehicle:
+        v = car(50.0, departure=self.TUE_MORNING + timedelta(hours=1, minutes=30))
+        v.weekly_days = frozenset({1, 5, 6})   # Tuesday ticked then: chosen (first allowed day, no sun)
+        bare()._weekly_full(v, self.TUE_MORNING, None)
+        self.assertEqual(v.weekly_day, self.TUE_MORNING.date())
+        self.assertTrue(v.weekly_active)
+        v.soc = 100.0
+        fresh_need(v)
+        bare()._weekly_full(v, self.TUE_MORNING + timedelta(hours=1), None)
+        self.assertEqual(v.weekly_done, "2026-W48")   # full on Tuesday: done for the week 23. to 29.11.
+        return v
+
+    def test_live_case_weekend_planned_after_a_full_tuesday(self):
+        v = self.full_on_tuesday()
+        self.untick(v, 1)   # Tuesday unticked: only Sa and So left (as live)
+        self.assertEqual(v.weekly_days, frozenset({5, 6}))
+        v.soc, v.departure, v.departure_source, v.trips, v.consumption = 69.0, self.NEXT_MON, "entity", [], 0.2
+        fresh_need(v)
+        bare()._weekly_full(v, self.FRI, None)
+        self.assertEqual(v.weekly_day, self.FRI.date() + timedelta(days=1))   # Saturday 28.11.
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.need.target_soc, 100.0)
+        self.assertEqual(v.need.source, "weekly_full")
+        mon = [t for t in bare()._trips(v, self.FRI, 60.0) if t.departure == self.NEXT_MON]   # the week preview
+        self.assertEqual(len(mon), 1)
+        self.assertAlmostEqual(mon[0].km_target, 300.0)
+
+    def test_full_on_the_weekend_then_done_until_next_week(self):
+        v = self.full_on_tuesday()
+        self.untick(v, 1)
+        v.departure = self.NEXT_MON
+        sat = self.FRI + timedelta(hours=16)
+        v.soc = 99.5
+        fresh_need(v)
+        bare()._weekly_full(v, sat, None)
+        self.assertEqual(v.weekly_done, "2026-W48")
+        self.assertEqual(v.weekly_done_day, sat.date())
+        fresh_need(v)
+        bare()._weekly_full(v, sat + timedelta(days=1), None)   # Sunday: not again this week (unchanged behaviour)
+        self.assertIsNone(v.weekly_day)
+        self.assertEqual(v.need.target_soc, 45.0)
+
+    def test_a_full_tuesday_still_ticked_stays_done(self):
+        v = self.full_on_tuesday()   # Tuesday stays ticked: the week is done as before
+        v.departure = self.NEXT_MON
+        fresh_need(v)
+        bare()._weekly_full(v, self.FRI, None)
+        self.assertIsNone(v.weekly_day)
+        self.assertEqual(v.need.target_soc, 45.0)
+
+    def test_unticking_another_day_after_a_full_saturday_keeps_it_done(self):
+        v = car(99.5, departure=self.NEXT_MON)
+        v.weekly_days = frozenset({4, 5, 6})
+        sat = self.FRI + timedelta(hours=16)
+        bare()._weekly_full(v, sat, None)
+        self.assertEqual(v.weekly_done_day, sat.date())
+        self.untick(v, 4)   # Friday unticked on Saturday evening: Saturday is still ticked, done stays
+        fresh_need(v)
+        bare()._weekly_full(v, sat + timedelta(days=1), None)
+        self.assertIsNone(v.weekly_day)
+
+    def test_the_day_of_the_full_charge_survives_a_restart(self):
+        import asyncio
+        from unittest import mock
+
+        from homeassistant.core import State
+
+        from custom_components.plugwhen import switch as sw
+        from custom_components.plugwhen.entity import PlugwhenEntity
+
+        v = self.full_on_tuesday()
+        s = sw.WeeklyFullSwitch.__new__(sw.WeeklyFullSwitch)
+        s.vehicle = v
+        attrs = s.extra_state_attributes
+        self.assertEqual(attrs["done_day"], "2026-11-24")
+        fresh = car(50.0)
+        s2 = sw.WeeklyFullSwitch.__new__(sw.WeeklyFullSwitch)
+        s2.vehicle = fresh
+
+        async def last():
+            return State("switch.x", "on", attrs)
+
+        async def nothing(self):
+            return None
+
+        s2.async_get_last_state = last
+        with mock.patch.object(PlugwhenEntity, "async_added_to_hass", nothing):
+            asyncio.run(s2.async_added_to_hass())
+        self.assertEqual(fresh.weekly_done, "2026-W48")
+        self.assertEqual(fresh.weekly_done_day, self.TUE_MORNING.date())
+
+
 SUN_EVENING = datetime(2026, 11, 22, 18, 50, tzinfo=TZ)
 AFTER_MIDNIGHT = datetime(2026, 11, 23, 0, 2, tzinfo=TZ)
 
