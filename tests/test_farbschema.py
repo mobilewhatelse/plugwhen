@@ -321,6 +321,20 @@ class SensorTests(unittest.TestCase):
                 plug.entry.options = opts
                 self.assertEqual({k: s.extra_state_attributes[k] for k in keys}, default, (name, opts))
 
+    def test_switch_ready_of_a_next_trip_wallbox(self):
+        """0.10.2: the sensor 'Bereit zum Schalten' gives the checks of a next-trip wallbox as they come and draws them."""
+        plug = FakePlug()
+        plug.switch_ready = lambda v, now: {"ready": False, "checks": tt.MoreChartTests.TRIP, "estimate": "2026-11-13"}
+        plug.wallbox_control = lambda v: {"variant": "trip", "mode": "select.wb"}
+        s = _sensor("SwitchReadySensor", plug)
+        a = s.extra_state_attributes
+        self.assertEqual(s.native_value, "learning")
+        self.assertEqual([c["key"] for c in a["checks"]], ["trips", "departures", "departure_target"])
+        self.assertEqual((a["wallbox_control"], a["estimate"]), ("trip", "2026-11-13"))
+        self.assertIn("Ziel zur Abfahrt erreicht", a["chart"])
+        self.assertIn("6 von 7 Abfahrten", a["chart_alt"])
+        self.assertNotIn("Tage mit Vergleich", a["chart"] + a["chart_alt"])
+
     def test_every_sensor_with_a_graphic_draws_in_the_scheme(self):
         """Every sensor class with a chart attribute sets the scheme (source check: the plan and readiness sensors need much more
         state than a stand-in gives)."""

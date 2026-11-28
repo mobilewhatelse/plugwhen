@@ -66,6 +66,7 @@ T = {
         ck_title="Bis Plugwhen selbst schalten darf", ck_trips="Fahrten gelernt", ck_compare="Tage mit Vergleich",
         ck_agree="Gleich entschieden", ck_solar="Sonnenprognose", ck_of="{v} von {n}", ck_pct="{v} % · ab {n} %",
         ck_ok="erfüllt", ck_open="offen",
+        ck_departures="Abfahrten gemessen", ck_dep_target="Ziel zur Abfahrt erreicht", ck_deps="{v} von {n} Abfahrten",
         ss_title="Wie viel Sonne ins Auto ging", ss_last="Letzte Ladung", ss_week="7 Tage", ss_month="30 Tage",
         ss_row="{p} % Sonne", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, davon {p} % Sonne",
         nx_ready="Bereit für {d}", nx_to="Bis {d} auf {p} %", nx_charge="{w} laden nötig – für {d}", nx_sun="{w} mit Sonne vorladen",
@@ -114,6 +115,7 @@ T = {
         ck_title="Before Plugwhen may switch itself", ck_trips="trips learned", ck_compare="days compared",
         ck_agree="decided the same", ck_solar="solar forecast", ck_of="{v} of {n}", ck_pct="{v} % · min. {n} %",
         ck_ok="done", ck_open="open",
+        ck_departures="departures measured", ck_dep_target="target reached at departure", ck_deps="{v} of {n} departures",
         ss_title="How much sun went into the car", ss_last="last charge", ss_week="7 days", ss_month="30 days",
         ss_row="{p} % sun", ss_kwh="{k} kWh", ss_alt="{label}: {k} kWh, {p} % of it sun",
         nx_ready="Ready for {d}", nx_to="{p} % by {d}", nx_charge="Charging needed {w} – for {d}", nx_sun="Charge ahead with the sun {w}",
@@ -676,23 +678,36 @@ def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consump
 # ---------- more graphics for the other cards (instead of tables and lists of numbers) ----------
 
 def chart_checks(checks: list[dict[str, Any]] | None, lang: str | None = None) -> tuple[str, str]:
-    """Ready to switch: one progress bar per check (value towards what is needed), done with a check mark and the OK colour."""
+    """Ready to switch: one progress bar per check (value towards what is needed), done with a check mark and the OK colour.
+    A next-trip wallbox (0.10.2) has "departures measured" and "target reached at departure" instead of the comparison with the
+    wallbox; the share of the departures shows only from `min` departures on, before that "n of 7 departures"."""
     t = _t(lang)
-    rows = [c for c in checks or [] if isinstance(c, dict) and c.get("key") in ("trips", "compare_days", "agree", "solar")]
+    names = {"trips": t["ck_trips"], "compare_days": t["ck_compare"], "agree": t["ck_agree"], "departures": t["ck_departures"],
+             "departure_target": t["ck_dep_target"], "solar": t["ck_solar"]}
+    rows = [c for c in checks or [] if isinstance(c, dict) and c.get("key") in names]
     if not rows:
         return "", ""
-    names = {"trips": t["ck_trips"], "compare_days": t["ck_compare"], "agree": t["ck_agree"], "solar": t["ck_solar"]}
     body = [ui.text(4, 22, ui.fit(t["ck_title"], ui.S_TITEL, W - 8), weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK)]
     alts, y = [], 44.0
     for c in rows:
         v, need, ok = _f(c, "value"), _f(c, "need"), bool(c.get("ok"))
         pct = c["key"] == "agree"
+        fmt = t["ck_pct"] if pct else t["ck_of"]
+        if c["key"] == "departure_target":
+            count, least = _f(c, "count") or 0.0, _f(c, "min") or 7.0
+            if count < least:   # too few departures: how many of the needed ones, the bar towards them
+                v, need, fmt = count, least, t["ck_deps"]
+            else:
+                pct, fmt = True, t["ck_pct"]
         maximum = 100.0 if pct else max(need or 0.0, v or 0.0, 1.0)
         label = names[c["key"]]
-        value = (t["ck_pct"] if pct else t["ck_of"]).format(v=_pct(v) if v is not None else "–", n=_pct(need) if need is not None else "–")
+        value = fmt.format(v=_pct(v) if v is not None else "–", n=_pct(need) if need is not None else "–")
         colour = ui.OK if ok else ui.AKZENT
         # line 1: the name and the value; line 2: the bar (the target marker needs room above it)
-        body.append(ui.text(4, y + 14, ui.fit(label, ui.S_TEXT + 1, 200), size=ui.S_TEXT + 1, weight="700", fill=ui.TEXT_STARK))
+        # a short value leaves the name more room; a long name gets one px less before it is cut (0.10.2, never below 13 px)
+        room = max(200.0, W - 48 - ui.breite_von(value, ui.S_TEXT))
+        size = ui.S_TEXT + 1 if ui.breite_von(label, ui.S_TEXT + 1) <= room else ui.S_TEXT
+        body.append(ui.text(4, y + 14, ui.fit(label, size, room), size=size, weight="700", fill=ui.TEXT_STARK))
         body.append(ui.text(W - 32, y + 14, ui.fit(value, ui.S_TEXT, W - 240), "end", size=ui.S_TEXT))
         body.append(ui.fortschritt(4, y + 30, W - 40, [(v or 0.0, colour)], need if (need and not ok) else None, maximum, h=14))
         if ok:

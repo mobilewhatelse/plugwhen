@@ -282,6 +282,74 @@ class PlanProposalTests(unittest.TestCase):
             self.assertIn("'wallbox_decides'", text)   # only shown for such a wallbox (attribute of the plan sensor)
 
 
+class ReadyCardTests(unittest.TestCase):
+    """The card "Ready to switch?" (0.10.2): for a next-trip wallbox the departures instead of the comparison with the wallbox."""
+
+    TRIP = [{"key": "trips", "ok": True, "value": 6, "need": 6}, {"key": "departures", "ok": False, "value": 6, "need": 7},
+            {"key": "departure_target", "ok": False, "value": 100, "need": 80, "count": 6, "min": 7, "reached": 6}]
+    MODE = [{"key": "trips", "ok": True, "value": 6, "need": 6}, {"key": "compare_days", "ok": True, "value": 9, "need": 7},
+            {"key": "agree", "ok": False, "value": 70, "need": 80}]
+
+    @staticmethod
+    def _card(lang):
+        views = build_views([{"name": "Car", "ids": ids("car")}], lang)
+        return [c["content"] for v in views for s in v.get("sections", []) for c in s.get("cards", [])
+                if c.get("type") == "markdown" and "a.checks" in c.get("content", "")][0]
+
+    def _render(self, lang, attrs, state="learning"):
+        """Like Home Assistant: a missing check is an undefined (falsy) value, not an error; everything else as in WeekPreviewTests."""
+        import jinja2
+        from datetime import datetime
+
+        ent = type("E", (), {"attributes": attrs, "state": state})()
+
+        class States:
+            def __call__(self, eid):
+                return state
+
+            def __getattr__(self, domain):
+                return type("D", (), {"__getattr__": lambda self, name: ent})()
+
+        env = jinja2.Environment(undefined=jinja2.Undefined)
+        env.filters.update(as_datetime=datetime.fromisoformat, as_local=lambda v: v)
+        return env.from_string(self._card(lang)).render(states=States(), state_attr=lambda e, a: None)
+
+    def test_trip_lines_without_chart(self):
+        for lang, words in (("de", ("⏳ Abfahrten gemessen: 6 / 7 Abfahrten", "⏳ Ziel zur Abfahrt erreicht: 6 von 7 Abfahrten",
+                                    "voraussichtlich ab **11.11.**")),
+                            ("en", ("⏳ Departures measured: 6 / 7 departures", "⏳ Target reached at departure: 6 of 7 departures"))):
+            text = self._render(lang, {"checks": self.TRIP, "wallbox_control": "trip", "estimate": "2026-11-11"})
+            for w in words:
+                self.assertIn(w, text)
+            self.assertNotIn("Tage mit Vergleich", text)
+            self.assertNotIn("None", text)
+
+    def test_trip_share_and_too_often_missed(self):
+        checks = [self.TRIP[0], {"key": "departures", "ok": True, "value": 12, "need": 7},
+                  {"key": "departure_target", "ok": False, "value": 75, "need": 80, "count": 12, "min": 7, "reached": 9}]
+        text = self._render("de", {"checks": checks, "wallbox_control": "trip", "estimate": None})
+        self.assertIn("⏳ Ziel zur Abfahrt erreicht: 75 % · ab 80 %", text)
+        self.assertIn("zur Abfahrt noch zu oft nicht so voll wie geplant", text)
+        self.assertNotIn("Entscheidungen passen", text)
+
+    def test_trip_ready_text(self):
+        checks = [self.TRIP[0], {"key": "departures", "ok": True, "value": 7, "need": 7},
+                  {"key": "departure_target", "ok": True, "value": 85, "need": 80, "count": 7, "min": 7, "reached": 6}]
+        for lang, word in (("de", "oft genug so voll wie geplant"), ("en", "as full as planned often enough")):
+            text = self._render(lang, {"checks": checks, "wallbox_control": "trip", "chart": "<svg/>"}, "ready")
+            self.assertIn(word, text)
+            self.assertNotIn("Ziel zur Abfahrt erreicht:", text)   # the chart shows the lines
+
+    def test_other_wallboxes_as_before(self):
+        text = self._render("de", {"checks": self.MODE, "wallbox_control": "mode", "estimate": None})
+        self.assertIn("✅ Tage mit Vergleich (Lernmodus): 9 / 7 Tage", text)
+        self.assertIn("⏳ Gleich entschieden: 70 / 80 %", text)
+        self.assertIn("Die Entscheidungen passen noch nicht gut genug", text)
+        ready = self._render("de", {"checks": self.MODE, "wallbox_control": "mode"}, "ready")
+        self.assertIn("Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit", ready)
+        self.assertNotIn("Abfahrten", text + ready)
+
+
 class WeekPreviewTests(unittest.TestCase):
     """The text next to the look-ahead chart (0.10.2: the week preview table is gone, its columns are chips in the week chart)."""
 

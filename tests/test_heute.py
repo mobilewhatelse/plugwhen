@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -296,6 +297,34 @@ class MoreChartTests(unittest.TestCase):
                 self.assertIn(w, alt)
             self.assertEqual(alt.count(";"), 3)          # four checks, the unknown one is left out
             self.assertIn("✓", svg)                      # done is not told by colour alone
+
+    TRIP = [{"key": "trips", "value": 6, "need": 6, "ok": True}, {"key": "departures", "value": 6, "need": 7, "ok": False},
+            {"key": "departure_target", "value": 100, "need": 80, "ok": False, "count": 6, "min": 7, "reached": 6}]
+
+    def test_checks_of_a_next_trip_wallbox(self):
+        """0.10.2: "departures measured" and "target reached at departure" instead of the comparison with the wallbox."""
+        for lang, words in (("de", ("Abfahrten gemessen 6 von 7 (offen)", "Ziel zur Abfahrt erreicht 6 von 7 Abfahrten (offen)")),
+                            ("en", ("departures measured 6 of 7 (open)", "target reached at departure 6 of 7 departures (open)"))):
+            svg, alt = heute.chart_checks(self.TRIP, lang)
+            self._ok(svg)
+            self.assertNotIn("None", svg + alt)
+            for w in words:
+                self.assertIn(w, alt)
+            self.assertNotIn("Vergleich", alt)
+            self.assertEqual(alt.count(";"), 2)
+            self.assertNotIn("100 %", svg)                 # too few departures: the share is not shown yet
+            for size in re.findall(r"font-size='(\d+)'", svg):
+                self.assertGreaterEqual(int(size), 13)    # the 13 px rule
+        enough = [self.TRIP[0], {"key": "departures", "value": 12, "need": 7, "ok": True},
+                  {"key": "departure_target", "value": 83, "need": 80, "ok": True, "count": 12, "min": 7, "reached": 10}]
+        svg, alt = heute.chart_checks(enough, "de")
+        self.assertIn("Ziel zur Abfahrt erreicht 83 % · ab 80 % (erfüllt)", alt)
+        self.assertIn("Abfahrten gemessen 12 von 7 (erfüllt)", alt)
+        self.assertEqual(svg.count("✓"), 3)                # done is not told by colour alone
+        self.assertIn("83 % · min. 80 % (done)", heute.chart_checks(enough, "en")[1])
+        svg, alt = heute.chart_checks([{"key": "departure_target"}], "de")   # an incomplete check: no error, no "None"
+        self._ok(svg)
+        self.assertIn("0 von 7 Abfahrten", alt)
 
     def test_checks_without_data(self):
         for x in (None, [], [{"key": "other"}], ["x"]):

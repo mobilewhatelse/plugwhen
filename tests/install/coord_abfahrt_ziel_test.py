@@ -127,6 +127,26 @@ class SwitchReadyTests(unittest.TestCase):
         self.assertFalse(r["ready"])
         self.assertIsNotNone(r["estimate"])
 
+    def test_the_message_says_what_was_measured(self):
+        import asyncio
+
+        for variant, store, word in (("trip", self._store(7, 7), "zur Abfahrt oft genug so voll wie geplant"),
+                                     ("mode", None, "gleich entschieden wie die Wirklichkeit")):
+            p, v = plugwhen(variant, store=store), car(40.0, True)
+            v.cfg[co.V_NOTIFY] = "notify.handy"
+            p._sent, p.hass = {}, SimpleNamespace(config=SimpleNamespace(language="de"))
+            got = []
+
+            async def deliver(v, services, title, message, key):
+                got.append(message)
+                return True
+            p._deliver = deliver
+            if variant == "mode":
+                p.switch_ready = lambda v, now: {"ready": True}
+            asyncio.run(p._send_switch_ready(v, EVENING))
+            self.assertEqual(len(got), 1, variant)
+            self.assertIn(word, got[0])
+
     def test_other_wallboxes_unchanged(self):
         for variant in ("mode", "buttons", None):
             p, v = plugwhen(variant, store=self._store(10, 10)), car(40.0, True)

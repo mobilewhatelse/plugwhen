@@ -123,6 +123,9 @@ TEXT = {
         rd_ready="Bereit: Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit. Ohne evcc kann jetzt die Betriebsart „Direkt“ (Plugwhen schaltet die Wallbox) gewählt werden.",
         rd_wait="Noch nicht bereit. Bis dahin plant und warnt Plugwhen, und in der Betriebsart „Über evcc“ lädt evcc nach dem Plan.",
         rd_low="Die Entscheidungen passen noch nicht gut genug zur Wirklichkeit (Einstellungen, Bringt das Lernen etwas?).",
+        rd_dep="Abfahrten gemessen", rd_deps="Abfahrten", rd_dep_target="Ziel zur Abfahrt erreicht", rd_of="von", rd_from="ab",
+        rd_ready_trip="Bereit: Das Auto war zur Abfahrt oft genug so voll wie geplant. Ohne evcc kann jetzt die Betriebsart „Direkt“ (Plugwhen schaltet die Wallbox) gewählt werden.",
+        rd_low_trip="Das Auto war zur Abfahrt noch zu oft nicht so voll wie geplant (Ziel minus 3 Prozentpunkte).",
         rd_wb="Wallbox-Steuerung erkannt", rd_wb_trip="Abfahrtsmodus der Wallbox (Zeit und Energie, Sonne bleibt zuerst)",
         rd_wb_mode="Moduswechsel (Netz in den geplanten Fenstern, sonst Sonnenmodus)", rd_wb_buttons="Start und Stopp in den geplanten Fenstern",
         rd_wb_none="keine (die Wallbox braucht einen Lademodus oder Start/Stopp in Home Assistant)",
@@ -250,6 +253,9 @@ TEXT = {
         rd_ready="Ready: Plugwhen decided like reality often enough. Without evcc the mode \u201cdirect\u201d (Plugwhen switches the wallbox) can be chosen now.",
         rd_wait="Not ready yet. Until then Plugwhen plans and warns, and in the mode \u201cvia evcc\u201d evcc charges by the plan.",
         rd_low="The decisions do not match reality well enough yet (Settings, Does learning help?).",
+        rd_dep="Departures measured", rd_deps="departures", rd_dep_target="Target reached at departure", rd_of="of", rd_from="min.",
+        rd_ready_trip="Ready: the car was as full as planned often enough at departure. Without evcc the mode “direct” (Plugwhen switches the wallbox) can be chosen now.",
+        rd_low_trip="The car still left too often less full than planned (target minus 3 percentage points).",
         rd_wb="Wallbox control found", rd_wb_trip="the next-trip mode of the wallbox (time and energy, the sun stays first)",
         rd_wb_mode="mode change (grid in the planned windows, else the sun mode)", rd_wb_buttons="start and stop in the planned windows",
         rd_wb_none="none (the wallbox needs a charging mode or start/stop in Home Assistant)",
@@ -446,14 +452,22 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{{ row(checks, 'trips', '" + t["rd_trips"] + "', '" + t["rd_wd"] + "') }}"
         "{{ row(checks, 'compare_days', '" + t["rd_cmp"] + "', '" + t["rd_days"] + "') }}"
         "{{ row(checks, 'agree', '" + t["rd_agree"] + "', '%') }}"
+        # 0.10.2, a next-trip wallbox (trip): the departures instead of the comparison with the wallbox
+        "{{ row(checks, 'departures', '" + t["rd_dep"] + "', '" + t["rd_deps"] + "') }}"
+        "{% set x = checks | selectattr('key', 'eq', 'departure_target') | list | first %}{% if x %}"
+        "{{ '✅' if x.ok else '⏳' }} " + t["rd_dep_target"] + ": {% if (x.count or 0) < (x.min or 7) %}{{ x.count or 0 }} "
+        + t["rd_of"] + " {{ x.min or 7 }} " + t["rd_deps"] + "{% else %}{{ x.value }} % · " + t["rd_from"] + " {{ x.need }} %{% endif %}\n\n"
+        "{% endif %}"
         "{{ row(checks, 'solar', '" + t["rd_solar"] + "', '" + t["rd_days"] + "') }}{% endif %}"
         "**" + t["rd_wb"] + ":** {{ {'trip': '" + t["rd_wb_trip"] + "', 'mode': '" + t["rd_wb_mode"] + "', 'buttons': '"
         + t["rd_wb_buttons"] + "'}.get(a.wallbox_control, '" + t["rd_wb_none"] + "') }}\n\n"
         + ("_" + t["rd_evcc_note"] + "_\n\n" if evcc else "")
-        + "{% set cd = checks | selectattr('key', 'eq', 'compare_days') | list | first %}"
-        "{% if states('" + ids["switch_ready"] + "') == 'ready' %}" + t["rd_ready"] + "{% else %}" + t["rd_wait"]
+        + "{% set cd = checks | selectattr('key', 'in', ['compare_days', 'departures']) | list | first %}"
+        "{% set trip = a.wallbox_control == 'trip' %}"
+        "{% if states('" + ids["switch_ready"] + "') == 'ready' %}{{ '" + t["rd_ready_trip"] + "' if trip else '" + t["rd_ready"]
+        + "' }}{% else %}" + t["rd_wait"]
         + "{% if a.estimate %} " + t["rd_est"] + " **{{ (a.estimate | as_datetime).strftime('%d.%m.') }}**.{% elif cd and cd.ok %} "
-        + t["rd_low"] + "{% endif %}{% endif %}"
+        + "{{ '" + t["rd_low_trip"] + "' if trip else '" + t["rd_low"] + "' }}{% endif %}{% endif %}"
     )
     # the power a next-trip wallbox plans with and its expected start (charge_plan.wallbox_start, only shown, 0.10.2)
     wb_note = (

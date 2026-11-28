@@ -496,7 +496,8 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
 
 class SwitchReadySensor(PlugwhenEntity, SensorEntity):
     """Ready to switch? `ready` once the learn mode has shown that the decisions match reality (then the mode 'direct' can be
-    offered), else `learning`. Attributes: the checklist and a rough date."""
+    offered), else `learning`. Attributes: the checklist and a rough date. For a next-trip wallbox (trip, 0.10.2) the checklist has
+    `departures` and `departure_target` (target reached at departure) instead of `compare_days` and `agree`."""
 
     _unrecorded_attributes = frozenset({"chart", "chart_alt"})
     _attr_device_class = SensorDeviceClass.ENUM

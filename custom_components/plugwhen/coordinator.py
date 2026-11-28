@@ -2592,7 +2592,8 @@ class Plugwhen:
 
     def switch_ready(self, v: Vehicle, now: datetime) -> dict[str, Any]:
         """Checklist: may Plugwhen switch the wallbox itself (mode 'direct', later)? Learned trips, days with a comparison in learn
-        mode, agreement, and with a solar plant the checked solar forecast."""
+        mode, agreement, and with a solar plant the checked solar forecast. A wallbox with its own next-trip mode (trip, 0.10.2):
+        departures measured and target reached at departure (the local day log) instead of the comparison and the agreement."""
         weekdays = []
         for wd in range(7):
             p = v.model.plan(wd)
@@ -2614,8 +2615,12 @@ class Plugwhen:
             return
         de = (self.hass.config.language or "").lower().startswith("de")
         title = f"Plugwhen · {v.name}"
-        msg = ("Der Lernmodus ist durch: Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit. Ohne evcc kann jetzt die Betriebsart „Direkt“ gewählt werden."
-               if de else "The learn mode is through: Plugwhen decided like reality often enough. Without evcc the mode “direct” can be chosen now.")
+        if self.wallbox_control(v).get("variant") == "trip":   # 0.10.2: measured at the departures, not at the wallbox's decisions
+            msg = ("Der Lernmodus ist durch: Das Auto war zur Abfahrt oft genug so voll wie geplant. Ohne evcc kann jetzt die Betriebsart „Direkt“ gewählt werden."
+                   if de else "The learn mode is through: the car was as full as planned often enough at departure. Without evcc the mode “direct” can be chosen now.")
+        else:
+            msg = ("Der Lernmodus ist durch: Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit. Ohne evcc kann jetzt die Betriebsart „Direkt“ gewählt werden."
+                   if de else "The learn mode is through: Plugwhen decided like reality often enough. Without evcc the mode “direct” can be chosen now.")
         await self._deliver(v, services, title, msg, key)
 
     async def _deliver(self, v: Vehicle, services: list[str], title: str, message: str, key: str) -> bool:
