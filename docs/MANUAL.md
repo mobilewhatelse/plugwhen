@@ -280,6 +280,16 @@ every weekday the car is used (at least 3 examples), **7 days with a comparison*
 **at least 80 % decided like reality** and, with a solar plant, **5 days of checked solar forecast**. With an approximate date. When all
 is met, a message comes once. Until then Plugwhen plans and warns, and in the mode *Via evcc* evcc charges according to the plan.
 
+**A wallbox with its own next-trip mode** (Wattpilot *Next Trip*, shown as *the next-trip mode of the wallbox*; since 0.10.2): the
+wallbox decides itself when it charges, so comparing Plugwhen's decision with its charging would measure the wallbox, not the plan.
+Instead of *Days with a comparison* and *Decided the same* the checklist has **Departures measured** (at least 7 in the last 30 days) and
+**Target reached at departure**: at least 80 % of these departures left with the planned target minus 3 percentage points or more.
+While there are fewer than 7 the card shows "6 of 7 departures", then the share ("83 % · min. 80 %"). A departure is the first unplugging
+after 03:00 of a day, with the state of charge read then and the target the plan charged to for it. A departure without a planned charge
+(the car was full enough) or without a state of charge does not count; nothing is estimated. The values are kept in the local log only
+(never sent); departures before 0.10.2 are not rebuilt, the count starts with the update. The expected date counts one departure per
+weekday the car is driven.
+
 ## Mode "Direct": Plugwhen controls the wallbox
 
 Offered only when *Ready to switch?* is green **and** the wallbox can be controlled. Plugwhen finds out from the device of the wallbox

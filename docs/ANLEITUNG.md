@@ -137,6 +137,16 @@ geladen oder pausiert würde), **mindestens 80 % gleich entschieden** wie die Wi
 Sonnenprognose**. Dazu ein ungefähres Datum. Ist alles erfüllt, kommt einmal eine Nachricht. Bis dahin plant und warnt Plugwhen, und in
 der Betriebsart „Über evcc“ lädt evcc nach dem Plan.
 
+**Wallbox mit eigenem Abfahrtsmodus** (Wattpilot *Next Trip*, angezeigt als „Abfahrtsmodus der Wallbox“; seit 0.10.2): Die Wallbox
+entscheidet selbst, wann sie lädt. Ein Vergleich von Plugwhens Entscheidung mit ihrem Laden würde die Wallbox messen, nicht den Plan.
+Statt „Tage mit Vergleich“ und „Gleich entschieden“ stehen deshalb in der Checkliste **Abfahrten gemessen** (mindestens 7 in den
+letzten 30 Tagen) und **Ziel zur Abfahrt erreicht**: Mindestens 80 % dieser Abfahrten fuhren mit dem geplanten Ziel minus
+3 Prozentpunkte oder mehr los. Solange es weniger als 7 sind, zeigt die Karte „6 von 7 Abfahrten“, danach den Anteil („83 % · ab 80 %“).
+Als Abfahrt zählt das erste Abstecken nach 03:00 eines Tages, mit dem dann gelesenen Ladestand und dem Ziel, auf das der Plan dafür lud.
+Eine Abfahrt ohne geplantes Laden (das Auto war voll genug) oder ohne Ladestand zählt nicht; geschätzt wird nichts. Die Werte stehen nur im
+lokalen Protokoll (nie gesendet); Abfahrten vor 0.10.2 werden nicht nachgebaut, die Zählung beginnt mit dem Update. Das voraussichtliche
+Datum rechnet mit einer Abfahrt je Wochentag, an dem du fährst.
+
 ## Betriebsart „Direkt“: Plugwhen steuert die Wallbox
 
 Erst wählbar, wenn „Bereit zum Schalten?“ grün ist **und** sich die Wallbox steuern lässt. Plugwhen findet am Gerät der Wallbox selbst
