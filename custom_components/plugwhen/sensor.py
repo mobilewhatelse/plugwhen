@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfLength
@@ -12,6 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import PlugwhenEntry
+from . import ui_bausteine as ui
 from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_windows)
 from .evcc_plan import evcc_plan
@@ -19,8 +21,21 @@ from .heute import chart_checks, chart_next, chart_sun_share, today_view
 from .messages import ahead_text, evening_text
 from .notice import covered_by_plan, tip_ahead
 from .sources import data_sources
-from .const import LEARNING_STATES, PLAN_STATES, POTENTIAL_STATES, READINESS_STATES, WOULD_STATES
+from .const import CHART_SCHEME_DEFAULT, O_CHART_SCHEME, LEARNING_STATES, PLAN_STATES, POTENTIAL_STATES, READINESS_STATES, WOULD_STATES
 from .entity import PlugwhenEntity
+
+
+def _im_farbschema(fn: Callable[[Any], dict[str, Any]]) -> Callable[[Any], dict[str, Any]]:
+    """The graphics of the attributes are drawn in the scheme of the option "Colour scheme of the graphics" of the Plugwhen
+    entry, only while drawing (afterwards the default is back). The charts are drawn anew with every state, so no cache keeps
+    a graphic of another scheme."""
+    @functools.wraps(fn)
+    def drawn(self: Any) -> dict[str, Any]:
+        options = getattr(getattr(self.plug, "entry", None), "options", None) or {}
+        scheme = options.get(O_CHART_SCHEME) or CHART_SCHEME_DEFAULT   # an unknown name: the default (ui.farbschema_name)
+        with ui.im_farbschema(scheme):
+            return fn(self)
+    return drawn
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
@@ -148,6 +163,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
         return p["status"] if p else None
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         v, p = self.vehicle, self.vehicle.charge_plan or {}
         iso = lambda t: t.isoformat() if t else None  # noqa: E731
@@ -276,6 +292,7 @@ class ReadinessSensor(PlugwhenEntity, SensorEntity):
         return n.kind if n is not None else "ready"
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         n = self.vehicle.notice
         v = self.vehicle
@@ -308,6 +325,7 @@ class PotentialSensor(PlugwhenEntity, SensorEntity):
         return p.get("verdict") if p.get("status") == "ok" else p.get("status")
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         p = self.vehicle.potential or {}
         keys = ("saving_spread_per_year", "saving_spread_vs_guard_per_year", "peak_as_is_kw", "peak_spread_kw", "days", "sessions",
@@ -374,6 +392,7 @@ class WouldSwitchSensor(PlugwhenEntity, SensorEntity):
         return "off" if self.vehicle.mode not in ("learn", "evcc") or d is None else d.action
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         v = self.vehicle
         d = v.decision
@@ -405,6 +424,7 @@ class LearningCheckSensor(PlugwhenEntity, SensorEntity):
         return self.plug.insight(self.vehicle)["verdict"]
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         r = self.plug.insight(self.vehicle)
         keys = ("days", "reserve_km", "coverage_reserve_pct", "coverage_learned_pct", "gain_points", "departure_right_pct",
@@ -430,6 +450,7 @@ class ChargingHabitSensor(PlugwhenEntity, SensorEntity):
         return h.get("night_share_pct") if h and h.get("status") == "ok" else None
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         h = self.vehicle.habit or {"status": "no_data"}
         keys = ("status", "days", "total_kwh", "day_share_pct", "night_share_pct", "weekend_share_pct", "weekdays_night_share_pct")
@@ -462,6 +483,7 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
         return last.get("sun_pct") if isinstance(last, dict) else None
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._data()
         out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days")}
@@ -489,6 +511,7 @@ class SwitchReadySensor(PlugwhenEntity, SensorEntity):
         return "ready" if self.plug.switch_ready(self.vehicle, dt_util.now())["ready"] else "learning"
 
     @property
+    @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         r = self.plug.switch_ready(self.vehicle, dt_util.now())
         caps = self.plug.wallbox_control(self.vehicle)

@@ -11,7 +11,7 @@
 * `chart_horizon`: the next departures: where the energy comes from (sun in the same window, sun charged in advance, grid) and the latest start.
 
 The sensors hand the SVG over as an attribute; a markdown card shows it with `![](data:image/svg+xml;utf8,...)`, so no custom card
-is needed. Colours are mid tones that read on a dark and a light background.
+is needed. The greys follow the option "Colour scheme of the graphics" (ui_bausteine: mid tones by default, as before).
 """
 
 from __future__ import annotations
@@ -20,6 +20,13 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from xml.sax.saxutils import escape
 
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from . import ui_bausteine as ui
+except ImportError:  # pragma: no cover
+    import ui_bausteine as ui
+
+# GREY: the grey of the scheme `mittel`, kept as a name; the charts draw their greys in the scheme set now (option "Colour scheme
+# of the graphics"): text in ui.TEXT_LEISE, tracks and grey bars in ui.FLAECHE (`mittel`: both GREY, exactly as before)
 GREEN, RED, BLUE, GREY, SUN = "#2fbf71", "#e5534b", "#5b8def", "#8a94a6", "#f2b632"
 ORANGE = "#f0883e"
 SHADOW_MIN_DAYS = 7              # days with a comparison before the learn-mode chart shows bars
@@ -82,9 +89,14 @@ def _svg(w: int, h: int, body: str) -> str:
     return f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{w}' font-family='sans-serif' font-size='12'>{body}</svg>"
 
 
-def _text(x: float, y: float, s: str, anchor: str = "start", fill: str = GREY, weight: str = "400", size: int | None = None) -> str:
+def _fl() -> str:
+    """The grey of tracks, grid lines and grey bars in the colour scheme set now (ui_bausteine.FARBSCHEMATA; `mittel`: GREY)."""
+    return ui.FLAECHE
+
+
+def _text(x: float, y: float, s: str, anchor: str = "start", fill: str | None = None, weight: str = "400", size: int | None = None) -> str:
     sz = f" font-size='{size}'" if size else ""
-    return f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill}' font-weight='{weight}'{sz}>{escape(str(s))}</text>"
+    return f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill or ui.TEXT_LEISE}' font-weight='{weight}'{sz}>{escape(str(s))}</text>"
 
 
 def chart_learning(check: dict[str, Any] | None, lang: str | None = None) -> str:
@@ -94,26 +106,26 @@ def chart_learning(check: dict[str, Any] | None, lang: str | None = None) -> str
     if not check or check.get("coverage_reserve_pct") is None or n == 0:
         return _svg(W, 60, _text(10, 34, t["no_data"], size=14))
     body = [_text(10, 20, t["cover"], weight="700", size=13)]
-    rows = [(t["only_reserve"].format(km=int(check.get("reserve_km") or 0)), check["coverage_reserve_pct"], GREY),
+    rows = [(t["only_reserve"].format(km=int(check.get("reserve_km") or 0)), check["coverage_reserve_pct"], _fl()),
             (t["with_learning"], check["coverage_learned_pct"], GREEN)]
     left, bar_w = 190, 380
     for i, (label, pct, colour) in enumerate(rows):
         y = 34 + i * 34
         body.append(_text(left - 8, y + 17, label, "end"))
-        body.append(f"<rect x='{left}' y='{y}' width='{bar_w}' height='24' rx='5' fill='{GREY}' fill-opacity='0.18'/>")
+        body.append(f"<rect x='{left}' y='{y}' width='{bar_w}' height='24' rx='5' fill='{_fl()}' fill-opacity='0.18'/>")
         body.append(f"<rect x='{left}' y='{y}' width='{max(2.0, bar_w * pct / 100):.1f}' height='24' rx='5' fill='{colour}'/>")
-        body.append(_text(left + bar_w + 8, y + 17, f"{pct} %", weight="700", fill=colour if colour != GREY else GREY, size=13))
+        body.append(_text(left + bar_w + 8, y + 17, f"{pct} %", weight="700", fill=colour, size=13))
     body.append(_text(left, 112, t["days_checked"].format(n=n), size=11))
 
     shift = 0
     if check.get("ready_median_pct") is not None:
         H, shift = 440, 104
         body.append(_text(10, 150, t["ready_title"], weight="700", size=13))
-        for i, (label, pct, colour) in enumerate(((t["ready_median"], check["ready_median_pct"], GREY),
+        for i, (label, pct, colour) in enumerate(((t["ready_median"], check["ready_median_pct"], _fl()),
                                                    (t["ready_early"], check["ready_early_pct"], GREEN))):
             y = 164 + i * 34
             body.append(_text(left - 8, y + 17, label, "end"))
-            body.append(f"<rect x='{left}' y='{y}' width='{bar_w}' height='24' rx='5' fill='{GREY}' fill-opacity='0.18'/>")
+            body.append(f"<rect x='{left}' y='{y}' width='{bar_w}' height='24' rx='5' fill='{_fl()}' fill-opacity='0.18'/>")
             body.append(f"<rect x='{left}' y='{y}' width='{max(2.0, bar_w * pct / 100):.1f}' height='24' rx='5' fill='{colour}'/>")
             body.append(_text(left + bar_w + 8, y + 17, f"{pct} %", weight="700", fill=colour, size=13))
 
@@ -121,12 +133,12 @@ def chart_learning(check: dict[str, Any] | None, lang: str | None = None) -> str
     top, ph = 176 + shift, 110
     step = (W - 36) / 7
     bw = step - 22
-    body.append(f"<line x1='10' y1='{top + ph}' x2='{W - 10}' y2='{top + ph}' stroke='{GREY}' stroke-opacity='0.4'/>")
+    body.append(f"<line x1='10' y1='{top + ph}' x2='{W - 10}' y2='{top + ph}' stroke='{_fl()}' stroke-opacity='0.4'/>")
     for wd, day in enumerate(check.get("departure_by_weekday") or []):
         x = 22 + wd * step
         pct = day.get("ready_early_pct")
         if pct is None:
-            body.append(f"<rect x='{x}' y='{top + ph - 3}' width='{bw}' height='3' fill='{GREY}' fill-opacity='0.35'/>")
+            body.append(f"<rect x='{x}' y='{top + ph - 3}' width='{bw}' height='3' fill='{_fl()}' fill-opacity='0.35'/>")
         else:
             hh = max(2.0, ph * pct / 100)
             colour = GREEN if pct >= 75 else BLUE if pct >= 50 else RED
@@ -160,7 +172,7 @@ def chart_shadow(days: dict[str, dict[str, float]] | None, today: date, lang: st
     body = [_text(10, 20, t["shadow_title"], weight="700", size=13)]
     for k in range(0, int(vmax) + 1, max(1, int(vmax) // 4)):
         y = top + ph - ph * k / vmax
-        body.append(f"<line x1='36' y1='{y:.1f}' x2='{W - 10}' y2='{y:.1f}' stroke='{GREY}' stroke-opacity='0.2'/>")
+        body.append(f"<line x1='36' y1='{y:.1f}' x2='{W - 10}' y2='{y:.1f}' stroke='{_fl()}' stroke-opacity='0.2'/>")
         body.append(_text(30, y + 4, f"{k}", "end", size=10))
     for i, (d, agree, differ) in enumerate(rows):
         x = 40 + i * bw
@@ -178,7 +190,7 @@ def chart_shadow(days: dict[str, dict[str, float]] | None, today: date, lang: st
     return _svg(W, H, "".join(body))
 
 
-def _msg(text: str, colour: str = GREY) -> str:
+def _msg(text: str, colour: str | None = None) -> str:
     return _svg(640, 56, _text(10, 34, text, fill=colour, size=15, weight="600"))
 
 
@@ -215,12 +227,12 @@ def chart_plan(plan: dict[str, Any] | None, now: datetime, max_kw: float, lang: 
     def width(text: str, size: int) -> float:   # rough width of a text, to leave out labels that would collide
         return len(text) * size * 0.58
 
-    body = [f"<rect x='{L}' y='{top}' width='{W - L - R}' height='{ph}' rx='6' fill='{GREY}' fill-opacity='0.10'/>"]
+    body = [f"<rect x='{L}' y='{top}' width='{W - L - R}' height='{ph}' rx='6' fill='{_fl()}' fill-opacity='0.10'/>"]
     step = 1 if span <= 6 * 3600 else 2 if span <= 12 * 3600 else 3 if span <= 20 * 3600 else 6 if span <= 40 * 3600 else 12
     tt = start + timedelta(hours=(step - start.hour % step) % step)
     while tt <= end:
         xx = x(tt)
-        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + ph}' stroke='{GREY}' stroke-opacity='0.25'/>")
+        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + ph}' stroke='{_fl()}' stroke-opacity='0.25'/>")
         body.append(_text(xx, top + ph + 19, f"{tt.hour}", "middle", size=14))
         if tt.hour == 0:   # midnight: the hour stays '0', the new day is written small below it (a bare 'Wed' read as 'charging on Wednesday')
             body.append(_text(xx, top + ph + 34, f"{t['wd'][tt.weekday()]} {tt:%d.%m.}", "middle", size=12, weight="700"))
@@ -334,7 +346,7 @@ def chart_potential(potential: dict[str, Any] | None, lang: str | None = None, c
     body = [_text(10, 20, t["pot_title"], weight="700", size=13)]
     for i, (label, kw, cost, miss, key) in enumerate(rows):
         y = 34 + i * rh
-        colour = GREEN if key == "spread" else BLUE if key == "guard" else GREY
+        colour = GREEN if key == "spread" else BLUE if key == "guard" else _fl()
         body.append(_text(L - 8, y + 17, label, "end"))
         body.append(f"<rect x='{L}' y='{y}' width='{max(2.0, bar_w * kw / vmax):.1f}' height='24' rx='5' fill='{colour}'/>")
         info = f"{kw:.1f} kW" + (f" · {int(cost)} {currency}" if cost is not None else "")
@@ -355,14 +367,14 @@ def chart_plugs(intervals: list[tuple[datetime, datetime | None]] | None, now: d
     body = [_text(10, 20, t["plugs_title"], weight="700", size=13)]
     for h in (0, 6, 12, 18, 24):
         xx = L + pw * h / 24
-        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + days * rh}' stroke='{GREY}' stroke-opacity='0.25'/>")
+        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + days * rh}' stroke='{_fl()}' stroke-opacity='0.25'/>")
         body.append(_text(xx, top + days * rh + 14, f"{h}", "middle", size=10))
     for i in range(days):
         d = (now - timedelta(days=days - 1 - i)).date()
         d0 = datetime.combine(d, time(0), tzinfo=now.tzinfo)
         d1 = d0 + timedelta(days=1)
         y = top + i * rh
-        body.append(f"<rect x='{L}' y='{y + 2}' width='{pw}' height='{rh - 4}' fill='{GREY}' fill-opacity='0.10'/>")
+        body.append(f"<rect x='{L}' y='{y + 2}' width='{pw}' height='{rh - 4}' fill='{_fl()}' fill-opacity='0.10'/>")
         body.append(_text(L - 6, y + rh - 3, f"{t['wd'][d.weekday()]} {d:%d.%m.}", "end", size=10))
         for a, b in intervals:
             b = b or now
@@ -388,13 +400,13 @@ def chart_habit(habit: dict[str, Any] | None, lang: str | None = None) -> str:
     body = [_text(10, 20, t["habit_title"], weight="700", size=13)]
     for k in range(0, int(vmax) + 1, step):
         y = top + ph - ph * k / vmax
-        body.append(f"<line x1='{L}' y1='{y:.1f}' x2='{W - R}' y2='{y:.1f}' stroke='{GREY}' stroke-opacity='0.2'/>")
+        body.append(f"<line x1='{L}' y1='{y:.1f}' x2='{W - R}' y2='{y:.1f}' stroke='{_fl()}' stroke-opacity='0.2'/>")
         body.append(_text(L - 6, y + 4, f"{k}", "end", size=10))
     bw = (W - L - R) / 7
     for i, d in enumerate(days):
         x = L + i * bw
         base = top + ph
-        for key, colour in (("night_kwh_per_day", BLUE), ("rest_kwh_per_day", GREY), ("day_kwh_per_day", SUN)):
+        for key, colour in (("night_kwh_per_day", BLUE), ("rest_kwh_per_day", _fl()), ("day_kwh_per_day", SUN)):
             h = ph * d[key] / vmax
             if h > 0.5:
                 base -= h
@@ -404,7 +416,7 @@ def chart_habit(habit: dict[str, Any] | None, lang: str | None = None) -> str:
         body.append(_text(x + bw / 2, top + ph + 16, t["wd"][d["weekday"]], "middle"))
         body.append(_text(x + bw / 2, top + ph + 29, f"n={d['days']}", "middle", size=10))
     ly = H - 28
-    for j, (key, colour) in enumerate((("habit_day", SUN), ("habit_night", BLUE), ("habit_rest", GREY))):
+    for j, (key, colour) in enumerate((("habit_day", SUN), ("habit_night", BLUE), ("habit_rest", _fl()))):
         x = L + j * 190
         body.append(f"<rect x='{x}' y='{ly - 9}' width='10' height='10' fill='{colour}'/>" + _text(x + 15, ly, t[key], size=11))
     foot = t["habit_foot"].format(n=habit.get("night_share_pct"), d=habit.get("day_share_pct"), w=habit.get("weekend_share_pct"))
@@ -434,14 +446,14 @@ def chart_horizon(horizon: dict[str, Any] | None, lang: str | None = None) -> st
     body = [_text(10, 20, t["hz_title"], weight="700", size=13)]
     for k in range(0, int(vmax) + 1, step):
         y = top + ph - ph * k / vmax
-        body.append(f"<line x1='{L}' y1='{y:.1f}' x2='{W - R}' y2='{y:.1f}' stroke='{GREY}' stroke-opacity='0.2'/>")
+        body.append(f"<line x1='{L}' y1='{y:.1f}' x2='{W - R}' y2='{y:.1f}' stroke='{_fl()}' stroke-opacity='0.2'/>")
         body.append(_text(L - 6, y + 4, f"{k}", "end", size=10))
     bw = (W - L - R) / len(days)
     for i, d in enumerate(days):
         dep = _as_dt(d.get("departure"))
         x = L + i * bw
         base = top + ph
-        grid_colour = GREY if d.get("sun_known") is False else BLUE      # beyond the solar forecast: the sun is not known yet
+        grid_colour = _fl() if d.get("sun_known") is False else BLUE      # beyond the solar forecast: the sun is not known yet
         for key, colour in (("sun_direct_kwh", SUN), ("precharge_kwh", ORANGE), ("grid_kwh", grid_colour)):
             h = ph * float(d.get(key) or 0) / vmax
             if h > 0.5:
@@ -464,7 +476,7 @@ def chart_horizon(horizon: dict[str, Any] | None, lang: str | None = None) -> st
         until = _as_dt(horizon.get("sun_until"))
         last = until - timedelta(minutes=1) if until is not None else None      # the last day the forecast covers
         d_txt = f"{t['wd'][last.weekday()]} {last:%d.%m.}" if last is not None else "?"
-        body.append(f"<rect x='{L}' y='{ly + 7}' width='10' height='10' fill='{GREY}'/>" + _text(L + 15, ly + 16, t["hz_unk"], size=11))
+        body.append(f"<rect x='{L}' y='{ly + 7}' width='10' height='10' fill='{_fl()}'/>" + _text(L + 15, ly + 16, t["hz_unk"], size=11))
         body.append(_text(L + 200, ly + 16, t["hz_until"].format(d=d_txt), size=11))
     saved = float(horizon.get("saved_grid_kwh") or 0)
     if saved > 0:
@@ -495,7 +507,7 @@ def chart_sun_windows(horizon: dict[str, Any] | None, now: datetime, lang: str |
     body = [_text(10, 20, t["sw_title"], weight="700", size=13)]
     for h in (0, 6, 12, 18, 24):
         xx = L + pw * h / 24
-        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + days * rh}' stroke='{GREY}' stroke-opacity='0.25'/>")
+        body.append(f"<line x1='{xx:.1f}' y1='{top}' x2='{xx:.1f}' y2='{top + days * rh}' stroke='{_fl()}' stroke-opacity='0.25'/>")
         body.append(_text(xx, top + days * rh + 14, f"{h}", "middle", size=10))
 
     def xpos(t0: datetime, d0: datetime) -> float:
@@ -506,13 +518,13 @@ def chart_sun_windows(horizon: dict[str, Any] | None, now: datetime, lang: str |
         d0 = datetime.combine(d, time(0), tzinfo=now.tzinfo)
         d1 = d0 + timedelta(days=1)
         y = top + i * rh
-        body.append(f"<rect x='{L}' y='{y + 2}' width='{pw}' height='{rh - 4}' fill='{GREY}' fill-opacity='0.08'/>")
+        body.append(f"<rect x='{L}' y='{y + 2}' width='{pw}' height='{rh - 4}' fill='{_fl()}' fill-opacity='0.08'/>")
         body.append(_text(L - 6, y + rh - 9, f"{t['wd'][d.weekday()]} {d:%d.%m.}", "end", size=10))
         for a, b in homes:
             lo, hi = max(a, d0), min(b, d1)
             if hi > lo:
                 body.append(f"<rect x='{xpos(lo, d0):.1f}' y='{y + 2}' width='{max(1.5, xpos(hi, d0) - xpos(lo, d0)):.1f}' height='{rh - 4}' "
-                            f"fill='{GREY}' fill-opacity='0.35'/>")
+                            f"fill='{_fl()}' fill-opacity='0.35'/>")
             if d0 <= b < d1:
                 body.append(f"<rect x='{xpos(b, d0) - 1:.1f}' y='{y + 1}' width='2' height='{rh - 2}' fill='{RED}'/>")
         for w in wins:
@@ -530,12 +542,12 @@ def chart_sun_windows(horizon: dict[str, Any] | None, now: datetime, lang: str |
             xn = xpos(now, d0)
             body.append(f"<line x1='{xn:.1f}' y1='{y}' x2='{xn:.1f}' y2='{y + rh}' stroke='{BLUE}' stroke-width='2'/>")
     ly = top + days * rh + 32
-    for j, (key, colour, frame) in enumerate((("sw_home", GREY, False), ("sw_sun", SUN, False), ("sw_rec", ORANGE, True))):
+    for j, (key, colour, frame) in enumerate((("sw_home", _fl(), False), ("sw_sun", SUN, False), ("sw_rec", ORANGE, True))):
         x = L - 30 + j * 190
         if frame:
             body.append(f"<rect x='{x}' y='{ly - 9}' width='10' height='10' fill='none' stroke='{colour}' stroke-width='2'/>")
         else:
-            opacity = "0.45" if colour == GREY else "1"
+            opacity = "0.45" if colour == _fl() else "1"
             body.append(f"<rect x='{x}' y='{ly - 9}' width='10' height='10' fill='{colour}' fill-opacity='{opacity}'/>")
         body.append(_text(x + 15, ly, t[key], size=11))
     best = horizon.get("best_sun_window")

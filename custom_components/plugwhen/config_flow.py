@@ -20,7 +20,7 @@ from .const import (
     DEFAULT_CHARGE_PREF, DEFAULT_RESERVE_KM, DEFAULT_SOC_MAX_AGE_H, DOMAIN, O_AVAIL, O_GRID_ENERGY, O_GRID_POWER, O_PV_POWER, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW,
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, V_RESERVE_MODE, RESERVE_AFTER, RESERVE_AT, DEFAULT_RESERVE_MODE, V_DAYS_AHEAD, V_DAILY_CAP, O_PRICE_THRESHOLD, O_SOLAR, O_SOLAR_DEDUCT, O_WAECHTER, SUBENTRY_VEHICLE, V_CAPACITY, V_CHARGE_MAX, V_CHARGE_MIN, V_CHARGE_PREF, V_CHARGING,
     V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_PRESENCE, V_ODOMETER, V_PLUGGED, V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE,
-    O_OUTDOOR_TEMP, O_WEATHER,
+    O_OUTDOOR_TEMP, O_WEATHER, CHART_SCHEME_DEFAULT, CHART_SCHEMES, O_CHART_SCHEME,
 )
 from .voraus import DEFAULT_CAP as DEFAULT_DAILY_CAP, DEFAULT_DAYS as DEFAULT_DAYS_AHEAD, MAX_DAYS as MAX_DAYS_AHEAD
 from .rueckmeldung import KATALOG, privacy_url
@@ -295,6 +295,9 @@ class PlugwhenOptionsFlow(OptionsFlow):
             vol.Required(O_DIRECT_EARLY, default=bool(current.get(O_DIRECT_EARLY, False))): BooleanSelector(),
             **({vol.Required(O_ROUTE_WAZE, default=bool(current.get(O_ROUTE_WAZE, False))): BooleanSelector()}
                if waze_ready(self.hass) else {vol.Optional(WAZE_HINT): ConstantSelector(ConstantSelectorConfig(value=""))}),
+            # the graphics cannot read the theme: mid tones (default, as before), light text for a dark one, dark for a light one
+            vol.Required(O_CHART_SCHEME, default=current.get(O_CHART_SCHEME, CHART_SCHEME_DEFAULT)): SelectSelector(
+                SelectSelectorConfig(options=CHART_SCHEMES, translation_key=O_CHART_SCHEME)),
         }))
 
 

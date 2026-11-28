@@ -159,7 +159,8 @@
           "evcc_password": "Password of evcc",
           "route_waze": "Kilometres of calendar trips via Waze",
           "direct_early": "Offer “direct” before the learn mode is through",
-          "waze_hint": "Waze for calendar trips"
+          "waze_hint": "Waze for calendar trips",
+          "chart_scheme": "Colour scheme of the graphics"
         },
         "data_description": {
           "waechter_entry": "Choose the quarter-hour peak guard and Plugwhen finds its load forecast by itself (and keeps the charging under its peak target). Suggested automatically if exactly one is installed.",
@@ -179,7 +180,8 @@
           "evcc_password": "Only if evcc asks for one.",
           "route_waze": "For events without kilometres Plugwhen works out the route with the integration Waze Travel Time. For this the destination goes to OpenStreetMap, home and destination go to Waze. Kilometres in the event always come first.",
           "direct_early": "For trying it out: “direct” can be chosen although “ready to switch” is not green yet.",
-          "waze_hint": "Kilometres of calendar trips via Waze: add the integration “Waze Travel Time” once (no account), then the switch appears here."
+          "waze_hint": "Kilometres of calendar trips via Waze: add the integration “Waze Travel Time” once (no account), then the switch appears here.",
+          "chart_scheme": "The graphics of the dashboard are images and cannot follow the theme. Mid tones = readable on light and dark (as before). Dark = light text for a dark theme. Light = dark text for a light theme. The sensors draw it at once; the dashboard does not need to be created again."
         }
       }
     }
@@ -506,6 +508,13 @@
       "options": {
         "after_trip": "Left after the trip",
         "at_departure": "Least range at the departure"
+      }
+    },
+    "chart_scheme": {
+      "options": {
+        "mittel": "Mid tones (light and dark)",
+        "dunkel": "Dark theme (light text)",
+        "hell": "Light theme (dark text)"
       }
     }
   }

@@ -31,6 +31,11 @@ O_GRID_POWER = "grid_power_entity"         # optional: grid power (W/kW, import 
 O_PRICE_LOW = "price_low"                  # demand charge per kW and year (up to the threshold); taken from the guard if empty
 O_PRICE_HIGH = "price_high"                # ... above the threshold
 O_PRICE_THRESHOLD = "price_threshold"      # kW, 0 = one price
+# colour scheme of the graphics (ui_bausteine.FARBSCHEMATA, as in the Wächter): mid tones for both themes (default, as before),
+# light text for a dark theme, dark text for a light theme. An image cannot read the theme of Home Assistant, so the user chooses.
+O_CHART_SCHEME = "chart_scheme"
+CHART_SCHEMES = ["mittel", "dunkel", "hell"]
+CHART_SCHEME_DEFAULT = "mittel"
 
 # vehicle settings (subentry data)
 V_NAME = "name"
