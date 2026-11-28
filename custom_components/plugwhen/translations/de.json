@@ -16,15 +16,15 @@
     },
     "send_feedback": {
       "name": "Rückmeldung senden",
-      "description": "Schickt Ihre Rückmeldung an den Autor. Mit „Einrichtung mitsenden“ geht eine Übersicht mit (Zahl der Autos, Betriebsarten, Integrationen), ohne Namen, Entitäts-IDs oder Messwerte.",
+      "description": "Schickt deine Rückmeldung an den Autor. Mit „Einrichtung mitsenden“ geht eine Übersicht mit (Zahl der Autos, Betriebsarten, Integrationen), ohne Namen, Entitäts-IDs oder Messwerte.",
       "fields": {
         "text": {
           "name": "Text",
-          "description": "Was funktioniert, was nicht, was Sie sich wünschen."
+          "description": "Was funktioniert, was nicht, was du dir wünschst."
         },
         "contact": {
           "name": "Kontakt (optional)",
-          "description": "Eine E-Mail-Adresse, wenn Sie eine Antwort möchten."
+          "description": "Eine E-Mail-Adresse, wenn du eine Antwort möchtest."
         },
         "include_setup": {
           "name": "Einrichtung mitsenden",
@@ -47,7 +47,7 @@
         }
       },
       "cars": {
-        "title": "Einrichtung 2 von 2: Ihre Autos",
+        "title": "Einrichtung 2 von 2: Deine Autos",
         "description": "Bisher hinzugefügt: {cars}.\n\nJedes Auto bekommt einen eigenen Plan. **Nötig je Auto:** Kilometerstand und Ladestand.",
         "menu_options": {
           "add_car": "Auto hinzufügen",
@@ -96,10 +96,10 @@
           "plugged_entity": "An, wenn das Auto angesteckt ist. Nötig für die Warnung „bitte anstecken“.",
           "charging_entity": "An, solange das Auto lädt. Währenddessen wird nicht gewarnt.",
           "wallbox_energy_entity": "Energiezähler der Wallbox (Wh oder kWh). Er unterscheidet Laden zu Hause von Laden unterwegs.",
-          "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, tragen Sie hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, tragen Sie sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
+          "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, trag hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, trag sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
           "departure_entity": "Eine Zeit- oder Datum-Zeit-Entität (zum Beispiel ein Helfer). Wenn gesetzt, ersetzt sie die gelernte Abfahrt.",
           "notify_service": "Ein oder mehrere Benachrichtigungsdienste, durch Komma getrennt, zum Beispiel notify.mobile_app_handy, notify.mobile_app_tablet. Für die Warnung, dass das Auto nicht bereit sein wird. Leer lassen für keine.",
-          "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst Ihr Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
+          "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst dein Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
           "notify_hour": "Ab dieser Abendstunde wird gewarnt, einmal je Abfahrt.",
           "evcc_vehicle": "Dann kommen „angesteckt“ und „lädt“ aus evcc, solange dafür kein Sensor eingetragen ist. Kilometerstand und Ladestand bleiben die Sensoren des Autos.",
           "trip_calendar": "Jeder Termin ist eine Fahrt: Beginn = Abfahrt, Kilometer im Titel („Linz 200 km“) oder aus dem Ort, hin und zurück, außer es steht „einfach“ dabei. Ganztägige Termine zählen nicht.",
@@ -110,8 +110,8 @@
         }
       },
       "finish": {
-        "title": "Darf ich Sie um etwas bitten?",
-        "description": "Anonyme Daten helfen beim Start: Solange Ihr Auto noch lernt, rechnet Plugwhen mit den Verbrauchswerten gleicher Automodelle.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
+        "title": "Darf ich dich um etwas bitten?",
+        "description": "Anonyme Daten helfen beim Start: Solange dein Auto noch lernt, rechnet Plugwhen mit den Verbrauchswerten gleicher Automodelle.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
         "data": {
           "share_usage": "Ja, ich bin einverstanden"
         }
@@ -124,23 +124,23 @@
       "same_entity": "Kilometerstand und Ladestand müssen verschiedene Sensoren sein.",
       "min_above_max": "Die kleinste Leistung liegt über der größten.",
       "notify_format": "Jeden Dienst als domain.name angeben, durch Komma getrennt, zum Beispiel notify.mobile_app_handy.",
-      "not_distance": "Dieser Sensor hat keine Entfernungseinheit (km oder mi). Wählen Sie den Kilometerstand oder ergänzen Sie beim Template-Sensor unit_of_measurement: km.",
-      "not_percent": "Dieser Sensor hat keine Prozent-Einheit. Wählen Sie den Ladestand in % oder ergänzen Sie beim Template-Sensor unit_of_measurement: \"%\".",
-      "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänzen Sie beim Template-Sensor unit_of_measurement: kWh oder wählen Sie einen anderen Sensor.",
+      "not_distance": "Dieser Sensor hat keine Entfernungseinheit (km oder mi). Wähle den Kilometerstand oder ergänze beim Template-Sensor unit_of_measurement: km.",
+      "not_percent": "Dieser Sensor hat keine Prozent-Einheit. Wähle den Ladestand in % oder ergänze beim Template-Sensor unit_of_measurement: \"%\".",
+      "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänze beim Template-Sensor unit_of_measurement: kWh oder wähle einen anderen Sensor.",
       "evcc_auth": "evcc verlangt ein Passwort, oder das Passwort ist falsch.",
       "evcc_unreachable": "evcc antwortet unter dieser Adresse nicht."
     }
   },
   "options": {
     "error": {
-      "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänzen Sie beim Template-Sensor unit_of_measurement: kWh oder wählen Sie einen anderen Sensor.",
+      "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänze beim Template-Sensor unit_of_measurement: kWh oder wähle einen anderen Sensor.",
       "evcc_unreachable": "evcc antwortet unter dieser Adresse nicht.",
       "evcc_auth": "evcc verlangt ein Passwort, oder das Passwort ist falsch."
     },
     "step": {
       "init": {
         "title": "Verbindungen",
-        "description": "Optional. Plugwhen funktioniert auch allein. Verbinden Sie es mit dem, was Sie haben.",
+        "description": "Optional. Plugwhen funktioniert auch allein. Verbinde es mit dem, was du hast.",
         "data": {
           "waechter_entry": "Viertelstunden-Wächter",
           "load_entity": "Andere Last-Prognose",
@@ -163,8 +163,8 @@
           "chart_scheme": "Farbschema der Grafiken"
         },
         "data_description": {
-          "waechter_entry": "Wählen Sie den Viertelstunden-Wächter, dann findet Plugwhen seine Last-Prognose selbst (und hält das Laden unter seiner Spitzengrenze). Wird automatisch vorgeschlagen, wenn genau einer installiert ist.",
-          "load_entity": "Nur für eine andere Quelle: ein Sensor mit den Attributen hours (t, typical, high) und target_kw. Nicht nötig, wenn Sie den Wächter gewählt haben.",
+          "waechter_entry": "Wähle den Viertelstunden-Wächter, dann findet Plugwhen seine Last-Prognose selbst (und hält das Laden unter seiner Spitzengrenze). Wird automatisch vorgeschlagen, wenn genau einer installiert ist.",
+          "load_entity": "Nur für eine andere Quelle: ein Sensor mit den Attributen hours (t, typical, high) und target_kw. Nicht nötig, wenn du den Wächter gewählt hast.",
           "availability_entity": "Ein Sensor mit den Attributen schema (1), valid_until und forecast (Liste aus start, end, kw), zum Beispiel von einer Energiegemeinschaft oder einer Solarprognose.",
           "outdoor_temp_entity": "Optional. Mit einer Außentemperatur plant Plugwhen einen kalten Morgen mit mehr Energie. Leer: vom Wächter übernommen.",
           "weather_entity": "Optional: die Temperatur, die zur Abfahrt erwartet wird. Leer: vom Wächter übernommen.",
@@ -173,10 +173,10 @@
           "grid_energy_entity": "Für den Potenzialrechner: der Bezugszähler (Wh oder kWh, mit Langzeitstatistik). Wird vom Viertelstunden-Wächter übernommen, wenn er gewählt ist.",
           "pv_power_entity": "Optional, für den Sonnenanteil beim Laden: die PV-Leistung (W oder kW). Leer: wird am Gerät der Wallbox gesucht (z. B. PV-Leistung des Wattpilot).",
           "grid_power_entity": "Optional, für den Sonnenanteil beim Laden: die Netzleistung (W oder kW, Bezug positiv, Einspeisung negativ). Leer: vom Gerät der Wallbox, sonst vom Wächter.",
-          "price_low": "Für den Potenzialrechner, in Ihrer Währung je kW und Jahr (bis zur Schwelle). Leer: vom Wächter übernommen, sonst werden nur kW gezeigt.",
+          "price_low": "Für den Potenzialrechner, in deiner Währung je kW und Jahr (bis zur Schwelle). Leer: vom Wächter übernommen, sonst werden nur kW gezeigt.",
           "price_high": "Preis je kW und Jahr über der Schwelle. Leer: derselbe Preis.",
           "price_threshold": "kW, ab denen der höhere Preis gilt. 0 = ein Preis.",
-          "evcc_url": "Nur wenn Sie evcc nutzen und der Wächter es nicht schon kennt, zum Beispiel http://192.168.1.20:7070. Leer = Adresse aus dem Wächter.",
+          "evcc_url": "Nur wenn du evcc nutzt und der Wächter es nicht schon kennt, zum Beispiel http://192.168.1.20:7070. Leer = Adresse aus dem Wächter.",
           "evcc_password": "Nur wenn evcc eines verlangt.",
           "route_waze": "Für Termine ohne Kilometer rechnet Plugwhen die Strecke über die Integration Waze Travel Time aus. Dafür geht das Ziel an OpenStreetMap, Zuhause und Ziel gehen an Waze. Kilometer im Termin gelten immer zuerst.",
           "direct_early": "Zum Ausprobieren: „Direkt“ ist wählbar, obwohl „Bereit zum Schalten“ noch nicht grün ist.",
@@ -236,10 +236,10 @@
             "plugged_entity": "An, wenn das Auto angesteckt ist. Nötig für die Warnung „bitte anstecken“.",
             "charging_entity": "An, solange das Auto lädt. Währenddessen wird nicht gewarnt.",
             "wallbox_energy_entity": "Energiezähler der Wallbox (Wh oder kWh). Er unterscheidet Laden zu Hause von Laden unterwegs.",
-            "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, tragen Sie hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, tragen Sie sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
+            "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, trag hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, trag sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
             "departure_entity": "Eine Zeit- oder Datum-Zeit-Entität (zum Beispiel ein Helfer). Wenn gesetzt, ersetzt sie die gelernte Abfahrt.",
             "notify_service": "Ein oder mehrere Benachrichtigungsdienste, durch Komma getrennt, zum Beispiel notify.mobile_app_handy, notify.mobile_app_tablet. Für die Warnung, dass das Auto nicht bereit sein wird. Leer lassen für keine.",
-            "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst Ihr Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
+            "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst dein Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
             "notify_hour": "Ab dieser Abendstunde wird gewarnt, einmal je Abfahrt.",
             "evcc_vehicle": "Dann kommen „angesteckt“ und „lädt“ aus evcc, solange dafür kein Sensor eingetragen ist. Kilometerstand und Ladestand bleiben die Sensoren des Autos.",
             "trip_calendar": "Jeder Termin ist eine Fahrt: Beginn = Abfahrt, Kilometer im Titel („Linz 200 km“) oder aus dem Ort, hin und zurück, außer es steht „einfach“ dabei. Ganztägige Termine zählen nicht.",
@@ -291,10 +291,10 @@
             "plugged_entity": "An, wenn das Auto angesteckt ist. Nötig für die Warnung „bitte anstecken“.",
             "charging_entity": "An, solange das Auto lädt. Währenddessen wird nicht gewarnt.",
             "wallbox_energy_entity": "Energiezähler der Wallbox (Wh oder kWh). Er unterscheidet Laden zu Hause von Laden unterwegs.",
-            "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, tragen Sie hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, tragen Sie sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
+            "more_wallbox_energy_entities": "Lädt das Auto auch an anderen Wallboxen, trag hier deren Energiezähler ein. Plugwhen erkennt selbst, an welcher es gerade lädt. Teilen sich zwei Autos eine Wallbox, trag sie bei beiden ein: Sie werden dann nie gleichzeitig eingeplant.",
             "departure_entity": "Eine Zeit- oder Datum-Zeit-Entität (zum Beispiel ein Helfer). Wenn gesetzt, ersetzt sie die gelernte Abfahrt.",
             "notify_service": "Ein oder mehrere Benachrichtigungsdienste, durch Komma getrennt, zum Beispiel notify.mobile_app_handy, notify.mobile_app_tablet. Für die Warnung, dass das Auto nicht bereit sein wird. Leer lassen für keine.",
-            "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst Ihr Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
+            "presence_entity": "Wo das Auto ist: der Standort des Autos (device_tracker), falls es einen hat, sonst dein Handy oder eine Person. „Bitte anstecken“ kommt dann nur, wenn dort „home“ steht, einmal beim Heimkommen. Leer lassen: die Meldung kommt wie bisher ab der Warn-Uhrzeit.",
             "notify_hour": "Ab dieser Abendstunde wird gewarnt, einmal je Abfahrt.",
             "evcc_vehicle": "Dann kommen „angesteckt“ und „lädt“ aus evcc, solange dafür kein Sensor eingetragen ist. Kilometerstand und Ladestand bleiben die Sensoren des Autos.",
             "trip_calendar": "Jeder Termin ist eine Fahrt: Beginn = Abfahrt, Kilometer im Titel („Linz 200 km“) oder aus dem Ort, hin und zurück, außer es steht „einfach“ dabei. Ganztägige Termine zählen nicht.",
@@ -309,9 +309,9 @@
         "same_entity": "Kilometerstand und Ladestand müssen verschiedene Sensoren sein.",
         "min_above_max": "Die kleinste Leistung liegt über der größten.",
         "notify_format": "Jeden Dienst als domain.name angeben, durch Komma getrennt, zum Beispiel notify.mobile_app_handy.",
-        "not_distance": "Dieser Sensor hat keine Entfernungseinheit (km oder mi). Wählen Sie den Kilometerstand oder ergänzen Sie beim Template-Sensor unit_of_measurement: km.",
-        "not_percent": "Dieser Sensor hat keine Prozent-Einheit. Wählen Sie den Ladestand in % oder ergänzen Sie beim Template-Sensor unit_of_measurement: \"%\".",
-        "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänzen Sie beim Template-Sensor unit_of_measurement: kWh oder wählen Sie einen anderen Sensor."
+        "not_distance": "Dieser Sensor hat keine Entfernungseinheit (km oder mi). Wähle den Kilometerstand oder ergänze beim Template-Sensor unit_of_measurement: km.",
+        "not_percent": "Dieser Sensor hat keine Prozent-Einheit. Wähle den Ladestand in % oder ergänze beim Template-Sensor unit_of_measurement: \"%\".",
+        "not_energy": "Dieser Sensor hat keine Energieeinheit (Wh, kWh oder MWh). Ergänze beim Template-Sensor unit_of_measurement: kWh oder wähle einen anderen Sensor."
       },
       "abort": {
         "reconfigure_successful": "Das Fahrzeug wurde aktualisiert."
@@ -479,8 +479,8 @@
       "fix_flow": {
         "step": {
           "confirm": {
-            "title": "Darf ich Sie um etwas bitten?",
-            "description": "Anonyme Daten helfen beim Start: Solange Ihr Auto noch lernt, rechnet Plugwhen mit den Verbrauchswerten gleicher Automodelle.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
+            "title": "Darf ich dich um etwas bitten?",
+            "description": "Anonyme Daten helfen beim Start: Solange dein Auto noch lernt, rechnet Plugwhen mit den Verbrauchswerten gleicher Automodelle.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
             "data": {
               "share_usage": "Ja, ich bin einverstanden"
             }
@@ -494,7 +494,7 @@
         "step": {
           "confirm": {
             "title": "Plugwhen: Zustimmung zum Datenteilen erneuern",
-            "description": "Sie teilen schon anonyme Daten, danke. Bitte einmal bestätigen: Es wird nichts Neues gesendet, neu ist nur die Liste, was wann gesendet wird und warum. Schalter an und bestätigen: weiter teilen. Schalter aus und bestätigen: Das Teilen wird ausgeschaltet.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
+            "description": "Du teilst schon anonyme Daten, danke. Bitte einmal bestätigen: Es wird nichts Neues gesendet, neu ist nur die Liste, was wann gesendet wird und warum. Schalter an und bestätigen: weiter teilen. Schalter aus und bestätigen: Das Teilen wird ausgeschaltet.\n\n**Gesendet** werden Auto-, Lade- und Einrichtungswerte ohne Datum, Ort oder Namen: wöchentlich eine Übersicht mit einer Kennung, die jeden Monat wechselt, täglich Fahrt-, Lade- und Standtage; später einzelne weitere Ladekennzahlen, die die Liste mit „ab Version“ nennt.\n**Wofür:** Verbrauchs- und Ladewerte je Auto- und Wallbox-Modell, Zusammenfassungen aus mindestens 10 Installationen, auch für Forschung und Partner.\n**Nie:** Namen, Adressen, Orte genauer als das Land, Abfahrts- und Ladezeiten, Kalendertexte, Fahrziele, Kennwörter.\nFreiwillig und jederzeit abschaltbar; beim Ausschalten werden die Wochendaten gelöscht, Tageswerte ohne Kennung lassen sich nicht löschen. Verantwortlich: Betreiber von aiwhatelse.eu.\n\n[Was wann gesendet wird und warum]({privacy_url})",
             "data": {
               "share_usage": "Weiter teilen"
             }

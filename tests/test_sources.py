@@ -56,7 +56,7 @@ class CalendarCardTest(unittest.TestCase):
         text = json.dumps(build_views([{"name": "Car", "ids": ids, "calendar": "calendar.fahrten"}], "de"), ensure_ascii=False)
         self.assertIn('"type": "calendar"', text)
         self.assertIn("calendar.fahrten", text)
-        self.assertIn("So tragen Sie eine Fahrt ein", text)
+        self.assertIn("So trägst du eine Fahrt ein", text)
 
     def test_setup_hint_without_a_calendar(self):
         ids = {k: f"{d}.car_{k}" for k, d in ENTITY_KEYS.items()}

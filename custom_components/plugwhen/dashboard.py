@@ -42,15 +42,15 @@ TEXT = {
         lc_enough="Die feste Reserve allein hätte fast genauso viele Tage gedeckt", lc_enough_b="Das Lernen schadet nicht, bringt bei der Reichweite hier aber wenig.",
         lc_dep_a="Abfahrtszeit: an", lc_dep_b="Prozent der", lc_dep_c="Fahrtage auf ± 1 Stunde richtig geraten.",
         lc_few_a="Noch zu wenig Daten: geprüft wurden", lc_few_b="Tage, nötig sind 21.",
-        lc_note="Geprüft wird Tag für Tag an Ihrem eigenen Verlauf, wobei an jedem Tag nur die Tage davor bekannt sind.",
+        lc_note="Geprüft wird Tag für Tag an deinem eigenen Verlauf, wobei an jedem Tag nur die Tage davor bekannt sind.",
         shadow_chart_h="Plan gegen Wirklichkeit",
-        cal_sun="Sonne", cal_factor="Prognose ×", cal_learned="bei Ihnen gelernt", cal_unchecked="Prognose noch ungeprüft",
+        cal_sun="Sonne", cal_factor="Prognose ×", cal_learned="bei dir gelernt", cal_unchecked="Prognose noch ungeprüft",
         cal_deduct="Abzug fürs Haus", cal_src_learned="gelernt", cal_src_day="gelernt aus Tageswerten", cal_src_night="gelernt aus der Nacht", cal_src_setting="eingestellt", cal_src_default="Vorgabe",
         cal_loss="Ladeverluste", cal_floor="verteilt ab",
-        hb_h="Wann laden Sie?", hb_tile="Nachts geladen", hb_a="Nachts (20–7 Uhr) wurden", hb_b="Prozent der Energie geladen, tagsüber (9–17 Uhr)",
+        hb_h="Wann lädst du?", hb_tile="Nachts geladen", hb_a="Nachts (20–7 Uhr) wurden", hb_b="Prozent der Energie geladen, tagsüber (9–17 Uhr)",
         hb_c="Prozent, am Wochenende", hb_d="Prozent. Mo bis Fr nachts:", hb_few="Noch zu wenig Daten für die Ladegewohnheit (28 Tage nötig).",
         hz_covered="Bei normalem Verhalten reicht der Ladestand bis", hz_must="Danach muss geladen werden: spätestens ab", hz_all="Bei normalem Verhalten reicht der Ladestand für alle Abfahrten der nächsten", hz_days="Tage",
-        hz_sun_ok="die Sonne kann es decken", hz_forecast="Die Sonnenprognose reicht nur so weit, wie Ihr Anbieter sie liefert.",
+        hz_sun_ok="die Sonne kann es decken", hz_forecast="Die Sonnenprognose reicht nur so weit, wie dein Anbieter sie liefert.",
         hz_none="Noch keine Vorschau: Ladestand oder Abfahrten fehlen.", hz_no_need="Für die nächsten Abfahrten ist kein Laden nötig.", hz_next="Nächstes nötiges Laden", hz_for="für", hz_latest="spätestens ab", hz_at="bei", hz_pre="Mit Sonne vorladen",
         hz_replaces="ersetzt Netzstrom vor", hz_note="Eine Empfehlung: Plugwhen schaltet nichts. Ohne Solaranlage zeigt die Grafik nur den Bedarf je Abfahrt.",
         learn_h="Lernmodus", mode_name="Betriebsart", would="Würde schalten",
@@ -102,7 +102,7 @@ TEXT = {
         ep_follow="Der Plan wird laufend angepasst (mehr Kilometer, Sonne, nächste Abfahrt).",
         ep_expired="der alte Plan ist abgelaufen", ep_written="In evcc geschrieben.", ep_write_off="Geschrieben wird erst in der Betriebsart „Über evcc“ (oben); dann lädt evcc nach diesem Plan.",
         ep_write_err="Schreiben fehlgeschlagen", ep_mine="von Plugwhen geschrieben",
-        tr_h="Eingetragene Fahrten", tr_none="Keine Fahrten im Kalender.", tr_nocal="Kein Kalender eingetragen. Fahrten können Sie in einem Kalender von Home Assistant eintragen (Titel z. B. „Linz 200 km“).",
+        tr_h="Eingetragene Fahrten", tr_none="Keine Fahrten im Kalender.", tr_nocal="Kein Kalender eingetragen. Fahrten kannst du in einem Kalender von Home Assistant eintragen (Titel z. B. „Linz 200 km“).",
         tr_km_event="aus dem Termin", tr_km_route="Strecke über Waze, hin und zurück", tr_km_route1="Strecke über Waze, einfach", tr_km_none="Kilometer unbekannt, gelernter Tag zählt",
         tr_miss_not_found="Strecke nicht gefunden: Ort prüfen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
         tr_miss_no_location="Kein Ort und keine Kilometer: Ort eintragen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
@@ -127,7 +127,7 @@ TEXT = {
         rd_wb_mode="Moduswechsel (Netz in den geplanten Fenstern, sonst Sonnenmodus)", rd_wb_buttons="Start und Stopp in den geplanten Fenstern",
         rd_wb_none="keine (die Wallbox braucht einen Lademodus oder Start/Stopp in Home Assistant)",
         rd_evcc_note="Dieses Auto ist mit evcc verknüpft: Dann steuert evcc (Betriebsart „Über evcc“). „Direkt“ gibt es nur für ein Auto ohne evcc-Verknüpfung.",
-        tr_how="**So tragen Sie eine Fahrt ein:** im Kalender auf den Tag tippen, Titel mit Ziel und Kilometern („Linz 200 km“), "
+        tr_how="**So trägst du eine Fahrt ein:** im Kalender auf den Tag tippen, Titel mit Ziel und Kilometern („Linz 200 km“), "
                "Beginn = Abfahrtszeit. Ohne Kilometer zählt der **Ort** (über Waze, falls eingeschaltet), hin und zurück; „einfach“ im Titel = nur eine Richtung. "
                "Ganztägige Termine zählen nicht.",
         tr_setup="**Kalender einrichten:** Einstellungen → Geräte & Dienste → Integration hinzufügen → „Lokaler Kalender“ (z. B. „Fahrten“), "
@@ -718,11 +718,11 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
     ]
 
 
-FEEDBACK_TEXT = {'de': ('Rückmeldung', 'Etwas funktioniert nicht, fehlt oder gefällt Ihnen? Text eingeben, Enter, dann bei *Rückmeldung senden* auf *Drücken*. Sie geht an den Autor; mitgesendet wird nur eine Übersicht der Einrichtung, keine Namen oder Messwerte. Läuft etwas nicht, *Fehlerbericht senden* drücken (Text optional): Er hilft beim Finden des Fehlers, ohne Namen oder Adressen; danach steht in der Glocke, was gesendet wurde.', 'Text', 'Senden', 'Anonyme Daten teilen', 'Fehlerbericht senden'), 'en': ('Feedback', 'Something does not work, is missing or you like it? Type it, press Enter, then *Press* at *Send feedback*. It goes to the author; only an overview of the setup goes along, no names or measurements. If something does not work, press *Send bug report* (text optional): it helps to find the error, without names or addresses; afterwards the bell shows what was sent.', 'Text', 'Send', 'Share anonymous data', 'Send bug report')}
+FEEDBACK_TEXT = {'de': ('Rückmeldung', 'Etwas funktioniert nicht, fehlt oder gefällt dir? Text eingeben, Enter, dann bei *Rückmeldung senden* auf *Drücken*. Sie geht an den Autor; mitgesendet wird nur eine Übersicht der Einrichtung, keine Namen oder Messwerte. Läuft etwas nicht, *Fehlerbericht senden* drücken (Text optional): Er hilft beim Finden des Fehlers, ohne Namen oder Adressen; danach steht in der Glocke, was gesendet wurde.', 'Text', 'Senden', 'Anonyme Daten teilen', 'Fehlerbericht senden'), 'en': ('Feedback', 'Something does not work, is missing or you like it? Type it, press Enter, then *Press* at *Send feedback*. It goes to the author; only an overview of the setup goes along, no names or measurements. If something does not work, press *Send bug report* (text optional): it helps to find the error, without names or addresses; afterwards the bell shows what was sent.', 'Text', 'Send', 'Share anonymous data', 'Send bug report')}
 
 
 FLEET_OFF_TEXT = {
-    "de": ("**Flottenwerte sind aus.** Plugwhen lernt dann nur von Ihrem Auto, das dauert ein paar Wochen.\n\n"
+    "de": ("**Flottenwerte sind aus.** Plugwhen lernt dann nur von deinem Auto, das dauert ein paar Wochen.\n\n"
            "Mit *Anonyme Daten teilen* startet es mit dem Verbrauch vieler gleicher Autos, bei Kälte und Wärme, schon ab dem ersten Tag.",
            "Anonyme Daten teilen"),
     "en": ("**Fleet values are off.** Plugwhen then learns from your car alone, which takes a few weeks.\n\n"
@@ -734,7 +734,7 @@ FLEET_OFF_TEXT = {
 WAECHTER_LINK = "https://my.home-assistant.io/redirect/hacs_repository/?owner=mobilewhatelse&repository=viertelstunden-waechter&category=integration"
 WAECHTER_TEXT = {
     "de": ("Passt dazu: Viertelstunden-Wächter",
-           "Der **Viertelstunden-Wächter** hält die Viertelstunden-Spitze Ihres Hauses unter einer Grenze: Er schaltet Wallbox, "
+           "Der **Viertelstunden-Wächter** hält die Viertelstunden-Spitze deines Hauses unter einer Grenze: Er schaltet Wallbox, "
            "Wärmepumpe oder Boiler kurz zurück, bevor eine teure Spitze entsteht. Plugwhen findet ihn automatisch und plant das "
            "Laden dann unter dieser Grenze.\n\n"
            f"Kostenlos im [HACS-Marketplace]({WAECHTER_LINK}) · mehr auf [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/)\n\n"

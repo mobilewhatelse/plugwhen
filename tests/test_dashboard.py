@@ -688,7 +688,7 @@ class TodayWeekCardTests(unittest.TestCase):
             heads = [c.get("heading") for v in views for s in v["sections"] for c in s["cards"] if c["type"] == "heading"]
             for kept in (("Plan für evcc", "Bereit zum Schalten?", "Letzte Hinweise", "Eingetragene Fahrten", "Ladeplan",
                           "Woher die Daten kommen", "Einstellungen", "Potenzial", "Lernmodus", "Lernen und Lernstand",
-                          "Ladeplan und Wallbox", "Quellen und evcc", "Steckzeiten", "Wann laden Sie?") if lang == "de"
+                          "Ladeplan und Wallbox", "Quellen und evcc", "Steckzeiten", "Wann lädst du?") if lang == "de"
                          else ("Plan for evcc", "Learning and what was learned")):
                 self.assertIn(kept, heads)   # nothing is lost, only moved
 

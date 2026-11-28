@@ -29,7 +29,7 @@ def habit():
 
 class HabitChartTest(unittest.TestCase):
     def test_valid_svg_with_both_colours_and_the_weekdays(self):
-        for lang, wd, title in (("de", "Mi", "Wann laden Sie?"), ("en", "Wed", "When do you charge?")):
+        for lang, wd, title in (("de", "Mi", "Wann lädst du?"), ("en", "Wed", "When do you charge?")):
             svg = chart_habit(habit(), lang)
             ET.fromstring(svg)
             self.assertIn(BLUE, svg)

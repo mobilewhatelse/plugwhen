@@ -112,8 +112,10 @@ def fingerabdruck(items) -> str:
     return hashlib.sha256("\n".join(f"{s}\t{a}" for s, a in items).encode("utf-8")).hexdigest()
 
 
-# grafiken_alle("de") and ("en") before the option was added (28.11.2026), drawn with the colours in ALT
-VORHER = {"de": "9d82e4fd2e3d150a9cf4f2cb3fb891079af9284017184013fbc9008eac09ca0c",
+# grafiken_alle("de") and ("en") before the option was added (28.11.2026), drawn with the colours in ALT. "de" changed once
+# afterwards, only by text: the du form (28.11.2026) turned the habit title "Wann laden Sie?" into "Wann lädst du?"; with the
+# old title the German graphics give the old value 9d82e4fd2e3d150a9cf4f2cb3fb891079af9284017184013fbc9008eac09ca0c.
+VORHER = {"de": "44d11cf6d43d64ccd097da872b44177f03653bce5c10d0f2c5c92986608bf3d6",
           "en": "917504a859e111b7d2c538d0d89552b1ea13f68b46368f71d0410ac56e3f7eab"}
 
 

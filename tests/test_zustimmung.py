@@ -259,7 +259,7 @@ class TranslationsTest(unittest.TestCase):
             self.assertIn("places more precise than the country", text)
         # the note for earlier participants is short: one first paragraph that says what the switch does, then the consent text
         # without its first sentence (what the data help with)
-        self.assertEqual(de["check"].split("\n\n")[0], "Sie teilen schon anonyme Daten, danke. Bitte einmal bestätigen: Es wird nichts "
+        self.assertEqual(de["check"].split("\n\n")[0], "Du teilst schon anonyme Daten, danke. Bitte einmal bestätigen: Es wird nichts "
                          "Neues gesendet, neu ist nur die Liste, was wann gesendet wird und warum. Schalter an und bestätigen: weiter "
                          "teilen. Schalter aus und bestätigen: Das Teilen wird ausgeschaltet.")
         self.assertEqual(en["check"].split("\n\n")[0], "You already share anonymous data, thank you. Please confirm once: nothing new is "

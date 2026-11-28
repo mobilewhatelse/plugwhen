@@ -45,7 +45,7 @@ T = {
         w_as_is="wie bisher", w_guard="nur Spitzenwächter", w_fixed="Wallbox fertig-bis", w_spread="verteilt (Plugwhen)",
         pot_few="Potenzial: noch zu wenig Daten", pot_missing="Potenzial: es fehlen Daten",
         plugs_title="Angesteckt in den letzten 14 Tagen", no_plugs="Noch keine Steckzeiten mitgeschrieben",
-        habit_title="Wann laden Sie? kWh je Wochentag im Durchschnitt", habit_day="tagsüber (9–17 Uhr)", habit_night="nachts (20–7 Uhr)", habit_rest="sonst",
+        habit_title="Wann lädst du? kWh je Wochentag im Durchschnitt", habit_day="tagsüber (9–17 Uhr)", habit_night="nachts (20–7 Uhr)", habit_rest="sonst",
         latest="spätestens ab", hz_title="Die nächsten Abfahrten: woher kommt der Strom?", hz_sun="Sonne im selben Fenster", hz_pre="mit Sonne vorgeladen",
         hz_grid="Netz", hz_none="Für die nächsten Abfahrten ist nichts nachzuladen", hz_unknown="Ladestand unbekannt: keine Vorschau",
         hz_trips="Keine Abfahrten gelernt: keine Vorschau", hz_saved="Vorladen mit Sonne spart {x} kWh Netzstrom", hz_nosun="Ohne Solarprognose kommt alles aus dem Netz, verteilt", hz_unk="Netz, Sonne noch unbekannt",
