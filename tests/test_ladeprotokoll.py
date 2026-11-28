@@ -472,6 +472,61 @@ class DayLogTests(unittest.TestCase):
         row = dl.rows["2026-11-22"]
         self.assertEqual((row["out"], row["soc"], row["o0"], row["o1"]), ("07:32", 79, 1000.0, 1040.4))
 
+    def test_target_of_the_departure(self):
+        """0.10.2: the planned target is noted while the car is plugged in and a charge is needed; the unplugging writes it
+        next to the state of charge then (the plan of that moment may already be for the next departure)."""
+        dl = lp.DayLog()
+        self.assertTrue(dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.04, need_kwh=12.0))
+        self.assertEqual(dl.to_dict()["pend"], {"tgt": 80.0})
+        self.assertFalse(dl.actual(at(22, 5, 0), True, None, 80, target_soc=80.0, need_kwh=0.0))   # charged: the target stays
+        self.assertTrue(dl.actual(at(22, 7, 32), False, None, 79, target_soc=30.0, need_kwh=0.0))  # the plan is for tomorrow now
+        row = dl.rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:32", 79, 80.0))
+        self.assertNotIn("pend", dl.to_dict())                     # used: the next departure needs its own
+
+    def test_no_need_no_target(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 85, target_soc=30.0, need_kwh=0.0)    # full enough: nothing was planned
+        dl.actual(at(21, 21, 0), True, None, 85, target_soc=30.0, need_kwh=0.1)
+        dl.actual(at(22, 7, 0), False, None, 85, target_soc=30.0, need_kwh=0.0)
+        self.assertEqual(dl.rows["2026-11-22"], {"out": "07:00", "soc": 85})
+
+    def test_no_soc_no_soc(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, None, target_soc=80.0, need_kwh=10.0)
+        dl.actual(at(22, 7, 0), False, None, None)
+        self.assertEqual(dl.rows["2026-11-22"], {"out": "07:00", "tgt": 80.0})     # never a guessed state of charge
+
+    def test_a_target_of_an_old_session_is_not_used(self):
+        dl = lp.DayLog({"rows": {}, "pend": {"tgt": 90.0}})   # noted before a restart, the car left while Home Assistant was down
+        dl.actual(at(22, 9, 0), False, None, 50)              # known unplugged: the old target is dropped
+        self.assertNotIn("pend", dl.to_dict())
+        dl.actual(at(22, 18, 0), True, None, 50)
+        dl.actual(at(23, 7, 0), False, None, 50)
+        self.assertNotIn("tgt", dl.rows["2026-11-23"])
+
+    def test_target_kept_across_a_restart(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0)
+        again = lp.DayLog(json.loads(json.dumps(dl.to_dict())))
+        again.actual(at(22, 5, 0), True, None, 81, target_soc=80.0, need_kwh=0.0)   # after the restart: charged already
+        again.actual(at(22, 7, 0), False, None, 81)
+        self.assertEqual(again.rows["2026-11-22"]["tgt"], 80.0)
+
+    def test_bad_values(self):
+        dl = lp.DayLog({"rows": {}, "pend": "x"})
+        for tgt, need in ((None, 5.0), ("x", 5.0), (0, 5.0), (120, 5.0), (80, None), (80, "x"), (float("nan"), 5.0)):
+            dl.actual(at(21, 20, 0), True, None, 40, target_soc=tgt, need_kwh=need)
+            self.assertNotIn("pend", dl.to_dict(), (tgt, need))
+
+    def test_old_store_reads(self):
+        """A store of 0.10.1 / an early 0.10.2 (rows without "tgt", no "pend") is read as it is; the rows get no target later."""
+        old = {"rows": {"2026-11-20": {"ev": {"dep": "07:30"}, "out": "07:31", "soc": 78, "o0": 1.0, "o1": 2.0}}}
+        dl = lp.DayLog(json.loads(json.dumps(old)))
+        self.assertEqual(dl.to_dict(), old)
+        p = lp.Protokoll({"version": 1, "cars": {"a": {"charges": {"rows": [], "open": None}, "days": old}}, "windows": {}})
+        self.assertEqual(p.to_dict()["cars"]["a"]["days"], old)
+
     def test_after_a_restart_the_first_state_does_not_count(self):
         dl = lp.DayLog(json.loads(json.dumps({"rows": {"2026-11-22": {"o0": 1.0}}})))
         dl.actual(at(22, 7, 0), False, None, None)   # unknown before: no unplugging

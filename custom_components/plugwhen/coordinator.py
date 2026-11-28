@@ -33,7 +33,7 @@ from . import rueckmeldung as rm
 
 from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_connection, live_vehicle, loadpoint_index, note_loadpoint_mode
 from .evcc_plan import decide_write, evcc_plan
-from .readiness import switch_readiness
+from .readiness import departure_target, switch_readiness
 from .direct import (detect as detect_wallbox, in_grid_window, next_action, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
                      trip_settings)
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
@@ -563,7 +563,11 @@ class Plugwhen:
                 need = v.need_must.charge_kwh if v.need_must is not None else None
                 changed |= days.forecast(now, v.departure, v.departure_source, v.plan.km_typical if v.plan else None, need, sun)
                 odo = v.cfg.get(V_ODOMETER)
-                changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, v.soc)
+                # 0.10.2: the target the plan charges to (while plugged in, only with a need) goes with the unplugging into the
+                # day's row, next to the state of charge then: "target reached at departure" for a next-trip wallbox (readiness.py)
+                changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, v.soc,
+                                       target_soc=v.need.target_soc if v.need else None,
+                                       need_kwh=v.need.charge_kwh if v.need else None)
             if getattr(self, "_proto_trimmed", None) != now.date():
                 self._proto_trimmed = now.date()
                 proto.trim(now)
@@ -2595,7 +2599,12 @@ class Plugwhen:
             weekdays.append({"weekday": wd, "samples": p.samples, "used": (p.drive_share or 0.0) >= MIN_DRIVE_SHARE})
         summ = v.shadow.summary(now, days=30)
         solar_days = len(self._solar_acc.days) if (self.entry.options.get(O_SOLAR, True) and self._solar) else None
-        return switch_readiness(weekdays, int(summ.get("days") or 0), summ.get("agree_pct"), solar_days, now)
+        departures = None
+        if self.wallbox_control(v).get("variant") == "trip":
+            # the wallbox decides itself when it charges: what counts is whether the car left as full as planned (0.10.2)
+            proto = getattr(self, "protokoll", None)
+            departures = departure_target(proto.car(v.sub_id)[1].rows if proto is not None else {}, now)
+        return switch_readiness(weekdays, int(summ.get("days") or 0), summ.get("agree_pct"), solar_days, now, departures)
 
     async def _send_switch_ready(self, v: Vehicle, now: datetime) -> None:
         """Once per car: tell that the learn mode is through (the notify services of the car; nothing without them)."""
