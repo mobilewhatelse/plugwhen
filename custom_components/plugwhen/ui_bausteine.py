@@ -11,7 +11,8 @@ light and a dark background, close to the default colours of the Home Assistant 
 from __future__ import annotations
 
 import re
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 from xml.sax.saxutils import escape as _escape
 
 BREITE = 400                     # width of every image: a phone shows it about 1:1 (an iPhone card: about 360 px)
@@ -22,9 +23,26 @@ S_TITEL = 16                     # titles of a row or a graphic
 S_ZAHL = 18                      # main numbers in a row
 S_GROSS = 22                     # the number of a tile
 
-TEXT_STARK = "#7a8599"           # numbers and titles (bold)
-TEXT_LEISE = "#8a94a6"           # subtitles, legend, axes
-FLAECHE = "#8a94a6"              # tracks and tiles, always with a low opacity
+# colour schemes of the text and the tracks (option "Colour scheme of the graphics"; user 28.11.2026: in a dark theme the mid
+# tones were too pale). An image cannot read the theme, so the user chooses: `mittel` = mid tones for both (the default, as
+# before), `dunkel` = light text for a dark theme, `hell` = dark text for a light theme. The status colours and the accent
+# stay the same in every scheme. Set by `farbschema` (or `im_farbschema`) right before drawing; every block reads the colours
+# when it draws, never when it is defined.
+# CHIP_*: `dunkel` and `hell` draw chips, pills, capsules and status discs saturated (user 28.11.2026: "✓ alles gut" was an
+# almost grey field): the background in full colour, text and sign white or very dark (contrast >= 4.5:1, see `satt`). A
+# scheme without CHIP_* (`mittel`) keeps the pale pills with a low opacity, exactly as before.
+_SATT = {"CHIP_OK": "#2e7d32", "CHIP_INFO": "#1565c0", "CHIP_WARNUNG": "#f9a825", "CHIP_FEHLER": "#c62828",
+         "CHIP_NEUTRAL": "#5f6672"}
+FARBSCHEMATA: dict[str, dict[str, str]] = {
+    "mittel": {"TEXT_STARK": "#7a8599", "TEXT_LEISE": "#8a94a6", "FLAECHE": "#8a94a6"},
+    "dunkel": {"TEXT_STARK": "#e6eaf2", "TEXT_LEISE": "#b4bdcc", "FLAECHE": "#b4bdcc", **_SATT},
+    "hell": {"TEXT_STARK": "#1f2937", "TEXT_LEISE": "#4b5565", "FLAECHE": "#6b7280", **_SATT},
+}
+SCHEMA_STANDARD = "mittel"
+TEXT_STARK = FARBSCHEMATA[SCHEMA_STANDARD]["TEXT_STARK"]   # numbers and titles (bold)
+TEXT_LEISE = FARBSCHEMATA[SCHEMA_STANDARD]["TEXT_LEISE"]   # subtitles, legend, axes
+FLAECHE = FARBSCHEMATA[SCHEMA_STANDARD]["FLAECHE"]         # tracks and tiles, always with a low opacity
+_schema = SCHEMA_STANDARD
 AKZENT_PLUGWHEN = "#5b8def"
 AKZENT_WAECHTER = "#26a69a"
 AKZENT = AKZENT_PLUGWHEN         # the Wächter sets AKZENT_WAECHTER
@@ -32,6 +50,77 @@ SONNE = "#f2b632"
 NETZ = "#a1887f"
 OK, INFO, WARNUNG, FEHLER = "#43a047", "#1e88e5", "#f9a825", "#e53935"
 STATUS_ZEICHEN = {OK: "✓", INFO: "ⓘ", WARNUNG: "⚠", FEHLER: "✕"}   # never colour alone
+CHIP_WEISS, CHIP_DUNKEL = "#ffffff", "#1a1a1a"   # text and sign on a saturated chip
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def farbschema_name(name: Any) -> str:
+    """A known scheme, else the default."""
+    return name if isinstance(name, str) and name in FARBSCHEMATA else SCHEMA_STANDARD
+
+
+def farbschema(name: Any) -> str:
+    """Sets the colours of the scheme for everything drawn from now on (an unknown name: the default) and returns the
+    scheme that was set before."""
+    global TEXT_STARK, TEXT_LEISE, FLAECHE, _schema
+    vorher, _schema = _schema, farbschema_name(name)
+    p = FARBSCHEMATA[_schema]
+    TEXT_STARK, TEXT_LEISE, FLAECHE = p["TEXT_STARK"], p["TEXT_LEISE"], p["FLAECHE"]
+    return vorher
+
+
+@contextmanager
+def im_farbschema(name: Any) -> Iterator[str]:
+    """Draws inside the block in the scheme `name`; afterwards the scheme from before is back (also after an error)."""
+    vorher = farbschema(name)
+    try:
+        yield _schema
+    finally:
+        farbschema(vorher)
+
+
+def _lum(farbe: str) -> float:
+    def ch(c: float) -> float:
+        c /= 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(farbe[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+
+
+def kontrast(a: str, b: str) -> float:
+    """Contrast ratio of two colours (#rrggbb) as WCAG computes it (1 to 21)."""
+    hi, lo = sorted((_lum(a), _lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _abgedunkelt(farbe: str) -> str:
+    """The colour mixed with black until white text on it reaches 4.5:1 (the accent and other colours of a chip)."""
+    r, g, b = (int(farbe[i:i + 2], 16) for i in (1, 3, 5))
+    for k in range(21):
+        f = 1 - k * 0.05
+        c = f"#{round(r * f):02x}{round(g * f):02x}{round(b * f):02x}"
+        if kontrast(c, CHIP_WEISS) >= 4.5:
+            return c
+    return "#000000"
+
+
+def satt(farbe: Any) -> tuple[str, str] | None:
+    """Background and text colour of a saturated chip in the colour `farbe` (a status colour; the accent or another colour:
+    darkened; a grey of the scheme: neutral) in the scheme set now. None in a scheme without CHIP_* (`mittel`): the pale pill."""
+    p = FARBSCHEMATA[_schema]
+    if "CHIP_OK" not in p:
+        return None
+    f = str(farbe or "").lower()
+    schluessel = {OK: "CHIP_OK", INFO: "CHIP_INFO", WARNUNG: "CHIP_WARNUNG", FEHLER: "CHIP_FEHLER"}
+    grau = {p["TEXT_STARK"].lower(), p["TEXT_LEISE"].lower(), p["FLAECHE"].lower()}
+    if f in schluessel:
+        bg = p[schluessel[f]]
+    elif f in grau or not _HEX.fullmatch(f):
+        bg = p["CHIP_NEUTRAL"]
+    else:
+        bg = _abgedunkelt(f)
+    fg = CHIP_WEISS if kontrast(bg, CHIP_WEISS) >= 4.5 else CHIP_DUNKEL
+    return bg, fg
 
 
 _STEUERZEICHEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")   # not allowed in XML: one of them makes the whole image invalid
@@ -67,10 +156,11 @@ def svg(h: float, title: str, body: str, w: int = BREITE) -> str:
             f"font-size='{MIN_SCHRIFT}'><title>{escape(title)}</title>{body}</svg>")
 
 
-def text(x: float, y: float, s: Any, anchor: str = "start", fill: str = TEXT_LEISE, weight: str = "400",
+def text(x: float, y: float, s: Any, anchor: str = "start", fill: str | None = None, weight: str = "400",
          size: float = MIN_SCHRIFT) -> str:
     if s is None or s == "":
         return ""
+    fill = fill or TEXT_LEISE       # read now: the scheme set before drawing
     size = max(MIN_SCHRIFT, size)   # a phone must be able to read every word
     return (f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill}' font-weight='{weight}' "
             f"font-size='{size}'>{escape(s)}</text>")
@@ -121,11 +211,12 @@ def fortschritt(x: float, y: float, w: float, teile: list[tuple[float, str]], zi
 
 
 def zielmarke_hohl(x: float, y: float, w: float, ziel: float | None, maximum: float = 100.0, h: float = 16,
-                   farbe: str = TEXT_STARK) -> str:
+                   farbe: str | None = None) -> str:
     """A second target on a `fortschritt` bar: a hollow triangle below the bar and a dashed line (the solid triangle above is
     the first one). For "at least" against "charged to"."""
     if ziel is None or maximum <= 0:
         return ""
+    farbe = farbe or TEXT_STARK
     xt = x + w * max(0.0, min(maximum, float(ziel))) / maximum
     return (f"<line x1='{xt:.1f}' y1='{y - 3:.1f}' x2='{xt:.1f}' y2='{y + h + 3:.1f}' stroke='{farbe}' stroke-width='2' "
             f"stroke-dasharray='3 2'/>"
@@ -134,8 +225,9 @@ def zielmarke_hohl(x: float, y: float, w: float, ziel: float | None, maximum: fl
 
 
 def stapel(x: float, y: float, w: float, teile: list[tuple[float, str]], gesamt: float | None = None, h: float = 10,
-           rest: str = FLAECHE) -> str:
+           rest: str | None = None) -> str:
     """A stacked bar over `gesamt` (default: the sum of the parts); what is left of the total is drawn in `rest`."""
+    rest = rest or FLAECHE
     summe = sum(max(0.0, float(v or 0.0)) for v, _ in teile)
     gesamt = float(gesamt if gesamt is not None else summe)
     out = [f"<rect x='{x:.1f}' y='{y:.1f}' width='{w:.1f}' height='{h}' rx='{h / 2}' fill='{FLAECHE}' fill-opacity='0.16'/>"]
@@ -194,6 +286,10 @@ def marke(x_ende: float, y: float, label: str, farbe: str) -> str:
     if not label:
         return ""
     w = breite_von(label, MIN_SCHRIFT, True) + 16
+    s = satt(farbe)
+    if s:
+        return (f"<rect x='{x_ende - w:.1f}' y='{y - 15:.1f}' width='{w:.1f}' height='22' rx='11' fill='{s[0]}'/>"
+                + text(x_ende - w / 2, y + 1, label, "middle", size=MIN_SCHRIFT, weight="700", fill=s[1]))
     return (f"<rect x='{x_ende - w:.1f}' y='{y - 15:.1f}' width='{w:.1f}' height='22' rx='11' fill='{farbe}' fill-opacity='0.22'/>"
             + text(x_ende - w / 2, y + 1, label, "middle", size=MIN_SCHRIFT, weight="700", fill=TEXT_STARK))
 
@@ -253,10 +349,14 @@ def chips(x: float, y: float, eintraege: list[tuple[str, str, str]], bis: float 
         w = chip_breite(label)
         if xx + w > bis:
             break
-        out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='{CHIP_H}' rx='7' fill='{farbe}' fill-opacity='0.14' "
-                   f"stroke='{farbe}' stroke-opacity='0.5' stroke-width='1'/>")
-        out.append(symbol(form, xx + 7, y + 6, farbe, 14))
-        out.append(text(xx + 27, y + 18.5, label, size=MIN_SCHRIFT, weight="700", fill=TEXT_STARK))
+        s = satt(farbe)
+        if s:
+            out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='{CHIP_H}' rx='7' fill='{s[0]}'/>")
+        else:
+            out.append(f"<rect x='{xx:.1f}' y='{y:.1f}' width='{w:.1f}' height='{CHIP_H}' rx='7' fill='{farbe}' fill-opacity='0.14' "
+                       f"stroke='{farbe}' stroke-opacity='0.5' stroke-width='1'/>")
+        out.append(symbol(form, xx + 7, y + 6, s[1] if s else farbe, 14))
+        out.append(text(xx + 27, y + 18.5, label, size=MIN_SCHRIFT, weight="700", fill=s[1] if s else TEXT_STARK))
         xx += w + 6
     return "".join(out)
 
@@ -299,10 +399,21 @@ def hinweis(s: str, status: str = INFO) -> str:
     if not s:
         return ""
     zeichen = STATUS_ZEICHEN.get(status, "")
-    body = (f"<circle cx='14' cy='14' r='10' fill='{status}' fill-opacity='0.85'/>"
-            + text(14, 18.5, zeichen, "middle", fill="#ffffff", weight="700", size=MIN_SCHRIFT)
+    body = ((satter_kreis(14, 14, 10, status, zeichen)
+             or f"<circle cx='14' cy='14' r='10' fill='{status}' fill-opacity='0.85'/>"
+             + text(14, 18.5, zeichen, "middle", fill="#ffffff", weight="700", size=MIN_SCHRIFT))
             + text(32, 19, fit(s, S_TEXT, BREITE - 36), size=S_TEXT, fill=TEXT_STARK))
     return svg(30, f"{zeichen} {s}", body)
+
+
+def satter_kreis(cx: float, cy: float, r: float, farbe: str, zeichen: str) -> str:
+    """A status disc in full colour with its sign (never colour alone), cy = centre. "" in a scheme without saturated chips
+    (`mittel`): the caller then draws its pale disc as before."""
+    s = satt(farbe)
+    if not s:
+        return ""
+    return (f"<circle cx='{cx:g}' cy='{cy:.1f}' r='{r:g}' fill='{s[0]}'/>"
+            + text(cx, cy + 4.5, zeichen, "middle", fill=s[1], weight="700", size=MIN_SCHRIFT))
 
 
 def zeitstrahl(titel: str, etappen: list[dict[str, Any]], alt: str | None = None) -> str:
@@ -324,8 +435,10 @@ def zeitstrahl(titel: str, etappen: list[dict[str, Any]], alt: str | None = None
         body.append(text(XC, y + 25, fit(e.get("line", ""), MIN_SCHRIFT, XR - XC - (rw if e.get("right_sub") else 0) - 6)))
         if rechts:
             cw = rw - 4
-            body.append(f"<rect x='{XR - cw:.1f}' y='{y - 13:.1f}' width='{cw:.1f}' height='25' rx='12.5' fill='{AKZENT}' fill-opacity='0.16'/>"
-                        + text(XR - cw / 2, y + 5, rechts, "middle", weight="700", size=S_TITEL, fill=AKZENT)
+            s = satt(AKZENT)
+            kapsel = f"fill='{s[0]}'" if s else f"fill='{AKZENT}' fill-opacity='0.16'"
+            body.append(f"<rect x='{XR - cw:.1f}' y='{y - 13:.1f}' width='{cw:.1f}' height='25' rx='12.5' {kapsel}/>"
+                        + text(XR - cw / 2, y + 5, rechts, "middle", weight="700", size=S_TITEL, fill=s[1] if s else AKZENT)
                         + text(XR - cw / 2, y + 27, fit(e.get("right_sub", ""), MIN_SCHRIFT, max(cw, 70)), "middle"))
         hoehe = 56.0
         if e.get("bar"):
