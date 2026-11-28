@@ -170,19 +170,14 @@ class WeeklyFullSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         self.vehicle.weekly_full = last is not None and last.state == "on"   # default off
-        if last is not None and isinstance(last.attributes.get("done_week"), str):
-            self.vehicle.weekly_done = last.attributes["done_week"]
+        if last is not None:   # a mark from an older version (no day stored) is dropped, see vollladen.restore_done
+            from . import vollladen as vl
+
+            self.vehicle.weekly_done, self.vehicle.weekly_done_day = vl.restore_done(last.attributes)
         if last is not None:   # a full charge kept for a departure survives a restart in the night
             from datetime import date as _date
 
             from homeassistant.util import dt as dt_util
-
-            done_day = last.attributes.get("done_day")   # missing from older versions: then the week alone counts
-            if isinstance(done_day, str):
-                try:
-                    self.vehicle.weekly_done_day = _date.fromisoformat(done_day)
-                except ValueError:
-                    pass
 
             hold, day = dt_util.parse_datetime(str(last.attributes.get("hold_until") or "")), last.attributes.get("hold_day")
             if hold is not None and isinstance(day, str):

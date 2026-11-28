@@ -68,9 +68,22 @@ def _allowed(days) -> tuple[int, ...]:
     return DAY_SETS.get(days or DEFAULT_DAYS, DAY_SETS[DEFAULT_DAYS]) if isinstance(days, str) or days is None else tuple(days)
 
 
+def restore_done(attrs) -> tuple[str | None, date | None]:
+    """The 'week done' mark from the stored state of the switch: (week, day) or (None, None). A mark without a day (stored by an
+    older version, which counted any day) is not trusted: it may stem from a day that is not ticked, and the full charge of the
+    weekend would be missed. Missing a repeat full charge costs little; a missed one is the bug that was seen."""
+    week, day = (attrs or {}).get("done_week"), (attrs or {}).get("done_day")
+    if not isinstance(week, str) or not isinstance(day, str):
+        return None, None
+    try:
+        return week, date.fromisoformat(day)
+    except ValueError:
+        return None, None
+
+
 def done_this_week(today: date, days, done_week: str | None, done_day: date | None = None) -> bool:
-    """Is this week done? Only when the car was full for a day that is still ticked. Without a day (stored by an older version)
-    the week alone counts, as before."""
+    """Is this week done? Only when the car was full for a day that is still ticked. Without a day the week alone counts (a state
+    stored by an older version is dropped when it is restored, see restore_done)."""
     if done_week != week_key(today):
         return False
     return done_day is None or done_day.weekday() in _allowed(days)

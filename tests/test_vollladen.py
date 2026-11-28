@@ -121,6 +121,28 @@ class DoneOnAnAllowedDayTests(unittest.TestCase):
         self.assertTrue(vl.done_this_week(self.SUN2, "weekend", vl.week_key(self.SAT2), self.SAT2))   # former selection name
 
 
+class RestoreDoneTests(unittest.TestCase):
+    """A week marked done by an older version (no `done_day` stored) is not trusted: it may have been marked on a day that is not
+    ticked, and then the full charge of the weekend would be missed (field case 28.11.2026: the switch had to be turned off and on)."""
+
+    TUE = date(2026, 11, 24)
+
+    def test_legacy_state_without_a_day_is_ignored(self):
+        self.assertEqual(vl.restore_done({"done_week": vl.week_key(self.TUE)}), (None, None))
+
+    def test_state_with_a_day_is_kept(self):
+        self.assertEqual(vl.restore_done({"done_week": vl.week_key(self.TUE), "done_day": self.TUE.isoformat()}),
+                         (vl.week_key(self.TUE), self.TUE))
+
+    def test_new_state_without_a_full_charge_stays_empty(self):
+        self.assertEqual(vl.restore_done({"done_week": None, "done_day": None}), (None, None))
+
+    def test_broken_values_do_not_crash(self):
+        self.assertEqual(vl.restore_done({"done_week": 5, "done_day": "kaputt"}), (None, None))
+        self.assertEqual(vl.restore_done({"done_week": "2026-W48", "done_day": "kaputt"}), (None, None))
+        self.assertEqual(vl.restore_done({}), (None, None))
+
+
 class AppliesTests(unittest.TestCase):
     def test_departure_after_the_day(self):
         now = datetime(2026, 11, 20, 18, 0, tzinfo=TZ)
