@@ -10,8 +10,9 @@ light and a dark background, close to the default colours of the Home Assistant 
 
 from __future__ import annotations
 
+import re
 from typing import Any
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape as _escape
 
 BREITE = 400                     # width of every image: a phone shows it about 1:1 (an iPhone card: about 360 px)
 # font sizes (px at a width of 400; field 22.11.2026 on an iPhone: 11 px was too small). Never below MIN_SCHRIFT.
@@ -33,25 +34,37 @@ OK, INFO, WARNUNG, FEHLER = "#43a047", "#1e88e5", "#f9a825", "#e53935"
 STATUS_ZEICHEN = {OK: "✓", INFO: "ⓘ", WARNUNG: "⚠", FEHLER: "✕"}   # never colour alone
 
 
-def breite_von(s: str, size: float) -> float:
-    """Rough width of a text in px (0.56 x the size per character)."""
-    return len(str(s)) * size * 0.56
+_STEUERZEICHEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")   # not allowed in XML: one of them makes the whole image invalid
 
 
-def fit(s: str, size: float, room: float) -> str:
+def escape(s: Any) -> str:
+    """Text for SVG: & < > escaped, control characters that XML does not allow removed (tab and line breaks stay)."""
+    return _escape(_STEUERZEICHEN.sub("", str(s)))
+
+
+def _faktor(fett: bool) -> float:
+    return 0.62 if fett else 0.56      # px per character and px of size; bold text runs wider
+
+
+def breite_von(s: str, size: float, fett: bool = False) -> float:
+    """Rough width of a text in px (0.56 x the size per character, bold 0.62)."""
+    return len(str(s)) * size * _faktor(fett)
+
+
+def fit(s: str, size: float, room: float, fett: bool = False) -> str:
     """The text, cut with … so that it fits into `room` px (a phone must never get a line that runs out)."""
     s = str(s or "")
     size = max(MIN_SCHRIFT, size)
-    if breite_von(s, size) <= room:
+    if breite_von(s, size, fett) <= room:
         return s
-    n = max(1, int(room / (size * 0.56)) - 1)
+    n = max(1, int(room / (size * _faktor(fett))) - 1)
     return s[:n].rstrip() + "…"
 
 
 def svg(h: float, title: str, body: str, w: int = BREITE) -> str:
     """A whole image with a `<title>` (read by a screen reader)."""
     return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h:.0f}' width='{w}' font-family='sans-serif' "
-            f"font-size='12'><title>{escape(str(title))}</title>{body}</svg>")
+            f"font-size='{MIN_SCHRIFT}'><title>{escape(title)}</title>{body}</svg>")
 
 
 def text(x: float, y: float, s: Any, anchor: str = "start", fill: str = TEXT_LEISE, weight: str = "400",
@@ -60,7 +73,7 @@ def text(x: float, y: float, s: Any, anchor: str = "start", fill: str = TEXT_LEI
         return ""
     size = max(MIN_SCHRIFT, size)   # a phone must be able to read every word
     return (f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill}' font-weight='{weight}' "
-            f"font-size='{size}'>{escape(str(s))}</text>")
+            f"font-size='{size}'>{escape(s)}</text>")
 
 
 def kachel(x: float, y: float, w: float, wert: Any, einheit: str, label: str) -> str:
@@ -70,7 +83,7 @@ def kachel(x: float, y: float, w: float, wert: Any, einheit: str, label: str) ->
     v = str(wert)
     return (f"<rect x='{x:.1f}' y='{y:.1f}' width='{w - 6:.1f}' height='58' rx='10' fill='{FLAECHE}' fill-opacity='0.10'/>"
             + text(x + 8, y + 27, v, weight="700", size=S_GROSS, fill=TEXT_STARK)
-            + text(x + 12 + breite_von(v, S_GROSS), y + 27, fit(einheit, MIN_SCHRIFT, w - 26 - breite_von(v, S_GROSS)))
+            + text(x + 12 + breite_von(v, S_GROSS, True), y + 27, fit(einheit, MIN_SCHRIFT, w - 26 - breite_von(v, S_GROSS, True)))
             + text(x + 8, y + 48, fit(label, MIN_SCHRIFT, w - 16)))
 
 
@@ -180,7 +193,7 @@ def marke(x_ende: float, y: float, label: str, farbe: str) -> str:
     """A small status pill, right-aligned at `x_ende` (y = baseline of its text)."""
     if not label:
         return ""
-    w = breite_von(label, MIN_SCHRIFT) + 16
+    w = breite_von(label, MIN_SCHRIFT, True) + 16
     return (f"<rect x='{x_ende - w:.1f}' y='{y - 15:.1f}' width='{w:.1f}' height='22' rx='11' fill='{farbe}' fill-opacity='0.22'/>"
             + text(x_ende - w / 2, y + 1, label, "middle", size=MIN_SCHRIFT, weight="700", fill=TEXT_STARK))
 
@@ -211,7 +224,7 @@ CHIP_H = 26                      # height of a chip; a row of chips takes CHIP_H
 
 
 def chip_breite(label: str) -> float:
-    return breite_von(label, MIN_SCHRIFT) + 36
+    return breite_von(label, MIN_SCHRIFT, True) + 36
 
 
 def chip_zeilen(x: float, eintraege: list[tuple[str, str, str]], bis: float = BREITE - 4) -> list[list[tuple[str, str, str]]]:
@@ -296,17 +309,17 @@ def zeitstrahl(titel: str, etappen: list[dict[str, Any]], alt: str | None = None
     """A timeline: per stage the time on the left, a mark on the line, title and subtitle in the middle, the value on the
     right in a capsule; a stage with `bar` gets a stacked bar and `note` below it. See docs/DESIGN_DASHBOARD.md."""
     XT, XM, XC, XR = 4, 118, 136, BREITE - 4
-    body = [text(XT, 20, fit(titel, S_TITEL, BREITE - 8), weight="700", size=S_TITEL, fill=TEXT_STARK)]
+    body = [text(XT, 20, fit(titel, S_TITEL, BREITE - 8, True), weight="700", size=S_TITEL, fill=TEXT_STARK)]
     y, marks = 50.0, []
     for e in etappen:
         rechts = str(e.get("right") or "")
-        rw = breite_von(rechts, S_TITEL) + 16 if rechts else 0
+        rw = breite_von(rechts, S_TITEL, True) + 16 if rechts else 0
         farbe = e.get("colour") or TEXT_STARK
-        gm = S_TEXT + 1 if breite_von(e.get("main", ""), S_TEXT + 1) <= XM - XT - 12 else MIN_SCHRIFT   # a long day name: a bit smaller
-        body.append(text(XT, y + 5, fit(e.get("main", ""), gm, XM - XT - 12), weight="700", size=gm,
+        gm = S_TEXT + 1 if breite_von(e.get("main", ""), S_TEXT + 1, True) <= XM - XT - 12 else MIN_SCHRIFT   # a long day name: a bit smaller
+        body.append(text(XT, y + 5, fit(e.get("main", ""), gm, XM - XT - 12, True), weight="700", size=gm,
                          fill=e.get("main_colour") or TEXT_STARK))
         body.append(text(XT, y + 25, fit(e.get("sub", ""), MIN_SCHRIFT, XM - XT - 12)))
-        body.append(text(XC, y + 5, fit(e.get("title", ""), S_TEXT + 1, XR - XC - rw - 6), weight="700", size=S_TEXT + 1, fill=TEXT_STARK))
+        body.append(text(XC, y + 5, fit(e.get("title", ""), S_TEXT + 1, XR - XC - rw - 6, True), weight="700", size=S_TEXT + 1, fill=TEXT_STARK))
         # the line under the title gets the whole width when the capsule's subtitle is short
         body.append(text(XC, y + 25, fit(e.get("line", ""), MIN_SCHRIFT, XR - XC - (rw if e.get("right_sub") else 0) - 6)))
         if rechts:
