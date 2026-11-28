@@ -751,13 +751,13 @@ WAECHTER_TEXT = {
            "Der **Viertelstunden-Wächter** hält die Viertelstunden-Spitze deines Hauses unter einer Grenze: Er schaltet Wallbox, "
            "Wärmepumpe oder Boiler kurz zurück, bevor eine teure Spitze entsteht. Plugwhen findet ihn automatisch und plant das "
            "Laden dann unter dieser Grenze.\n\n"
-           f"Kostenlos im [HACS-Marketplace]({WAECHTER_LINK}) · mehr auf [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/)\n\n"
+           f"Kostenlos im [Marketplace]({WAECHTER_LINK}) · mehr auf [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/)\n\n"
            "*Nach der Installation: Dashboard neu erstellen, dann verschwindet diese Karte.*"),
     "en": ("Goes well with: Viertelstunden-Wächter",
            "The **Viertelstunden-Wächter** (quarter-hour peak guard) keeps the quarter-hour peak of your house below a limit: it "
            "turns the wallbox, heat pump or water heater down for a moment before an expensive peak builds up. Plugwhen finds it "
            "automatically and then plans the charging below that limit.\n\n"
-           f"Free in the [HACS marketplace]({WAECHTER_LINK}) · more at [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/?lang=en)\n\n"
+           f"Free in the [Marketplace]({WAECHTER_LINK}) · more at [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/?lang=en)\n\n"
            "*After installing it: create the dashboard again, then this card disappears.*"),
 }
 

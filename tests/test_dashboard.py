@@ -234,6 +234,10 @@ class DashboardTest(unittest.TestCase):
             text = json.dumps(last, ensure_ascii=False)
             self.assertEqual(last["cards"][0], {"type": "heading", "heading": head, "icon": "mdi:shield-check-outline"})
             self.assertIn("repository=viertelstunden-waechter", text)    # straight into the marketplace
+            self.assertIn("my.home-assistant.io/redirect/hacs_repository/", text)   # the link stays as it is
+            self.assertIn("[Marketplace](https://my.home-assistant.io/", text)      # the visible text says "Marketplace" (28.11.2026)
+            self.assertNotIn("HACS", text.replace("redirect/hacs_repository", ""))
+            self.assertNotIn("hacs", text.replace("redirect/hacs_repository", "").lower())
             self.assertIn("aiwhatelse.eu/spitzenwaechter", text)
             self.assertIn(after, text)
             for v in views[1:]:
