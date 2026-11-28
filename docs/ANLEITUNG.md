@@ -1,6 +1,6 @@
 # Plugwhen – Anleitung (Deutsch)
 
-Stand: Version 0.9.0. Plugwhen **plant und zeigt an**. Steuern tut es erst, wenn Sie es wollen: in der Betriebsart „Über evcc“ (Plan in evcc) oder „Direkt“ (Plugwhen schaltet die Wallbox selbst, erst nach bestandenem Lernmodus). Standard ist „Lernen“: Plugwhen schaltet nichts und schreibt nur auf, was es tun würde.
+Stand: Version 0.9.0. Plugwhen **plant und zeigt an**. Steuern tut es erst, wenn du es willst: in der Betriebsart „Über evcc“ (Plan in evcc) oder „Direkt“ (Plugwhen schaltet die Wallbox selbst, erst nach bestandenem Lernmodus). Standard ist „Lernen“: Plugwhen schaltet nichts und schreibt nur auf, was es tun würde.
 
 ## Wofür?
 
@@ -24,7 +24,7 @@ es das Laden bis zur nächsten Abfahrt.
 | Abfahrt (Zeit- oder Datum/Zeit-Entität) | optional | ersetzt die gelernte Abfahrt |
 | Benachrichtigungsdienste (durch Komma getrennt) | optional | die Warnung, z. B. an zwei Handys |
 
-Je Auto stellen Sie Akkugröße, Reserve (km), Verbrauch (bis der echte Wert gelernt ist) und die **Wallbox-Leistung** ein (höchste und kleinste,
+Je Auto stellst du Akkugröße, Reserve (km), Verbrauch (bis der echte Wert gelernt ist) und die **Wallbox-Leistung** ein (höchste und kleinste,
 z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird nirgends vorausgesetzt.
 
 ## Einrichten
@@ -32,8 +32,8 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
 1. Integration hinzufügen: Einstellungen → Geräte & Dienste → Integration hinzufügen → **Plugwhen**. Ein Assistent führt in zwei
    Schritten durch:
    1. **Was ist da?** Plugwhen zeigt, was es gefunden hat: den Viertelstunden-Wächter (wird gleich verbunden) und evcc (Adresse vom
-      Wächter oder auf diesem Rechner gefunden). Nur wenn evcc woanders läuft und nicht gefunden wurde, tragen Sie die Adresse ein.
-   2. **Ihre Autos:** **Auto hinzufügen**. Das Formular ist aus dem Wächter und evcc vorbefüllt, soweit es geht; nötig sind je Auto
+      Wächter oder auf diesem Rechner gefunden). Nur wenn evcc woanders läuft und nicht gefunden wurde, trag die Adresse ein.
+   2. **Deine Autos:** **Auto hinzufügen**. Das Formular ist aus dem Wächter und evcc vorbefüllt, soweit es geht; nötig sind je Auto
       Kilometerstand und Ladestand. Mehrere Autos nacheinander, dann **Einrichtung abschließen**.
 2. Weitere Autos später auf der Integrationsseite: **Fahrzeug hinzufügen**.
 3. Optional über das Zahnrad: den **Viertelstunden-Wächter** wählen (wird vorgeschlagen, wenn er installiert ist), Solarprognose an/aus und Abzug,
@@ -91,7 +91,7 @@ Home Assistant hebt den Verlauf eines Stecker-Sensors nur wenige Tage auf, Binä
 Abstecken deshalb selbst mit (etwa ein Jahr; beim ersten Start übernimmt es, was der Recorder noch hat). Der Sensor *Bereit zur Abfahrt* zeigt im
 Attribut `plugging`: wie oft und wie viele Nächte in vier Wochen angesteckt, typische Ansteck- und Abziehzeit.
 
-**Niemand muss täglich anstecken.** Stecken Sie an wie gewohnt; „Bitte anstecken“ kommt nur, wenn die Reserve bis zur nächsten Abfahrt nicht reicht.
+**Niemand muss täglich anstecken.** Steck an wie gewohnt; „Bitte anstecken“ kommt nur, wenn die Reserve bis zur nächsten Abfahrt nicht reicht.
 
 ## Die Warnung
 
@@ -103,7 +103,7 @@ Bei „nicht erreichbar“ und „zu spät“ bittet sie dann trotzdem ums Anste
 
 ## Potenzialrechner
 
-Sensor *Potenzial durch verteiltes Laden* und Dienst `plugwhen.calculate_potential` (nur Administratoren). Er spielt Ihren eigenen Verlauf nach
+Sensor *Potenzial durch verteiltes Laden* und Dienst `plugwhen.calculate_potential` (nur Administratoren). Er spielt deinen eigenen Verlauf nach
 (90 Tage Netzbezugszähler, Wallbox-Zähler, Kilometerstand) und vergleicht vier Ladeweisen: höchste Viertelstunde je Monat, Leistungspreis und wie
 oft das Auto nicht fertig gewesen wäre.
 
@@ -124,7 +124,7 @@ Urteil: *lohnt sich*, *Einstellung reicht* (die eigene Funktion der Wallbox scha
 - Spitze eines Monats = höchste Stunde des Hauses + 0,7 kW (so weit liegt eine Viertelstunde über dem Stundenmittel) + das Auto in der jeweiligen Ladeweise.
 - **Woher die Preise kommen:** aus den Plugwhen-Einstellungen (Leistungspreis je kW und Jahr bis zur Schwelle, darüber, Schwelle; 0 = ein Preis) oder,
   wenn dort nichts steht, vom gewählten Spitzenwächter.
-- **Ohne Wächter** tragen Sie die Preise und den Netzbezugszähler in Plugwhen ein; die Zeile „nur Spitzenwächter“ fehlt dann.
+- **Ohne Wächter** trägst du die Preise und den Netzbezugszähler in Plugwhen ein; die Zeile „nur Spitzenwächter“ fehlt dann.
 - **Ganz ohne Preise** zeigt er nur kW; das Urteil funktioniert trotzdem, weil es an den kW hängt.
 - „Höchste Spitze“ ist der schlechteste Monat, die Kosten sind der Durchschnitt der Monate – deshalb passen die zwei Spalten nicht 1:1 zusammen.
 - Eine Schätzung aus Stundenwerten, keine Rechnung.
@@ -148,7 +148,7 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
 - **Moduswechsel** (Lademodus mit Sonnen- und Netzmodus): in den geplanten Netz-Fenstern Netzmodus, sonst zurück.
 - **Nur Start/Stopp:** Start am Anfang, Stopp am Ende eines geplanten Fensters.
 
-Plugwhen ändert nur zurück, was es selbst gesetzt hat. Stellen Sie die Wallbox zwischendurch selbst um, lässt Plugwhen sie bis zur
+Plugwhen ändert nur zurück, was es selbst gesetzt hat. Stellst du die Wallbox zwischendurch selbst um, lässt Plugwhen sie bis zur
 nächsten Abfahrt in Ruhe; nur die Sicherheitsprüfung („Jetzt laden“) greift trotzdem ein. Ist die Wallbox kurz nicht erreichbar,
 wartet Plugwhen und vergisst nichts.
 
@@ -189,7 +189,7 @@ ausgelassen wurden, steht im Attribut `trip_days_skipped`.
 
 - evcc ist **optional** und wird nur **gelesen** (über seine Adresse, evcc kann irgendwo im Netz laufen). Die Adresse kommt aus dem Wächter
   oder wird in den Einstellungen von Plugwhen eingetragen; ein evcc auf demselben Rechner (Add-on) wird vorgeschlagen. Ein **Passwort** für evcc
-  tragen Sie immer in Plugwhen selbst ein: Plugwhen liest nie ein Passwort, das eine andere Integration (auch der Wächter) gespeichert hat.
+  trägst du immer in Plugwhen selbst ein: Plugwhen liest nie ein Passwort, das eine andere Integration (auch der Wächter) gespeichert hat.
 - Kilometerstand und Ladestand bleiben die Sensoren des Autos: ohne sie kann Plugwhen nicht rechnen.
 - Beim Hinzufügen eines Fahrzeugs werden die Autos aus evcc angeboten (Name, Akkugröße, Ladeleistung). „Angesteckt“ und „lädt“ kommen aus
   evcc, solange dafür kein Sensor eingetragen ist.
@@ -200,7 +200,7 @@ ausgelassen wurden, steht im Attribut `trip_days_skipped`.
   was in evcc gerade eingestellt ist.
   Es wird noch nichts geschrieben (Lernmodus). Ein in evcc selbst gesetzter Plan würde nie überschrieben. **Ohne evcc** schaltet Plugwhen
   die Wallbox später selbst; im Lernmodus zeigt „Würde schalten“, was es täte.
-- **Betriebsart „Über evcc“** (je Auto, neben „Aus“ und „Lernen“, nur bei einem Auto mit evcc-Fahrzeug; die Wahl bleibt nach einem Neustart; es schaltet immer nur einer, evcc oder später Plugwhen direkt, Sie wählen): Plugwhen schreibt den Plan für die erste nötige Abfahrt in evcc und hält ihn aktuell
+- **Betriebsart „Über evcc“** (je Auto, neben „Aus“ und „Lernen“, nur bei einem Auto mit evcc-Fahrzeug; die Wahl bleibt nach einem Neustart; es schaltet immer nur einer, evcc oder später Plugwhen direkt, du wählst): Plugwhen schreibt den Plan für die erste nötige Abfahrt in evcc und hält ihn aktuell
   (evcc lädt dann); wird er nicht mehr gebraucht, wird er entfernt. Geändert werden **nur Pläne, die Plugwhen selbst geschrieben hat**,
   einen in evcc selbst gesetzten Plan fasst es nie an. Wochenpläne werden vorerst nur vorgeschlagen.
 - Karte **„Woher die Daten kommen“**: für jeden Wert, ob er von einem Sensor, aus evcc oder gelernt ist.
@@ -210,7 +210,7 @@ ausgelassen wurden, steht im Attribut `trip_days_skipped`.
 Beide laufen auch allein. Es genügt, die andere Integration in den Einstellungen zu wählen, Entitäten müssen nicht ausgesucht werden:
 
 - Plugwhen liest die **Last-Prognose** des Wächters (erwarteter Bezug, Spitzenziel), seinen Zähler, die Preise und die Grenze.
-  Diese Werte laufen mit: Ändern Sie die Grenze im Wächter, rechnet Plugwhen sofort damit.
+  Diese Werte laufen mit: Änderst du die Grenze im Wächter, rechnet Plugwhen sofort damit.
 - **Wenig einzustellen:** Ist der Wächter schon installiert, wenn Plugwhen eingerichtet wird, ist er sofort verbunden. Beim Hinzufügen eines
   Fahrzeugs füllt Plugwhen das Formular mit dem, was der Wächter über das Auto und die Wallbox weiß: Name, Ladestand, Akkugröße,
   Ladeleistung, Stecker-Sensor, Benachrichtigung, dazu Kilometerstand und Energiezähler vom selben Gerät. Diese Werte werden einmal kopiert,
@@ -223,8 +223,8 @@ Beide laufen auch allein. Es genügt, die andere Integration in den Einstellunge
 
 ## Dashboard
 
-Der Dienst **Dashboard erstellen** (`plugwhen.create_dashboard`, nur Administratoren) baut das Dashboard mit den Entitäten **Ihrer** Installation,
-für alle Fahrzeuge, auf Deutsch oder Englisch und in Ihrer Währung: nächste Abfahrt, Ladeplan (woher der Strom kommt), Potenzial mit
+Der Dienst **Dashboard erstellen** (`plugwhen.create_dashboard`, nur Administratoren) baut das Dashboard mit den Entitäten **deiner** Installation,
+für alle Fahrzeuge, auf Deutsch oder Englisch und in deiner Währung: nächste Abfahrt, Ladeplan (woher der Strom kommt), Potenzial mit
 Vergleichstabelle, Steckzeiten, Einstellungen und gelernte Woche. Nur Standardkarten.
 
 **So geht's:** Entwicklerwerkzeuge → Aktionen → *Dashboard erstellen* ausführen, die ganze Antwort (oder das YAML aus der Benachrichtigung) kopieren.
@@ -286,7 +286,7 @@ Leistung und bei voller Leistung nötig ist.
   der Anbieter sie liefert, danach rechnet die Vorausschau mit dem Netz.
 - Das Plan-Bild zeigt den spätesten Start bei voller Leistung als gestrichelte Linie.
 
-## Wann laden Sie? (die Ladegewohnheit)
+## Wann lädst du? (die Ladegewohnheit)
 
 Sensor **Ladegewohnheit** (Anteil der Energie, die nachts, 20 bis 7 Uhr, in den letzten 90 Tagen geladen wurde) und eine Grafik je Wochentag: die Energie an
 einem durchschnittlichen Montag, Dienstag und so weiter, **tagsüber (9 bis 17 Uhr)**, **nachts** und dazwischen. Sie braucht nur den Energiezähler der
@@ -295,7 +295,7 @@ Laden in der Nacht ist, wo Netzstrom und Spitzen herkommen. Unter 28 Tagen Daten
 
 ## Bringt das Lernen etwas? (eine Prüfung am eigenen Verlauf)
 
-Sensor **Bringt das Lernen etwas?** (und eine Karte mit zwei Grafiken im Dashboard). Er geht den Verlauf *Ihres* Autos Tag für Tag durch, und an
+Sensor **Bringt das Lernen etwas?** (und eine Karte mit zwei Grafiken im Dashboard). Er geht den Verlauf *deines* Autos Tag für Tag durch, und an
 jedem Tag kennt das Modell nur die Tage davor. Zwei Fragen:
 
 - **Hätte die Reichweite gereicht?** Mit der festen Reserve allein (was ein Auto ohne Lernen vorhielte) und mit der Reserve, angehoben um das
@@ -322,7 +322,7 @@ Je Auto hat die Auswahl *Betriebsart* die Stellungen **Aus**, **Lernen** (Standa
   Fenster, der Plan ist abgearbeitet, das Ziel ist knapp also so viel wie möglich sofort, Ladestand unbekannt, Auto nicht angesteckt, nichts
   nötig), wann sich die Entscheidung voraussichtlich ändert und mit welcher Leistung;
 - ein **Protokoll** der letzten Entscheidungen (nur Änderungen werden notiert);
-- ein **Vergleich mit der Wirklichkeit** je Tag (60 Tage aufgehoben), wenn Sie die Entität *lädt gerade* und/oder den *Energiezähler der
+- ein **Vergleich mit der Wirklichkeit** je Tag (60 Tage aufgehoben), wenn du die Entität *lädt gerade* und/oder den *Energiezähler der
   Wallbox* eingetragen haben: wie lange Entscheidung und Wallbox übereinstimmten, wie viele Stunden die Wallbox lud, obwohl Plugwhen
   pausiert hätte, und wie viel Energie in diesen Stunden kam, und umgekehrt. Beispiel: *hätte 3 h pausiert, aber 9 kWh kamen an*.
 
@@ -335,7 +335,7 @@ Entscheidung, dem Vergleich der letzten 7 Tage und dem Protokoll.
 
 ## Anonyme Daten teilen (freiwillig) und Rückmeldung
 
-**Aus, solange Sie es nicht einschalten.** Der letzte Schritt der Einrichtung fragt danach, danach der Schalter *Anonyme Daten
+**Aus, solange du es nicht einschaltest.** Der letzte Schritt der Einrichtung fragt danach, danach der Schalter *Anonyme Daten
 teilen* am Gerät der Integration. Solange er an ist, geht an `aiwhatelse.eu`:
 
 | Was | Wann | Inhalt |
@@ -354,7 +354,7 @@ und voriger Monat), und Plugwhen vergisst die Flottenwerte. Der Dienst löscht d
 Zusammenfassungen und Zusammenfassungen, die an Forschung oder Partner weitergegeben werden. Immer aus mindestens 10
 Installationen, nie einzelne Autos oder Haushalte.
 
-**Was Sie davon haben:** Solange Ihr Auto noch keine eigenen Werte hat, rechnet Plugwhen mit dem Verbrauch vieler gleicher Autos
+**Was du davon hast:** Solange dein Auto noch keine eigenen Werte hat, rechnet Plugwhen mit dem Verbrauch vieler gleicher Autos
 (ab 5 Autos eines Modells, sonst aller Autos), bei Kälte und Wärme. Reihenfolge: eigene Kurve, eigenes Modell, alle Autos,
 Startwerte. Das Attribut `fleet` am Sensor *Gelernte Tage* zeigt, was verwendet wird.
 

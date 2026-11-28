@@ -141,7 +141,7 @@ erstellen“ auf die erste Seite. Auf „Heute“ steht nur, was jetzt zählt; D
 | Wochengrafik, Grundlagen | Woche | Woche | – |
 | Die nächsten Abfahrten (Balkengrafik + Text) | Woche | Woche: nur der Text, unter der Wochengrafik | die Balkengrafik zeigte dieselben Abfahrten wie die Wochengrafik (`horizon_chart` bleibt Attribut) |
 | Eingetragene Fahrten | Woche | Woche | – |
-| Lernmodus, Bringt das Lernen?, Sonne und gelernte Werte, Wann laden Sie?, Steckzeiten | Lernen (5 Abschnitte) | Einstellungen › **Lernen und Lernstand** (ein Abschnitt, Untertitel je Thema) | eine Gruppe |
+| Lernmodus, Bringt das Lernen?, Sonne und gelernte Werte, Wann lädst du?, Steckzeiten | Lernen (5 Abschnitte) | Einstellungen › **Lernen und Lernstand** (ein Abschnitt, Untertitel je Thema) | eine Gruppe |
 | Flottenwerte aus (nur bei ausgeschaltetem Teilen) | Lernen oben | Einstellungen, nach den Reglern | – |
 | Einstellungen (Regler), Betriebsart | Details / Lernen / Plan für evcc (Betriebsart doppelt) | Einstellungen › **Einstellungen**, Betriebsart einmal | doppelt |
 | Sonnenanteil beim Laden | Details | Einstellungen › **Ladeplan und Wallbox** | – |

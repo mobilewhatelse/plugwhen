@@ -1,7 +1,7 @@
 # Kompatibilität: Autos und Wallboxen
 
 Plugwhen kennt keine Marken, nur Rollen: Es braucht vom Auto den **Kilometerstand** und den **Ladestand**. Von der Wallbox sind ein Steckersensor und
-der Energiezähler empfohlen, eine Steuerung ist nur nötig, wenn Plugwhen selbst laden soll (Betriebsart *Direkt*). Ob **Ihr** Gerät funktioniert,
+der Energiezähler empfohlen, eine Steuerung ist nur nötig, wenn Plugwhen selbst laden soll (Betriebsart *Direkt*). Ob **dein** Gerät funktioniert,
 hängt davon ab, welche Entitäten die Home-Assistant-Integration anbietet. Diese Seite zeigt, was geprüft wurde und wobei wir die Hilfe der
 Community brauchen. *Stand: 21.11.2026.*
 
@@ -53,12 +53,12 @@ Plugwhen erkennt die Möglichkeiten einer Wallbox an deren Gerät in Home Assist
 
 Getestet ist bisher **nur die Kombination Mercedes (`mbapi2020`) mit Fronius Wattpilot**, durch den Autor an echter Hardware: Plan, Fahrten aus dem
 Kalender und Abfahrtsmodus (Variante *trip*). Alle anderen Zeilen mit 🟡 stammen aus der freiwilligen Statistik: Die Integration ist eingerichtet,
-mehr wissen wir nicht. Die Betriebsart *Lernen* schaltet nichts; ob die Steuerung (*Direkt*) mit Ihrer Wallbox richtig arbeitet, zeigt erst der
+mehr wissen wir nicht. Die Betriebsart *Lernen* schaltet nichts; ob die Steuerung (*Direkt*) mit deiner Wallbox richtig arbeitet, zeigt erst der
 Lernmodus über etwa zwei Wochen (siehe README).
 
-## So melden Sie einen Test
+## So meldest du einen Test
 
-Ein kurzer Bericht in den [Issues](https://github.com/mobilewhatelse/plugwhen/issues) hilft allen. Bitte nennen Sie:
+Ein kurzer Bericht in den [Issues](https://github.com/mobilewhatelse/plugwhen/issues) hilft allen. Bitte nenne:
 
 1. Integration und Version, Auto und Wallbox
 2. Betriebsart (*Lernen*, *Über evcc* oder *Direkt*) und, bei *Direkt*, welche Variante
