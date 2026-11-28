@@ -174,6 +174,19 @@ potential with the comparison table, plug-in times, settings and the learned wee
 Settings → Dashboards → Add dashboard, open it, three dots → Edit → three dots → Raw configuration editor, paste, save. The service
 **never writes into an existing dashboard**. Create it again after adding a vehicle.
 
+**Colour scheme of the graphics (from 0.10.2).** The graphics of the dashboard are images and cannot follow the theme of Home
+Assistant. Settings → Devices & services → Plugwhen → *Configure* (the connections) → *Colour scheme of the graphics*:
+
+| Choice | For | Text |
+|---|---|---|
+| Mid tones (default) | light and dark themes | the colours as before: existing installations look unchanged |
+| Dark theme | a dark theme | light text, contrast at least 4.5:1 on a dark card |
+| Light theme | a light theme | dark text, contrast at least 4.5:1 on a white card |
+
+Status colours (green, blue, yellow, red), the accent and the alt texts stay the same in every scheme. In *Dark theme* and *Light
+theme* the status chips are drawn saturated. The sensors draw the graphics anew right after saving; the dashboard does not need
+to be created again (the cards only show the graphics of the sensors).
+
 ## Honest numbers: what is learned instead of set
 
 Every number that depends on the house or the car has a default that works everywhere, and Plugwhen replaces it with a learned

@@ -231,6 +231,19 @@ Vergleichstabelle, Steckzeiten, Einstellungen und gelernte Woche. Nur Standardka
 Dann Einstellungen → Dashboards → Dashboard hinzufügen, öffnen, drei Punkte → Bearbeiten → drei Punkte → Roher Konfigurationseditor, einfügen,
 speichern. Der Dienst **schreibt nie in ein bestehendes Dashboard**. Nach dem Hinzufügen eines Fahrzeugs neu erstellen.
 
+**Farbschema der Grafiken (ab 0.10.2).** Die Grafiken des Dashboards sind Bilder und folgen dem Thema von Home Assistant nicht.
+Einstellungen → Geräte & Dienste → Plugwhen → *Konfigurieren* (die Verbindungen) → *Farbschema der Grafiken*:
+
+| Auswahl | Für | Schrift |
+|---|---|---|
+| Mittel (Standard) | helle und dunkle Themen | die Farben wie bisher: bestehende Installationen sehen unverändert aus |
+| Dunkles Thema | ein dunkles Thema | helle Schrift, Kontrast mindestens 4,5:1 auf einer dunklen Karte |
+| Helles Thema | ein helles Thema | dunkle Schrift, Kontrast mindestens 4,5:1 auf einer weißen Karte |
+
+Statusfarben (grün, blau, gelb, rot), die Akzentfarbe und die Alt-Texte bleiben in jedem Schema gleich. In *Dunkles Thema* und
+*Helles Thema* werden die Status-Chips satt gezeichnet. Die Sensoren zeichnen die Grafiken gleich nach dem Speichern neu; das
+Dashboard muss dafür nicht neu erstellt werden (die Karten zeigen nur die Grafiken der Sensoren).
+
 ## Ehrliche Zahlen: was gelernt statt gesetzt wird
 
 Jede Zahl, die vom Haus oder vom Auto abhängt, hat eine Vorgabe, die überall funktioniert, und Plugwhen ersetzt sie durch einen gelernten Wert,
