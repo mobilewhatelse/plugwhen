@@ -162,6 +162,45 @@ def find(domain, fragment):
     return None
 
 
+CAPACITY_FACTOR = 1.15
+
+
+def restart_with_capacity_factor(entry_id, car_name, factor):
+    """docker stop, then the car's learned capacity factor is written into Plugwhen's calibration store (as 0.10.3 keeps it),
+    then docker start. Returns (written, the car's subentry id)."""
+    import os
+    import tempfile
+    subprocess.run(["docker", "stop", CONTAINER], check=False, capture_output=True)
+    tmp = tempfile.mkdtemp()
+
+    def fetch(name):
+        dst = os.path.join(tmp, name)
+        r = subprocess.run(["docker", "cp", f"{CONTAINER}:/config/.storage/{name}", dst], capture_output=True)
+        if r.returncode != 0:
+            return None
+        with open(dst, encoding="utf-8") as f:
+            return json.load(f)
+
+    sub = None
+    for e in ((fetch("core.config_entries") or {}).get("data") or {}).get("entries", []):
+        if e.get("entry_id") == entry_id:
+            for s in e.get("subentries") or []:
+                if s.get("subentry_type") == "vehicle" and (s.get("data") or {}).get("name") == car_name:
+                    sub = s.get("subentry_id")
+    ok = False
+    if sub:
+        name = f"plugwhen.{entry_id}.calib"
+        cal = fetch(name) or {"version": 1, "minor_version": 1, "key": name, "data": {}}
+        calib = cal.setdefault("data", {}).setdefault("calib", {})
+        calib.setdefault("eff", {})[sub] = {"v": factor, "k": "learned_capacity"}
+        dst = os.path.join(tmp, name)
+        with open(dst, "w", encoding="utf-8") as f:
+            json.dump(cal, f)
+        ok = subprocess.run(["docker", "cp", dst, f"{CONTAINER}:/config/.storage/{name}"], capture_output=True).returncode == 0
+    subprocess.run(["docker", "start", CONTAINER], check=False, capture_output=True)
+    return ok, sub
+
+
 def num(eid):
     st = state(eid)
     return float(st["state"]) if st and st["state"] not in ("unknown", "unavailable") else None
@@ -588,9 +627,20 @@ def main():
     if mode_s:
         svc("select", "select_option", {"entity_id": mid, "option": "off"})
     time.sleep(2)
-    subprocess.run(["docker", "restart", CONTAINER], check=False, capture_output=True)
+    # 0.10.3, field 29.11.2026: a learned capacity factor in the calibration store must survive the restart (it was dropped
+    # by the history read right after the start). The restart is stop - write the factor into the store - start.
+    seeded, seeded_sub = restart_with_capacity_factor(entry_id, "Testauto", CAPACITY_FACTOR)
     time.sleep(20)
     log(bool(wait_api(300)), "Home Assistant is back after the restart")
+    log(seeded, "the capacity factor was written into the calibration store", str(seeded_sub))
+
+    def factor_shown():
+        need = find("sensor", "testauto_energy_to_charge")
+        return need and (need.get("attributes") or {}).get("capacity_factor") == CAPACITY_FACTOR
+    ok = wait_for(factor_shown, 120)
+    need = find("sensor", "testauto_energy_to_charge") or {}
+    log(bool(ok), "the learned capacity factor is restored after the restart (need sensor)",
+        str({k: (need.get("attributes") or {}).get(k) for k in ("capacity_factor", "efficiency_kind", "energy_per_pct_kwh")}))
     ok = wait_for(lambda: num(resid) is not None, 120)
     log(bool(ok) and num(resid) == 100.0, "reserve is restored (the value set last)", str(num(resid)))
     log(state(lid)["state"] == "off", "learning switch state is restored (off)")
@@ -604,6 +654,8 @@ def main():
     n_before = num("counter.meldungen") or 0
     time.sleep(70)
     log((num("counter.meldungen") or 0) == n_before, "after the restart the same warning is not repeated", f"counter {num('counter.meldungen')} (before {n_before})")
+    log(bool(factor_shown()), "the capacity factor is still there after the first history read (not dropped)",
+        str(((find("sensor", "testauto_energy_to_charge") or {}).get("attributes") or {}).get("capacity_factor")))
 
     # ---------- remove ----------
     s, d = api("DELETE", f"/api/config/config_entries/entry/{entry_id}")
