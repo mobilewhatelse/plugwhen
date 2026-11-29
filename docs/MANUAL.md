@@ -220,7 +220,9 @@ Plugwhen computes the energy from the wallbox as: missing percentage points x ba
 "rise of the state of charge x battery size" to "energy from the wallbox".
 
 - **Factor up to 1 = efficiency.** As before: on at least 5 days with home charging only the ratio lies between 0.6 and 1.02; the
-  median counts (clamped to 0.75 .. 0.98). The dashboard shows the charging loss as "measured".
+  median counts (clamped to 0.75 .. 0.98). The dashboard shows the charging loss as "measured". This holds only when the single
+  charges do not lie steadily above 1 (next point): the single charges are more exact than the days, on small charges the hourly
+  means lose part of the rise.
 - **Factor above 1 = effective capacity.** In some cars rated capacity and state of charge do not fit together: the wallbox delivers
   clearly less per percentage point than the rated capacity suggests (example: 0.54 instead of 0.74 kWh per point at 66 kWh). Up
   to 0.10.2 such charges counted as "charged elsewhere", nothing was learned, and plan and next-trip energy were about 35 % too

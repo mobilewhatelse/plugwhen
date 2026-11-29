@@ -214,12 +214,23 @@ def capacity_factor(samples: list[DayRecord], today: date) -> float | None:
 
 
 def learn_efficiency(records: list[DayRecord], sessions: list[DayRecord] | None, today: date) -> tuple[float | None, str | None]:
-    """(value, kind): the charging efficiency as before ("learned", from the days), else the effective-capacity factor
-    ("learned_capacity", from the single charges if there are any, else from the days), else (None, None)."""
+    """(value, kind), in this order:
+
+    1. the effective-capacity factor from the single charges ("learned_capacity"), if they meet `capacity_factor` (at least
+       5 steady charges above 1.02, few normal ones). Field 29.11.2026: the days gave 0.907 from small charges of 4..9 kWh (the
+       hourly means of the state of charge and the 1.5-point step lose part of a small rise), the charges were steady at 1.2 -
+       three energy counters agree with the charges, so they win over the days;
+    2. the charging efficiency from the days as before ("learned"): a car with a normal efficiency has single charges of
+       0.85..0.95, they never meet step 1, so nothing changes for it;
+    3. the factor from the days (only without single charges), else (None, None)."""
+    if sessions:
+        f = capacity_factor(sessions, today)
+        if f is not None:
+            return f, "learned_capacity"
     eff = efficiency_from_records(records)
     if eff is not None:
         return eff, "learned"
-    f = capacity_factor(sessions if sessions else records, today)
+    f = None if sessions else capacity_factor(records, today)
     return (f, "learned_capacity") if f is not None else (None, None)
 
 

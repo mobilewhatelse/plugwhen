@@ -125,6 +125,37 @@ class CapacityFactorTest(unittest.TestCase):
         recs = ratio_records([1.22] * 4) + ratio_records([1.22] * 3, home=2.0) + [DayRecord(TODAY, km=3.0, home_kwh=10.0)]
         self.assertIsNone(capacity_factor(recs, TODAY))
 
+    def test_steady_charges_win_over_normal_days(self):
+        """Field 29.11.2026 after dcd7d82: small days of 0.82..0.92 (the hourly means of the state of charge lose part of a small
+        rise) made the old learning say 0.907, the single charges are steady at about 1.2 (three energy counters agree): the
+        charges win."""
+        days = ratio_records([0.89, 0.91, 0.82, 0.92, 0.84, 0.92], home=6.0) + ratio_records([1.2] * 6, start=date(2026, 11, 10))
+        self.assertIsNotNone(efficiency_from_records(days))
+        f, kind = learn_efficiency(days, user_records(), TODAY)
+        self.assertEqual(kind, "learned_capacity")
+        self.assertEqual(f, capacity_factor(user_records(), TODAY))
+
+    def test_the_users_hourly_statistics_29_11(self):
+        """What charge_sessions gave on the user's statistics on 29.11.2026 (ratios of the last 30 days, one charge of 2.64
+        that was partly elsewhere) next to the days the old learning used."""
+        ratios = [1.268, 1.163, 2.636, 1.162, 1.199, 1.243, 1.174, 1.166, 1.205, 1.104, 1.213, 1.216, 1.187, 1.226, 1.226, 1.33]
+        charges = ratio_records(ratios, start=date(2026, 11, 1))
+        days = ratio_records([0.89, 1.019, 0.907, 0.824, 0.959, 0.92, 0.839, 0.921], start=date(2026, 10, 23), home=6.0)
+        self.assertIsNotNone(efficiency_from_records(days))
+        f, kind = learn_efficiency(days, charges, TODAY)
+        self.assertEqual(kind, "learned_capacity")
+        self.assertAlmostEqual(f, 1.205, places=3)
+        self.assertAlmostEqual(CAP / f / 100.0, 0.548, places=3)
+
+    def test_a_normal_car_stays_as_before(self):
+        """A car with a normal efficiency: its single charges lie at 0.85..0.95, so the days decide as before."""
+        days = ratio_records([0.9] * 6)
+        charges = ratio_records([0.86, 0.9, 0.93, 0.88, 0.95, 0.91, 0.87, 0.9], start=date(2026, 11, 5))
+        self.assertEqual(learn_efficiency(days, charges, TODAY), (0.9, "learned"))
+        mixed = ratio_records([0.9, 0.92, 1.1, 1.12, 1.15, 1.1, 1.13, 0.88], start=date(2026, 11, 5))   # not steady above 1
+        self.assertEqual(learn_efficiency(days, mixed, TODAY), (0.9, "learned"))
+        self.assertEqual(learn_efficiency(days, [], TODAY), (0.9, "learned"))
+
     def test_sessions_come_first(self):
         days = ratio_records([0.9] * 2 + [1.6] * 2)                   # charges across midnight: the days look mixed
         self.assertEqual(learn_efficiency(days, user_records(), TODAY)[1], "learned_capacity")

@@ -73,9 +73,19 @@ class LearnTests(unittest.TestCase):
     def test_the_old_learning_as_before(self):
         p, v = learner()
         days = [DayRecord(TODAY - timedelta(days=i), km=30.0, home_kwh=10.0, charged_kwh=8.8) for i in range(6)]
+        normal = [DayRecord(TODAY - timedelta(days=i), home_kwh=20.0, charged_kwh=17.8) for i in range(8)]   # charges at 0.89
+        p._learn_efficiency(v, days, normal, TODAY)
+        self.assertEqual((v.efficiency, v.efficiency_kind), (0.88, "learned"))   # at once, as before
+        self.assertNotIn("sub", p._calib.get("eff", {}))                         # the old efficiency is not stored
+
+    def test_steady_charges_win_over_the_days(self):
+        """Field 29.11.2026 after dcd7d82: the days said 0.907 ("learned"), the single charges 1.2: the charges win."""
+        p, v = learner()
+        days = [DayRecord(TODAY - timedelta(days=i), km=30.0, home_kwh=6.0, charged_kwh=5.4) for i in range(6)]
         p._learn_efficiency(v, days, sessions(), TODAY)
-        self.assertEqual((v.efficiency, v.efficiency_kind), (0.88, "learned"))   # at once, the factor is not looked at
-        self.assertNotIn("sub", p._calib.get("eff", {}))
+        self.assertEqual(v.efficiency_kind, "learned_capacity")
+        self.assertEqual(p.efficiency_kind_of(v), "learned_capacity")
+        self.assertEqual(p._calib["eff"]["sub"]["k"], "learned_capacity")
 
     def test_nothing_learned_drops_the_stored_value(self):
         p, v = learner()

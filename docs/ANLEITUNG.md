@@ -336,7 +336,9 @@ Plugwhen rechnet die Energie aus der Wallbox so: fehlende Prozentpunkte × Akkug
 „Anstieg des Ladestands × Akkugröße“ zu „Energie aus der Wallbox“.
 
 - **Faktor bis 1 = Wirkungsgrad.** Wie bisher: An mindestens 5 Tagen mit Laden nur zu Hause liegt das Verhältnis zwischen 0,6 und
-  1,02; der Median gilt (begrenzt auf 0,75 bis 0,98). Das Dashboard zeigt den Ladeverlust als „gemessen“.
+  1,02; der Median gilt (begrenzt auf 0,75 bis 0,98). Das Dashboard zeigt den Ladeverlust als „gemessen“. Das gilt nur, wenn
+  die Einzelladungen nicht gleichmäßig über 1 liegen (nächster Punkt): Die Einzelladungen sind genauer als die Tageswerte,
+  bei kleinen Ladungen verlieren die Stundenmittel einen Teil des Anstiegs.
 - **Faktor über 1 = wirksame Kapazität.** Bei manchen Autos stimmen Nennkapazität und Ladestand nicht zusammen: Die Wallbox liefert
   für einen Prozentpunkt deutlich weniger, als die Nennkapazität erwarten lässt (Beispiel: 0,54 statt 0,74 kWh je Prozentpunkt bei
   66 kWh). Bis 0.10.2 galten solche Ladungen als „woanders geladen“, gelernt wurde nichts, und Plan sowie Next-Trip-Energie lagen
