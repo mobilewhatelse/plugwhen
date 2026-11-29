@@ -527,6 +527,45 @@ class DayLogTests(unittest.TestCase):
         p = lp.Protokoll({"version": 1, "cars": {"a": {"charges": {"rows": [], "open": None}, "days": old}}, "windows": {}})
         self.assertEqual(p.to_dict()["cars"]["a"]["days"], old)
 
+    def test_the_next_departure_does_not_overwrite_a_passed_one(self):
+        """W1: at 07:00 the car is at its target (70 %) and still plugged in; at 07:05 the departure moves to tomorrow, which
+        needs more (90 %). The target noted for today's departure stays until the unplugging: the row says tgt 70, not 90."""
+        dl = lp.DayLog()
+        today, tomorrow = at(22, 7, 0), at(23, 7, 0)
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=70.0, need_kwh=12.0, departure=today)
+        self.assertEqual(dl.to_dict()["pend"], {"tgt": 70.0, "dep": today.isoformat(timespec="minutes")})
+        dl.actual(at(22, 6, 55), True, None, 70, target_soc=70.0, need_kwh=0.0, departure=today)    # charged
+        self.assertFalse(dl.actual(at(22, 7, 5), True, None, 70, target_soc=90.0, need_kwh=8.0, departure=tomorrow))
+        self.assertEqual(dl.pend["tgt"], 70.0)
+        dl.actual(at(22, 7, 30), False, None, 70, target_soc=90.0, need_kwh=8.0, departure=tomorrow)
+        self.assertEqual((dl.rows["2026-11-22"]["soc"], dl.rows["2026-11-22"]["tgt"]), (70, 70.0))
+
+    def test_before_the_departure_the_target_follows_the_plan(self):
+        dl = lp.DayLog()
+        dep, later = at(22, 7, 0), at(22, 8, 0)
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=70.0, need_kwh=12.0, departure=dep)
+        self.assertTrue(dl.actual(at(21, 21, 0), True, None, 40, target_soc=80.0, need_kwh=14.0, departure=later))
+        self.assertEqual(dl.pend, {"tgt": 80.0, "dep": later.isoformat(timespec="minutes")})
+
+    def test_an_old_pend_without_departure_reads(self):
+        """A store of an early 0.10.2: "pend" without "dep" is read and still followed by the plan (as before)."""
+        dl = lp.DayLog(json.loads(json.dumps({"rows": {}, "pend": {"tgt": 80.0}})))
+        self.assertEqual(dl.pend, {"tgt": 80.0})
+        dl.actual(at(22, 5, 0), True, None, 60, target_soc=85.0, need_kwh=5.0, departure=at(22, 7, 0))
+        self.assertEqual(dl.pend["tgt"], 85.0)
+        for bad in ({"tgt": 80.0, "dep": "kaputt"}, {"tgt": 80.0, "dep": 5}):
+            d = lp.DayLog({"rows": {}, "pend": bad})          # a broken departure: no crash, the plan may overwrite it
+            d.actual(at(22, 7, 5), True, None, 60, target_soc=90.0, need_kwh=5.0, departure=at(23, 7, 0))
+            self.assertEqual(d.pend["tgt"], 90.0)
+
+    def test_restart_keeps_the_departure_of_the_target(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=70.0, need_kwh=12.0, departure=at(22, 7, 0))
+        again = lp.DayLog(json.loads(json.dumps(dl.to_dict())))
+        self.assertEqual(again.pend, dl.pend)
+        again.actual(at(22, 7, 5), True, None, 70, target_soc=90.0, need_kwh=8.0, departure=at(23, 7, 0))
+        self.assertEqual(again.pend["tgt"], 70.0)
+
     def test_after_a_restart_the_first_state_does_not_count(self):
         dl = lp.DayLog(json.loads(json.dumps({"rows": {"2026-11-22": {"o0": 1.0}}})))
         dl.actual(at(22, 7, 0), False, None, None)   # unknown before: no unplugging

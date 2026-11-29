@@ -567,7 +567,8 @@ class Plugwhen:
                 # day's row, next to the state of charge then: "target reached at departure" for a next-trip wallbox (readiness.py)
                 changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, v.soc,
                                        target_soc=v.need.target_soc if v.need else None,
-                                       need_kwh=v.need.charge_kwh if v.need else None)
+                                       need_kwh=v.need.charge_kwh if v.need else None,
+                                       departure=v.departure)   # the target stays with its departure (W1)
             if getattr(self, "_proto_trimmed", None) != now.date():
                 self._proto_trimmed = now.date()
                 proto.trim(now)

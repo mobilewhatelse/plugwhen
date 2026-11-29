@@ -439,7 +439,8 @@ class WindowLog:
 class DayLog:
     """Per car and day: the forecast in the evening before ("ev", 21:00) and early on the day ("mo", 03:00) - departure,
     source, km, need - and what happened: unplugged at ("out", first time after 03:00), state of charge then ("soc"), the
-    planned target of that departure ("tgt", only when a charge was needed), odometer. `pend` = the target noted while plugged in."""
+    planned target of that departure ("tgt", only when a charge was needed), odometer. `pend` = the target noted while plugged in
+    ("tgt") and the departure it is for ("dep", ISO time; missing in an early 0.10.2 store)."""
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         d = data if isinstance(data, dict) else {}
@@ -455,15 +456,36 @@ class DayLog:
             out["pend"] = self.pend
         return out
 
-    def _note_target(self, target_soc: Any, need_kwh: Any) -> bool:
+    def _pend_passed(self, now: datetime) -> bool:
+        """The departure the noted target belongs to ("dep", 0.10.2) is over: from then on the plan for the next departure must
+        not overwrite it until the unplugging. A "pend" without (or with a broken) "dep" (an early 0.10.2 store) never is."""
+        dep = self.pend.get("dep")
+        if not isinstance(dep, str):
+            return False
+        try:
+            when = datetime.fromisoformat(dep)
+        except ValueError:
+            return False
+        try:
+            return when <= now
+        except TypeError:   # naive against aware: treat as unknown
+            return False
+
+    def _note_target(self, now: datetime, target_soc: Any, need_kwh: Any, departure: datetime | None = None) -> bool:
         """While plugged in: the target the plan charges to, but only when a charge is needed (a departure without a need has no
-        planned target and does not count). Once charged the need is 0 and the noted target stays."""
+        planned target and does not count). Once charged the need is 0 and the noted target stays; once its departure is over
+        the target of the next departure does not replace it."""
         tgt, need = _r(target_soc, 1), _num(need_kwh)
         if tgt is None or need is None or need < MIN_CHARGE_KWH or not 0 < tgt <= 100:
             return False
-        if self.pend.get("tgt") == tgt:
+        if self._pend_passed(now):
             return False
-        self.pend = {"tgt": tgt}
+        new: dict[str, Any] = {"tgt": tgt}
+        if isinstance(departure, datetime):
+            new["dep"] = departure.isoformat(timespec="minutes")
+        if self.pend == new:
+            return False
+        self.pend = new
         return True
 
     def forecast(self, now: datetime, departure: datetime | None, source: str | None, km: Any, need_kwh: Any,
@@ -484,8 +506,9 @@ class DayLog:
         return True
 
     def actual(self, now: datetime, plugged: bool | None, odometer_km: Any, soc: Any, target_soc: Any = None,
-               need_kwh: Any = None) -> bool:
-        """`target_soc`/`need_kwh`: the plan of now (target and the energy still to charge); noted only while plugged in. The
+               need_kwh: Any = None, departure: datetime | None = None) -> bool:
+        """`target_soc`/`need_kwh`/`departure`: the plan of now (target, the energy still to charge, the departure it is for);
+        noted only while plugged in. The
         unplugging (the first one after 03:00) writes the state of charge then ("soc", only when it can be read) and the target
         noted before ("tgt", 0.10.2): the departure for "target reached at departure" (readiness.departure_target)."""
         key = now.date().isoformat()
@@ -498,7 +521,7 @@ class DayLog:
             if row.get("o1") != odo:
                 row["o1"], changed = odo, True
         if plugged is True:
-            changed |= self._note_target(target_soc, need_kwh)
+            changed |= self._note_target(now, target_soc, need_kwh, departure)
         if self._plugged is True and plugged is False and now.hour >= MORNING_HOUR:
             row = self.rows.setdefault(key, {})
             if "out" not in row:

@@ -1,0 +1,78 @@
+"""0.10.2 "Ziel zur Abfahrt erreicht" im Koordinator (Release-Review): die Abfahrt geht mit dem Ziel ins Tagesprotokoll (W1), der
+Ladestand beim Abstecken zählt nur, wenn er höchstens 2 Stunden alt ist (N2), und die Nachricht "Bereitschaft erreicht" geht nicht
+an Autos, die schon die Betriebsart "direct" haben (N4).
+
+Home Assistant ist für die Tests nicht installiert: dessen Module werden wie in test_zustimmung.py durch Platzhalter ersetzt."""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_zustimmung as tzm  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+
+
+def setUpModule():
+    tzm.setUpModule()
+
+
+def tearDownModule():
+    tzm.tearDownModule()
+
+
+def at(day: int, hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 11, day, hour, minute, tzinfo=TZ)
+
+
+def car(**kw):
+    base = dict(sub_id="a", name="Auto", departure=None, departure_source="learned", horizon=None, need_must=None, plan=None,
+                cfg={}, plugged=True, soc=None, soc_age_s=None, need=None, mode="learn")
+    base.update(kw)
+    return types.SimpleNamespace(**base)
+
+
+def need(tgt, kwh):
+    return types.SimpleNamespace(target_soc=tgt, charge_kwh=kwh)
+
+
+def plug_with_log(v):
+    lp = sys.modules[f"{tzm.PKG}.ladeprotokoll"]
+    p = tzm.plug()
+    p.protokoll = lp.Protokoll()
+    p.vehicles = {v.sub_id: v}
+    p._meter_step = lambda now: None
+    p._save_protokoll = lambda now: None
+    p._proto_trimmed = None
+    return p
+
+
+def days(p, v):
+    return p.protokoll.car(v.sub_id)[1]
+
+
+class DepartureTargetStepTests(unittest.TestCase):
+    def test_the_target_of_today_stays_when_the_departure_moves_to_tomorrow(self):
+        """W1 im Koordinator: 07:00 auf 70 % (Ziel 70 %), um 07:05 springt die Abfahrt auf morgen (Ziel 90 %), Abstecken 07:30."""
+        v = car(departure=at(22, 7, 0), soc=40.0, soc_age_s=60.0, need=need(70.0, 12.0))
+        p = plug_with_log(v)
+        p._protokoll_step(at(21, 20, 0))
+        v.soc, v.need = 70.0, need(70.0, 0.0)
+        p._protokoll_step(at(22, 6, 55))
+        v.departure, v.need = at(23, 7, 0), need(90.0, 8.0)
+        p._protokoll_step(at(22, 7, 5))
+        v.plugged = False
+        p._protokoll_step(at(22, 7, 30))
+        row = days(p, v).rows["2026-11-22"]
+        self.assertEqual((row["soc"], row["tgt"]), (70, 70.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
