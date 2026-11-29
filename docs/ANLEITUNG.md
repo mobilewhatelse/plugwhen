@@ -157,6 +157,18 @@ Eine Abfahrt ohne geplantes Laden (das Auto war voll genug) oder ohne Ladestand 
 lokalen Protokoll (nie gesendet); Abfahrten vor 0.10.2 werden nicht nachgebaut, die Zählung beginnt mit dem Update. Das voraussichtliche
 Datum rechnet mit einer Abfahrt je Wochentag, an dem du fährst.
 
+**Was diese Prüfung im Lernmodus misst (seit 0.10.3 hier beschrieben):** Im Lernmodus schreibt Plugwhen **nichts** in den Wattpilot – weder
+Abfahrtszeit noch Energie noch Modus. Die Wallbox lädt also nach **deinen eigenen** Next-Trip-Einstellungen (oder ihrem Eco-/Standardmodus),
+nicht nach Plugwhens Plan. „Ziel zur Abfahrt erreicht“ vergleicht deshalb, was deine Einstellungen tatsächlich ins Auto gebracht haben, mit
+dem Ziel, das Plugwhen für diese Abfahrt geplant hätte. Lädst du selbst voll oder „vorausschauend“ auf mehr, zählt das gegen dieses Planziel:
+höher geladen ist erreicht, weniger geladen (z. B. weil deine Next-Trip-Energie kleiner war als Plugwhens Bedarf) ist nicht erreicht. Grün
+heißt also: Mit deinen bisherigen Einstellungen war das Auto oft genug so voll, wie Plugwhen es geplant hätte – nicht, dass Plugwhen den
+Wattpilot schon richtig gesteuert hat. Zwei Sonderfälle seit 0.10.3: Steckst du kurz nach dem Abstecken wieder an (innerhalb von
+30 Minuten, z. B. um 05:00 umgeparkt), zählt erst das nächste Abstecken desselben Tages als Abfahrt. Teilen sich zwei Autos denselben
+Stecker-Sensor, zählt das Abstecken nur für das Auto, dessen Ladestand in dieser Zeit um mindestens 1 Prozentpunkt gestiegen ist; das
+andere bekommt keine Abfahrt (auch keinen Fehlschlag). Hat das Auto an der Wallbox dabei gar nicht geladen, zählt diese Abfahrt bei
+einem geteilten Sensor ebenfalls nicht.
+
 ## Betriebsart „Direkt“: Plugwhen steuert die Wallbox
 
 Erst wählbar, wenn „Bereit zum Schalten?“ grün ist **und** sich die Wallbox steuern lässt. Plugwhen findet am Gerät der Wallbox selbst
@@ -164,7 +176,7 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
 
 - **Abfahrtsmodus der Wallbox** (z. B. Fronius Wattpilot „Next Trip“): Plugwhen trägt nur Abfahrtszeit und Energie ein und stellt auf diesen
   Modus, wenn für eine Abfahrt in den nächsten 24 Stunden geladen werden muss. Die Wallbox nutzt weiter zuerst die Sonne und lädt den Rest
-  rechtzeitig. Danach stellt Plugwhen den vorherigen Modus (z. B. Eco) zurück.
+  rechtzeitig. Danach stellt Plugwhen die Wallbox auf ihren Sonnenmodus (z. B. Eco). Was genau geschrieben wird: siehe unten.
 - **Moduswechsel** (Lademodus mit Sonnen- und Netzmodus): in den geplanten Netz-Fenstern Netzmodus, sonst zurück.
 - **Nur Start/Stopp:** Start am Anfang, Stopp am Ende eines geplanten Fensters.
 
@@ -177,6 +189,42 @@ Grundstellung; evcc darf diese Wallbox dann **nur lesen** (oder gar nicht da sei
 „evcc hält sich raus“ – steuert evcc die Wallbox, ist „Über evcc“ die richtige Betriebsart; „Über evcc“ stellt die Wallbox auf
 ihren Netzmodus (z. B. Default) und lässt evcc regeln; „Aus“ und „Lernen“ geben alles zurück. Zum Ausprobieren lässt sich „Direkt“ in den
 Einstellungen **vorzeitig freigeben**, bevor „Bereit zum Schalten“ grün ist.
+
+### Was „Direkt“ bei einer Wallbox mit Abfahrtsmodus (Next Trip) genau schreibt und schaltet
+
+Gilt, wenn Plugwhen am Gerät der Wallbox einen Lademodus mit Abfahrts- und Sonnenmodus (z. B. „Next Trip“ und „Eco“), eine Uhrzeit
+für die Abfahrt und eine Energie in Wh oder kWh findet (z. B. Fronius Wattpilot). Plugwhen prüft das bei jedem Durchlauf: alle
+fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfahrt und gleich nach einer geänderten Einstellung.
+
+1. **Wann etwas eingetragen wird:** nur wenn für die nächste Abfahrt mindestens 0,5 kWh aus der Wallbox fehlen **und** diese Abfahrt in
+   den nächsten 24 Stunden liegt (der Abfahrtsmodus kennt nur eine Uhrzeit, keinen Tag). Als Abfahrt gilt die geplante, bei „schon am
+   Vorabend laden“ die frühere Abfahrt, bis zu der geladen wird. Als Energie gilt der ganze Bedarf des Plans (Wallbox-Energie mit
+   Ladeverlust; beim Laden für mehrere Tage, das nicht ganz in die Zeit passt, der ganze Wunsch – die Wallbox lädt so viel sie schafft).
+2. **Was geschrieben wird:** die Abfahrtszeit (Stunde und Minute) in die Uhrzeit-Entität und die Energie (in kWh auf 0,1 gerundet,
+   bzw. in Wh) in die Energie-Entität. Steht dort schon derselbe Wert, wird nichts geschrieben. Die Energie wird **nicht** neu
+   geschrieben, wenn der neue Wert sich nur durch den Ladefortschritt seit dem letzten Schreiben erklärt (weniger als 1,5 kWh
+   Unterschied) – jeder neue Wert lässt den Wattpilot anhalten und neu planen – und nie kleiner als das, was in diesem Ladevorgang schon
+   geladen wurde (sonst hält die Wallbox das als erledigt und hört auf). Ist der Ladestand nur kurz (unter 10 Minuten) weg, bleibt alles,
+   wie es ist.
+3. **Was geschaltet wird:** danach der Lademodus auf den Abfahrtsmodus (z. B. „Next Trip“). Ab dann entscheidet die Wallbox selbst,
+   wann sie lädt; sie nutzt weiter zuerst die Sonne.
+4. **Ohne Abfahrt mit Bedarf in den nächsten 24 Stunden:** der Lademodus auf den Sonnenmodus (z. B. „Eco“) als Grundstellung. Uhrzeit und
+   Energie werden **nicht** zurückgesetzt, sie bleiben auf der Wallbox stehen und werden bei der nächsten Abfahrt mit Bedarf neu
+   geschrieben (Plugwhen vergisst, was es zuletzt geschrieben hat). Eine evcc-Betriebsart, die Plugwhen früher gesetzt hat, gibt es
+   zurück.
+5. **Deine Änderungen:** Plugwhen stellt den Lademodus beim ersten Mal ein, egal was vorher eingestellt war, und merkt sich den alten
+   Wert. Stellst du den Modus danach selbst um, lässt Plugwhen ihn bis zur nächsten Abfahrt (ohne bekannte Abfahrt 24 Stunden) in Ruhe. Ist die
+   Wallbox nicht erreichbar, wird nichts geschrieben und nichts vergessen.
+6. **Sicherheitsprüfung** (nur wenn die Wallbox auch einen Netzmodus hat): Ab drei Stunden vor der Abfahrt vergleicht Plugwhen, solange
+   das Auto angesteckt ist, das höchste für diese Abfahrt geplante Ziel mit dem Ladestand. Fehlt noch mindestens 0,5 kWh und fiel das
+   geplante Ziel um mehr als 2 Prozentpunkte darunter (die Wallbox bekam zu wenig Energie), oder lädt die Wallbox nicht und es fehlen
+   mindestens 80 % dessen, was bei voller Leistung bis zur Abfahrt noch hineinpasst (lädt sie schon im Abfahrts- oder Netzmodus, zählt
+   nur das gefallene Ziel), stellt Plugwhen den Lademodus auf den Netzmodus (z. B. „Default“) – auch gegen deine eigene Änderung – und schickt eine Nachricht
+   (auch als Benachrichtigung in Home Assistant). „Jetzt laden“ endet beim Ziel (1 Prozentpunkt Spielraum), bei der Abfahrt oder beim
+   Abstecken; danach stellt der nächste Durchlauf wieder Abfahrts- bzw. Sonnenmodus ein. Ein geplantes Fenster ohne Laden gilt beim
+   Abfahrtsmodus nicht als Stillstand, weil die Wallbox absichtlich spät beginnt.
+7. **Zurück auf „Lernen“ oder „Aus“:** Plugwhen stellt den Lademodus auf den Wert zurück, den er vor Plugwhen hatte – nur wenn dort noch
+   Plugwhens Wert steht. Uhrzeit und Energie bleiben, wie sie zuletzt geschrieben wurden.
 
 **Mit evcc steuert evcc, ohne evcc Plugwhen:** Ein Auto, das mit einem evcc-Fahrzeug verknüpft ist, bekommt die Betriebsart „Über evcc“,
 ein Auto ohne evcc-Verknüpfung „Direkt“. Nie beides: „Off“ heißt in evcc „Laden gesperrt“, Plugwhen kann also keine Wallbox steuern, die

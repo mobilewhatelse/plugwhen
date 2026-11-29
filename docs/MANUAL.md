@@ -300,6 +300,17 @@ after 03:00 of a day, with the state of charge read then and the target the plan
 (never sent); departures before 0.10.2 are not rebuilt, the count starts with the update. The expected date counts one departure per
 weekday the car is driven.
 
+**What this check measures in learn mode (described here since 0.10.3):** in learn mode Plugwhen writes **nothing** into the Wattpilot - no
+departure time, no energy, no mode. The wallbox charges by **your own** next-trip settings (or its Eco/default mode), not by Plugwhen's plan.
+*Target reached at departure* therefore compares what your settings really put into the car with the target Plugwhen would have planned
+for that departure. If you charge full yourself or "ahead" to more, that counts against this planned target: charged higher is reached,
+charged less (for example because your next-trip energy was smaller than Plugwhen's need) is not. Green means: with your settings so far
+the car was often enough as full as Plugwhen would have planned - not that Plugwhen has already controlled the Wattpilot well. Two special
+cases since 0.10.3: if you plug in again soon after unplugging (within 30 minutes, for example the car moved at 05:00), only the next
+unplugging of that day counts as the departure. If two cars share one plug sensor, the unplugging counts only for the car whose state of
+charge rose by at least 1 percentage point meanwhile; the other one gets no departure (and no failure). At a shared sensor a departure
+after which the car did not charge at all does not count either.
+
 ## Mode "Direct": Plugwhen controls the wallbox
 
 Offered only when *Ready to switch?* is green **and** the wallbox can be controlled. Plugwhen finds out from the device of the wallbox
@@ -307,7 +318,7 @@ what it can do (the card *Ready to switch?* shows it):
 
 - **Departure mode of the wallbox** (for example Fronius Wattpilot "Next Trip"): Plugwhen only enters the departure time and the energy
   and switches to this mode when charging is needed for a departure in the next 24 hours. The wallbox still uses the sun first and
-  charges the rest in time. Afterwards Plugwhen sets the previous mode (for example Eco) back.
+  charges the rest in time. Afterwards Plugwhen sets the wallbox to its solar mode (for example Eco). What exactly is written: see below.
 - **Mode change** (charging mode with a solar and a grid mode): grid mode in the planned grid windows, otherwise back.
 - **Start/stop only:** start at the beginning, stop at the end of a planned window.
 
@@ -320,6 +331,40 @@ basic setting; evcc may then only **read** this wallbox (or not be there at all)
 "evcc keeps out". If evcc controls the wallbox, *Via evcc* is the right mode; it sets the wallbox to its grid mode (for example Default)
 and lets evcc control. *Off* and *Learn* give everything back. For trying it out, *Direct* can be **released early** in the settings,
 before *Ready to switch?* is green.
+
+### What *Direct* writes and switches at a wallbox with a next-trip mode
+
+This applies when Plugwhen finds on the wallbox's device a charging mode with a next-trip and a solar option (for example "Next Trip" and
+"Eco"), a time for the departure and an energy in Wh or kWh (for example the Fronius Wattpilot). Plugwhen looks at it in every run: every
+five minutes, shortly after a change of the state of charge, the plug, charging or the departure, and right after a changed setting.
+
+1. **When something is entered:** only when at least 0.5 kWh from the wallbox are missing for the next departure **and** that departure
+   lies within the next 24 hours (the next-trip mode knows only a time of day, no date). The departure is the planned one; with "charge the
+   evening before" the earlier departure it charges by. The energy is the whole need of the plan (wallbox energy including the charging
+   loss; for a charge for several days that does not quite fit, the whole wish - the wallbox charges as much as it can).
+2. **What is written:** the departure time (hour and minute) into the time entity and the energy (in kWh rounded to 0.1, or in Wh) into
+   the energy entity. If the same value is there already, nothing is written. The energy is **not** written again when the new value is
+   explained by the charging since the last write alone (less than 1.5 kWh difference) - every new value makes the Wattpilot stop and plan
+   again - and never below what this charge has delivered already (the wallbox would take it as done and stop). If the state of charge is
+   gone only for a moment (under 10 minutes), everything stays as it is.
+3. **What is switched:** then the charging mode to the next-trip mode (for example "Next Trip"). From then on the wallbox decides itself
+   when to charge; it still uses the sun first.
+4. **Without a departure with a need in the next 24 hours:** the charging mode to the solar mode (for example "Eco") as the basic
+   setting. Time and energy are **not** reset; they stay on the wallbox and are written anew for the next departure with a need (Plugwhen
+   forgets what it wrote last). An evcc mode Plugwhen set earlier is given back.
+5. **Your changes:** Plugwhen sets the charging mode the first time whatever was set before, and remembers the old value. If you change the
+   mode yourself afterwards, Plugwhen leaves it alone until the next departure (24 hours without a known departure). While the wallbox is
+   not reachable nothing is written and nothing is forgotten.
+6. **Safety check** (only when the wallbox also has a grid mode): from three hours before the departure, while the car is plugged in,
+   Plugwhen compares the highest target planned for this departure with the state of charge. If at least 0.5 kWh are still missing and the
+   planned target fell more than 2 percentage points below it (the wallbox got too little energy), or the wallbox does not charge and at
+   least 80 % of what still fits at full power until the departure is missing (if it already charges in its next-trip or grid mode, only the
+   fallen target counts), Plugwhen sets the charging mode to the grid mode (for example "Default") - also against your own change - and
+   sends a message (also as a Home Assistant notification). "Charge now" ends at the target (1 percentage point margin), at the departure or
+   when unplugged; the next run then sets the next-trip or solar mode again. A planned window without charging is no stall with a next-trip
+   mode, because the wallbox starts late on purpose.
+7. **Back to *Learn* or *Off*:** Plugwhen sets the charging mode back to the value it had before Plugwhen - only if Plugwhen's value is
+   still there. Time and energy stay as they were written last.
 
 **With evcc, evcc controls; without evcc, Plugwhen does.** A car linked to an evcc vehicle gets the mode *Via evcc*, a car without that
 link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the car. The peak guard still has the last word.
