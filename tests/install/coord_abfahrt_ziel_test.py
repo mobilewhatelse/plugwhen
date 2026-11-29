@@ -110,6 +110,21 @@ class DepartureRowTests(unittest.TestCase):
         row = p.protokoll.days["sub"].rows["2026-11-22"]
         self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 81, 80.0))
 
+    def test_two_cars_at_one_plug_sensor(self):
+        """N6 (0.10.3): the same plug sensor for two cars; only the one whose state of charge rose gets the departure."""
+        p = plugwhen()
+        a, b = car(40.0, True), car(70.0, True, need=4.0)
+        b.sub_id = "sub_b"
+        a.cfg[co.V_PLUGGED] = b.cfg[co.V_PLUGGED] = "binary_sensor.wallbox_car"
+        p.vehicles = {a.sub_id: a, b.sub_id: b}
+        p._protokoll_step(EVENING)
+        a.soc = 80.0
+        p._protokoll_step(DEP - timedelta(hours=1))
+        a.plugged = b.plugged = False
+        p._protokoll_step(DEP)
+        self.assertEqual(p.protokoll.days["sub"].rows["2026-11-22"]["soc"], 80)
+        self.assertNotIn("out", p.protokoll.days["sub_b"].rows.get("2026-11-22", {}))
+
     def test_old_store_format(self):
         old = {"version": 1, "cars": {"sub": {"charges": {"rows": [], "open": None},
                                               "days": {"rows": {"2026-11-20": {"out": "07:31", "soc": 78, "o0": 1.0}}}}},

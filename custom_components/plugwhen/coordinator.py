@@ -572,7 +572,8 @@ class Plugwhen:
                 changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, fresh,
                                        target_soc=v.need.target_soc if v.need else None,
                                        need_kwh=v.need.charge_kwh if v.need else None,
-                                       departure=v.departure)   # the target stays with its departure (W1)
+                                       departure=v.departure,   # the target stays with its departure (W1)
+                                       shared_plug=self._shares_plug(v))   # N6: only the car that was at the wallbox
             if getattr(self, "_proto_trimmed", None) != now.date():
                 self._proto_trimmed = now.date()
                 proto.trim(now)
@@ -581,6 +582,12 @@ class Plugwhen:
                 self._save_protokoll(now)
         except Exception as err:  # noqa: BLE001 - the log must never disturb Plugwhen
             _LOGGER.debug("Plugwhen: local log (days) failed: %s", err)
+
+    def _shares_plug(self, v: Vehicle) -> bool:
+        """N6 (0.10.3): is this car's plug sensor also set for another car (one wallbox, two cars)? Then "plugged in" does not
+        say which of them is at the wallbox. evcc's plugged state is per car and never shared."""
+        eid = v.cfg.get(V_PLUGGED)
+        return bool(eid) and any(x is not v and x.cfg.get(V_PLUGGED) == eid for x in self.vehicles.values())
 
     def _save_protokoll(self, now: datetime) -> None:
         """At most one write in five minutes; a write stays scheduled, so Home Assistant writes it when it stops."""

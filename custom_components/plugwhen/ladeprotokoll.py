@@ -45,6 +45,8 @@ MIN_TRIP_KW = 1.0
 TRIP_FULL_SHARE = 0.95        # a start that needs (almost) full power was a start at once: it says nothing about the planning
 EVENING_HOUR, MORNING_HOUR = 21, 3   # the forecast is noted at 21:00 the evening before and at 03:00 on the day
 REPLUG_WINDOW = timedelta(minutes=30)   # N1 (0.10.3): plugged in again this soon after an unplugging: that was no departure
+SHARED_SOC_RISE_PCT = 1.0     # N6 (0.10.3): at a plug sensor two cars share, a car was at the wallbox if its charge rose this much
+                              # (the same threshold as wallboxes.SOC_RISE_PCT for the shared energy counter)
 WEEK_DAYS, MONTH_DAYS = 7, 30
 
 _SUMS = ("charge", "pv", "grid", "sun", "car_grid", "surplus", "house", "meas_s", "sur_s", "pv_s", "house_s", "gap_s", "span_s")
@@ -452,6 +454,9 @@ class DayLog:
         # REPLUG_WINDOW (the car was only moved): then the next unplugging of the same day is the departure and overwrites it
         self._out_at: datetime | None = None
         self._redo: str | None = None
+        # N6 (0.10.3), only in memory: lowest and highest state of charge read while plugged in (a plug sensor two cars share)
+        self._soc_lo: float | None = None
+        self._soc_hi: float | None = None
         # the planned target of the coming departure, noted while plugged in (kept in the store: a restart in between keeps it)
         pend = d.get("pend")
         self.pend: dict[str, Any] = dict(pend) if isinstance(pend, dict) and _num(pend.get("tgt")) is not None else {}
@@ -511,8 +516,19 @@ class DayLog:
         self.rows[key] = row
         return True
 
+    def _soc_seen(self, soc: Any) -> None:
+        s = _num(soc)
+        if s is None:
+            return
+        self._soc_lo = s if self._soc_lo is None else min(self._soc_lo, s)
+        self._soc_hi = s if self._soc_hi is None else max(self._soc_hi, s)
+
+    def _was_charged(self) -> bool:
+        """N6: did the state of charge of this car rise while it was plugged in (at least SHARED_SOC_RISE_PCT)?"""
+        return self._soc_lo is not None and self._soc_hi is not None and self._soc_hi - self._soc_lo >= SHARED_SOC_RISE_PCT - 1e-9
+
     def actual(self, now: datetime, plugged: bool | None, odometer_km: Any, soc: Any, target_soc: Any = None,
-               need_kwh: Any = None, departure: datetime | None = None) -> bool:
+               need_kwh: Any = None, departure: datetime | None = None, shared_plug: bool = False) -> bool:
         """`target_soc`/`need_kwh`/`departure`: the plan of now (target, the energy still to charge, the departure it is for);
         noted only while plugged in. The
         unplugging (the first one after 03:00) writes the state of charge then ("soc", only when it can be read) and the target
@@ -520,7 +536,11 @@ class DayLog:
 
         N1 (0.10.3): plugged in again within REPLUG_WINDOW after that unplugging (the car was only moved, e.g. at 05:00), the
         next unplugging of the same day overwrites "out", "soc" and "tgt": the earlier one was no departure. A target noted
-        in between wins, else the earlier one stays (same departure); a state of charge that cannot be read then is left out."""
+        in between wins, else the earlier one stays (same departure); a state of charge that cannot be read then is left out.
+
+        N6 (0.10.3): `shared_plug` = the plug sensor is also another car's (it says "plugged in" for both). Then the unplugging
+        is this car's departure only if its own state of charge rose while it was plugged in (at least SHARED_SOC_RISE_PCT,
+        the value read at the unplugging counts too); otherwise the car was not at the wallbox and gets no departure at all."""
         key = now.date().isoformat()
         changed = False
         odo = _r(odometer_km, 1)
@@ -533,12 +553,18 @@ class DayLog:
         if (plugged is True and self._plugged is False and self._out_at is not None and self._out_at.date() == now.date()
                 and timedelta(0) <= now - self._out_at <= REPLUG_WINDOW):
             self._redo = key   # back at the plug soon after: the unplugging before was no departure
+        if plugged is True and self._plugged is not True and self._redo != key:
+            self._soc_lo = self._soc_hi = None   # a new plugging in (a car only moved goes on with the same one)
         if plugged is True:
+            self._soc_seen(soc)
             changed |= self._note_target(now, target_soc, need_kwh, departure)
         if self._plugged is True and plugged is False and now.hour >= MORNING_HOUR:
-            row = self.rows.setdefault(key, {})
+            self._soc_seen(soc)
+            mine = not shared_plug or self._was_charged()   # N6: the other car's plugging in is no departure of this one
+            row = self.rows.get(key) or {}
             redo = self._redo == key and "out" in row
-            if "out" not in row or redo:
+            if mine and ("out" not in row or redo):
+                row = self.rows.setdefault(key, row)
                 row["out"] = now.strftime("%H:%M")
                 if _r(soc, 0) is not None:
                     row["soc"] = _r(soc, 0)

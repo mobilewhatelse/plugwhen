@@ -95,6 +95,34 @@ class DepartureTargetStepTests(unittest.TestCase):
         row = days(p, v).rows["2026-11-22"]
         self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 81, 80.0))
 
+    def test_two_cars_at_one_plug_sensor_only_the_charged_one_departs(self):
+        """N6 (0.10.3): A hing an der Wallbox (40 -> 80 %), B nicht (bleibt 70 %); beide haben denselben Steck-Sensor."""
+        plug_id = tzm.mods["coordinator"].V_PLUGGED
+        a = car(sub_id="a", departure=at(22, 7, 30), soc=40.0, soc_age_s=60.0, need=need(80.0, 12.0),
+                cfg={plug_id: "binary_sensor.wallbox_auto"})
+        b = car(sub_id="b", departure=at(22, 7, 30), soc=70.0, soc_age_s=60.0, need=need(80.0, 4.0),
+                cfg={plug_id: "binary_sensor.wallbox_auto"})
+        p = plug_with_log(a)
+        p.vehicles = {"a": a, "b": b}
+        self.assertTrue(p._shares_plug(a) and p._shares_plug(b))
+        p._protokoll_step(at(21, 20, 0))
+        a.soc = 80.0
+        p._protokoll_step(at(22, 6, 0))
+        a.plugged = b.plugged = False
+        p._protokoll_step(at(22, 7, 30))
+        self.assertEqual(days(p, a).rows["2026-11-22"]["soc"], 80)
+        self.assertNotIn("out", days(p, b).rows.get("2026-11-22", {}))
+
+    def test_own_plug_sensors_are_not_shared(self):
+        plug_id = tzm.mods["coordinator"].V_PLUGGED
+        a = car(sub_id="a", cfg={plug_id: "binary_sensor.a"})
+        b = car(sub_id="b", cfg={plug_id: "binary_sensor.b"})
+        c = car(sub_id="c", cfg={})   # evcc only: never shared
+        d = car(sub_id="d", cfg={})
+        p = plug_with_log(a)
+        p.vehicles = {"a": a, "b": b, "c": c, "d": d}
+        self.assertEqual([p._shares_plug(x) for x in (a, b, c, d)], [False, False, False, False])
+
     def test_an_old_state_of_charge_is_not_written(self):
         """N2: the cloud of some cars reports seldom after the charge; a value older than 2 hours is no measurement."""
         for age in (2 * 3600.0 + 1, 11 * 3600.0, None):

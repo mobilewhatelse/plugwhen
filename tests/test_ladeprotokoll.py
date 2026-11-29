@@ -625,6 +625,49 @@ class DayLogTests(unittest.TestCase):
         dl.actual(at(22, 7, 30), False, None, 81)
         self.assertEqual((dl.rows["2026-11-22"]["out"], dl.rows["2026-11-22"]["soc"]), ("05:00", 55))
 
+    # N6 (review 0.10.2): two cars at one plug sensor - only the car that was at the wallbox gets the departure
+
+    def _night(self, dl: lp.DayLog, socs, shared=True):
+        dep = at(22, 7, 30)
+        dl.actual(at(21, 20, 0), True, None, socs[0], target_soc=80.0, need_kwh=12.0, departure=dep, shared_plug=shared)
+        dl.actual(at(22, 2, 0), True, None, socs[1], target_soc=80.0, need_kwh=4.0, departure=dep, shared_plug=shared)
+        return dl.actual(at(22, 7, 30), False, None, socs[2], shared_plug=shared)
+
+    def test_two_cars_at_one_plug_sensor(self):
+        """The plug sensor says "plugged in" for both cars; only the state of charge of the car at the wallbox rose."""
+        a, b = lp.DayLog(), lp.DayLog()
+        self.assertTrue(self._night(a, (40, 60, 80)))
+        self._night(b, (70, 70, 70))
+        self.assertEqual((a.rows["2026-11-22"]["out"], a.rows["2026-11-22"]["soc"], a.rows["2026-11-22"]["tgt"]), ("07:30", 80, 80.0))
+        self.assertNotIn("out", b.rows.get("2026-11-22", {}))   # was not at the wallbox: no departure, no failure
+        self.assertNotIn("pend", b.to_dict())
+        self.assertEqual(lp.DayLog(b.to_dict()).rows, b.rows)
+
+    def test_shared_plug_without_a_state_of_charge_no_departure(self):
+        dl = lp.DayLog()
+        self._night(dl, (None, None, None))
+        self.assertNotIn("out", dl.rows.get("2026-11-22", {}))
+
+    def test_shared_plug_a_rise_before_the_unplugging_counts(self):
+        """The rise shows only in the value read at the unplugging (a car that reports seldom)."""
+        dl = lp.DayLog()
+        self._night(dl, (40, None, 79))
+        self.assertEqual(dl.rows["2026-11-22"]["soc"], 79)
+
+    def test_own_plug_sensor_as_before(self):
+        dl = lp.DayLog()
+        self._night(dl, (70, 70, 70), shared=False)   # one car per plug sensor: a departure without charging counts as before
+        self.assertEqual((dl.rows["2026-11-22"]["out"], dl.rows["2026-11-22"]["soc"]), ("07:30", 70))
+
+    def test_shared_plug_and_a_short_unplugging(self):
+        """N1 and N6 together: the rise of the whole night counts, also when the car was moved in between."""
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0, shared_plug=True)
+        dl.actual(at(22, 5, 0), False, None, 75, shared_plug=True)
+        dl.actual(at(22, 5, 10), True, None, 75, shared_plug=True)
+        dl.actual(at(22, 7, 30), False, None, 75, shared_plug=True)
+        self.assertEqual((dl.rows["2026-11-22"]["out"], dl.rows["2026-11-22"]["soc"]), ("07:30", 75))
+
     def test_a_short_unplugging_on_the_day_before_does_not_open_today(self):
         """Unplugged 23:50, plugged in 00:05 (before 03:00, and another day): nothing is overwritten the next day."""
         dl = lp.DayLog()
