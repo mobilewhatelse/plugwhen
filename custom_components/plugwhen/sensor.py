@@ -193,6 +193,9 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             # the heads-up of the notification as text (today's sun window or tomorrow), also without a notify service
             "tip": self._tip(),
             "evening_before": v.pre_evening,
+            # 0.10.3: where the car is - home, away, driving or None (not known) and from what (plug, presence, odometer);
+            # only shown and used for the reminder "please plug in", never for the plan or the wallbox
+            "car_location": self.plug.location(v),
             # a wallbox with a "next trip" mode gets the departure and the energy and decides itself when to charge
             "wallbox_decides": v.mode == "direct" and self.plug.wallbox_control(v).get("variant") == "trip",
             # such a wallbox plans its start with a power of its own: learned from its starts, only shown (None for other wallboxes)
@@ -235,7 +238,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
                 target_soc=v.need.target_soc if v.need else None, horizon=v.horizon, plugged=v.plugged,
                 notice_kind=v.notice.kind if v.notice else None, pre_evening=v.pre_evening,
                 daily_cap=float(v.cfg.get("daily_cap_soc") or 80.0) if int(v.cfg.get("days_ahead") or 3) > 1 else None,
-                lang=self.hass.config.language)
+                lang=self.hass.config.language,
+                where=self.plug.location(v).get("state"))   # 0.10.3: "on the road" instead of "plug in" (shown only)
         except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return {}
 

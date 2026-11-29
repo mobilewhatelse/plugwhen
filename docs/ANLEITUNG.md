@@ -101,6 +101,16 @@ gewählten Abendstunde (bei einer Abfahrt in den nächsten 12 Stunden auch früh
 Dienste. Ist das Auto sicher nicht angesteckt und kam die Warnung schon am Tag, kommt ab der Abendstunde einmal eine Erinnerung.
 Bei „nicht erreichbar“ und „zu spät“ bittet sie dann trotzdem ums Anstecken (Plugwhen lädt so viel wie möglich). Texte auf Deutsch und Englisch.
 
+**Auto unterwegs oder nicht zu Hause (seit 0.10.3).** Plugwhen kennt den Standort des Autos nicht. Hast du im Feld „Standort oder Handy
+zuhause“ den `device_tracker` des Autos (oder dein Handy, eine Person) gewählt, gilt dieser. Ohne dieses Feld schließt Plugwhen aus dem
+Stecker und dem Kilometerstand: Ist das Auto abgesteckt und der Kilometerstand mindestens 1 km höher als beim letzten Anstecken, ist es
+gefahren und gilt **bis zum nächsten Anstecken** als nicht zu Hause (ändert sich der Kilometerstand noch, als unterwegs). Dann steht in
+der Karte „Was heute zu tun ist“ „Auto ist unterwegs“ bzw. „Auto ist nicht zu Hause“ statt einer Aufforderung zum Anstecken, darunter,
+wann du nach dem Heimkommen anstecken solltest. „Bitte anstecken“ (auch die Abend-Erinnerung) kommt dann nicht; „zu spät“ und „nicht
+erreichbar“ kommen weiter. Ohne Stecker-Sensor (und ohne evcc) oder ohne Kilometerstand bleibt alles wie bisher. Ein Neustart während
+der Fahrt behält den Zustand. **Die Ladeplanung und das Schalten von Wallbox und Next Trip ändern sich dadurch nicht.** Der Sensor
+*Ladeplan* zeigt es im Attribut `car_location` (`home`, `away`, `driving` oder leer, mit der Quelle `plug`, `presence` oder `odometer`).
+
 ## Potenzialrechner
 
 Sensor *Potenzial durch verteiltes Laden* und Dienst `plugwhen.calculate_potential` (nur Administratoren). Er spielt deinen eigenen Verlauf nach

@@ -59,6 +59,7 @@ from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_read
 from .plan import make_plan
 from . import vollladen as vl
 from . import sicherheit
+from . import unterwegs as uw
 from .shadow import Decision, ShadowLog, decide
 from .potential import Prices, calculate as calculate_potential, clean_grid
 from .wallboxes import active_wallbox, car_hourly, cumulative, plan_order, shared, soc_rise_hours, taken_by_others, wallbox_ids
@@ -159,6 +160,7 @@ class Vehicle:
     safety: dict[str, Any] | None = None     # safety check: "charge now" is on (reason, since, departure)
     stall_since: datetime | None = None      # safety check: a planned window runs, but the car does not charge
     safety_told: dict = field(default_factory=dict)   # safety check: when the user was last told ("ok" / "failed")
+    where: dict = field(default_factory=dict)   # 0.10.3: on the road / away from home (unterwegs.py), kept with the plug-in times
 
 
 def err_text(err: BaseException) -> str:
@@ -251,7 +253,8 @@ class Plugwhen:
             created = getattr(self.entry, "created_at", None)
             self._usage["seit"] = (created if isinstance(created, datetime) else dt_util.now()).isoformat()
         self.ask_usage_once()
-        plugs = (await self._plug_store.async_load() or {}).get("vehicles", {})
+        plug_data = await self._plug_store.async_load() or {}
+        plugs = plug_data.get("vehicles", {})
         shadows = (await self._shadow_store.async_load() or {}).get("vehicles", {})
         calib = await self._calib_store.async_load() or {}
         if isinstance(calib.get("calib"), dict):
@@ -265,6 +268,7 @@ class Plugwhen:
             if not v.plug_log.items and v.cfg.get(V_PLUGGED):   # first start: what the recorder still has (a few days)
                 v.plug_seeding = True
                 self.entry.async_create_background_task(self.hass, self._seed_plugs(v), f"{DOMAIN} plug history")
+        self._restore_where(plug_data)
         self._unsub = async_track_time_interval(self.hass, self._tick, UPDATE_INTERVAL)
         watched = {self._load_entity(), self.entry.options.get(O_AVAIL)}
         for v in self.vehicles.values():
@@ -2184,7 +2188,52 @@ class Plugwhen:
             self._save_plugs()
 
     def _save_plugs(self) -> None:
-        self._plug_store.async_delay_save(lambda: {"vehicles": {v.sub_id: v.plug_log.items for v in self.vehicles.values()}}, 10)
+        self._plug_store.async_delay_save(self._plug_data, 10)
+
+    def _plug_data(self) -> dict[str, Any]:
+        """The store of the plug-in times; "where" (0.10.3) = on the road / away per car. An older Plugwhen reads only "vehicles"."""
+        return {"vehicles": {v.sub_id: v.plug_log.items for v in self.vehicles.values()},
+                "where": {v.sub_id: v.where for v in self.vehicles.values() if v.where}}
+
+    def _restore_where(self, stored: Any) -> None:
+        """After a restart: on the road / away as it was (a store without it, or a broken one: nothing known, as before)."""
+        where = stored.get("where") if isinstance(stored, dict) else None
+        for v in self.vehicles.values():
+            got = where.get(v.sub_id) if isinstance(where, dict) else None
+            v.where = dict(got) if isinstance(got, dict) else {}
+
+    # ---------- on the road or away from home (0.10.3, unterwegs.py) ----------
+    # Only the display ("what to do today") and the reminder "please plug in" use it. The plan, the evcc plan, the wallbox and the
+    # safety check never read it.
+
+    def _track_where(self, v: Vehicle, now: datetime) -> None:
+        """One look at the plug state and the odometer; a change is kept with the plug-in times (a restart during a trip)."""
+        try:
+            odo = v.cfg.get(V_ODOMETER)
+            km = to_km(self._float(odo), self._unit(odo)) if odo else None
+            new = uw.step(v.where, now, plugged=v.plugged, odometer_km=km)
+            if new != v.where:
+                v.where = new
+                self._save_plugs()
+        except Exception as err:  # noqa: BLE001 - a display must never disturb the planning
+            _LOGGER.debug("Plugwhen: on the road of %s not known: %s", v.name, err)
+
+    def _presence(self, v: Vehicle) -> bool | None:
+        """What the location set for the car says (its device_tracker, a phone or person): home or not. None = nothing set,
+        unavailable, no state yet."""
+        entity = str(v.cfg.get(V_PRESENCE) or "").strip()
+        st = self.hass.states.get(entity) if entity else None
+        if st is None or st.state in ("unknown", "unavailable", ""):
+            return None
+        return st.state == "home"
+
+    def location(self, v: Vehicle, now: datetime | None = None) -> dict[str, Any]:
+        """Where the car is (unterwegs.location): plugged in, the location set for it, or the odometer since the last plug-in."""
+        try:
+            return uw.location(v.where, now or dt_util.now(), plugged=v.plugged, presence=self._presence(v))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Plugwhen: location of %s not known: %s", v.name, err)
+            return {"state": None, "source": None, "since": None}
 
     def _compute(self, v: Vehicle | None, now: datetime) -> None:
         """Compute the plans of all cars (one car's change can move the others: the same house, the same peak, maybe the same
@@ -2261,6 +2310,7 @@ class Plugwhen:
         # a sensor wins; evcc only fills in what no sensor says (and only while evcc has the car at a loadpoint)
         v.plugged = self._is_on(v.cfg.get(V_PLUGGED)) if v.cfg.get(V_PLUGGED) else (v.evcc_live["plugged"] if v.evcc_live else None)
         self._track_plug(v, now)
+        self._track_where(v, now)   # 0.10.3: on the road / away (display and reminder only, the plan does not use it)
         v.charging = (self._is_on(v.cfg.get(V_CHARGING)) is True) if v.cfg.get(V_CHARGING) else bool(v.evcc_live and v.evcc_live["charging"])
         seen = {w: to_kwh(self._float(w), self._unit(w)) for w in self.wallboxes(v)}
         if seen:   # which wallbox the car is at: the one whose counter rises while it charges (or is plugged in)
@@ -2686,13 +2736,10 @@ class Plugwhen:
         if await self._deliver(v, services, title, message, key):
             _LOGGER.info("Plugwhen: heads-up for tomorrow sent for %s (%s)", v.name, "+".join(a.kind for a in items))
 
-    def _home(self, v: Vehicle) -> bool | None:
-        """Is the car (or the phone/person set for it) at home? None = not known (nothing set, unavailable, no state yet)."""
-        entity = str(v.cfg.get(V_PRESENCE) or "").strip()
-        st = self.hass.states.get(entity) if entity else None
-        if st is None or st.state in ("unknown", "unavailable", ""):
-            return None
-        return st.state == "home"
+    def _home(self, v: Vehicle, now: datetime | None = None) -> bool | None:
+        """Is the car at home? The location set for it first (car, phone or person); without one (0.10.3) False while it is on
+        the road or away after a trip (unplugged, odometer higher) until it is plugged in again. None = not known: as before."""
+        return uw.home_of(self.location(v, now))
 
     async def _send_ready(self, v: Vehicle, now: datetime) -> None:
         n = v.notice
@@ -2703,7 +2750,7 @@ class Plugwhen:
         now_hour, from_hour = now.hour + now.minute / 60.0, float(v.cfg.get(V_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR))
         if not should_check(now_hour, from_hour, hours):
             return
-        if presence_holds(n.kind, self._home(v)):   # "plug in" only where the car is: waits until it (or the phone) is home
+        if presence_holds(n.kind, self._home(v, now)):   # "plug in" only where the car is: waits until it (or the phone) is home
             return
         if reserve_only(n):   # only the reserve is tight: nothing to do (the safety check charges anyway), the dashboard says it
             return

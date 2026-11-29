@@ -76,6 +76,9 @@ T = {
         nx_full="volle Leistung ab {t}", nx_missing="fehlen {kwh} kWh", nx_sun_win="Sonne {a}–{b}", nx_sun_kwh="{kwh} kWh vorladen",
         nx_by="bis {t} · {kwh} kWh", nx_to_min="Bis {d} mindestens {m} %", nx_goal_head="geladen wird auf {p} %",
         nx_min="mindestens {p} %", nx_goal="Ziel {p} %",
+        t_away="Auto ist nicht zu Hause", t_driving="Auto ist unterwegs",
+        s_away_plug="Nach dem Heimkommen anstecken – geladen wird {w}.", s_away_plug_now="Nach dem Heimkommen bitte anstecken.",
+        s_away_later="Geladen wird erst {w}.",
     ),
     "en": dict(
         wd=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
@@ -125,6 +128,9 @@ T = {
         nx_full="full power from {t}", nx_missing="{kwh} kWh missing", nx_sun_win="sun {a}-{b}", nx_sun_kwh="charge {kwh} kWh ahead",
         nx_by="by {t} · {kwh} kWh", nx_to_min="At least {m} % by {d}", nx_goal_head="charging to {p} %",
         nx_min="at least {p} %", nx_goal="target {p} %",
+        t_away="The car is not at home", t_driving="The car is on the road",
+        s_away_plug="Plug in when you are back – charging {w}.", s_away_plug_now="Please plug in when you are back.",
+        s_away_later="Charging only {w}.",
     ),
 }
 
@@ -267,8 +273,13 @@ def _sun_start(h: dict, fn: dict, now: datetime) -> datetime | None:
 # ---------- what to do today ----------
 
 def advice(now: datetime, *, soc: float | None, range_km: float | None, plan: dict | None, departure: Any, horizon: dict | None,
-           plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, lang: str | None) -> dict[str, Any] | None:
-    """One headline and one sentence (markdown with **bold**). None while the state of charge is unknown."""
+           plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, lang: str | None,
+           where: str | None = None) -> dict[str, Any] | None:
+    """One headline and one sentence (markdown with **bold**). None while the state of charge is unknown.
+
+    `where` (0.10.3, unterwegs.location): "away" or "driving" while the car is not plugged in: the headline says so instead of
+    asking to plug in ("Auto ist unterwegs" / "Auto ist nicht zu Hause", kind "away"), the sentence ends with when to plug in
+    after coming home. Only the urgent headline (too late, not reachable) stays. Anything else: as before."""
     if soc is None:
         return None
     t = _t(lang)
@@ -289,6 +300,7 @@ def advice(now: datetime, *, soc: float | None, range_km: float | None, plan: di
     noon = datetime.combine(now.date() + timedelta(days=1), datetime.min.time().replace(hour=12), tzinfo=now.tzinfo)
     soon = start is not None and start < noon
     kind: str
+    at = None
     if notice_kind in ("too_late", "not_reachable") and plugged is not True:
         kind, title = "urgent", t["t_urgent"]
     elif notice_kind in URGENT or pre_evening or soon:
@@ -332,6 +344,16 @@ def advice(now: datetime, *, soc: float | None, range_km: float | None, plan: di
             parts.append(t["s_sun_spare"])
         else:
             parts.append(t["s_nosun"])
+    if where in ("away", "driving") and plugged is not True and kind != "urgent":
+        # 0.10.3: not at home - no request to plug in now; what was asked for comes as "after coming home"
+        if kind in ("plug", "keep"):
+            parts.append(t["s_away_plug"].format(w=t["from_t"].format(t=_when(at, now, t) if at.date() != now.date() else f"{at:%H:%M}"))
+                         if at else t["s_away_plug_now"])
+        elif kind == "later" and start is not None:
+            parts.append(t["s_away_later"].format(w=_charge_word(start, now, t)))
+        elif kind == "enough":
+            parts.append(f"{title}.")
+        kind, title = "away", t["t_driving"] if where == "driving" else t["t_away"]
     text = " ".join(parts)
     return {"kind": kind, "title": title, "text": text, "soc": round(float(soc)), "range_km": round(range_km) if range_km else None,
             "at": now.isoformat(), "alt": f"{title}. {text}".replace("**", "")}
@@ -636,13 +658,14 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
 def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
                efficiency_learned: bool, plan: dict | None, departure: Any, target_soc: float | None, horizon: dict | None,
                plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, daily_cap: float | None,
-               lang: str | None) -> dict[str, Any]:
-    """The attributes of the plan sensor for the views today and week. Each part is made on its own: one that fails is None."""
+               lang: str | None, where: str | None = None) -> dict[str, Any]:
+    """The attributes of the plan sensor for the views today and week. Each part is made on its own: one that fails is None.
+    `where` (0.10.3): where the car is (unterwegs.location), only for the headline of today."""
     out: dict[str, Any] = {"today": None, "fill_chart": None, "way_chart": None, "week_chart": None}
     range_km = soc / 100.0 * capacity_kwh / consumption if soc is not None and capacity_kwh > 0 and consumption > 0 else None
     try:
         out["today"] = advice(now, soc=soc, range_km=range_km, plan=plan, departure=departure, horizon=horizon, plugged=plugged,
-                              notice_kind=notice_kind, pre_evening=pre_evening, lang=lang)
+                              notice_kind=notice_kind, pre_evening=pre_evening, lang=lang, where=where)
     except Exception:  # noqa: BLE001 - a display must never break the plan sensor
         pass
     extra: dict[str, str] = {}

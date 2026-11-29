@@ -96,6 +96,16 @@ within 12 hours), once per departure and kind, to every notify service set. A ca
 during the day gets one reminder from the evening hour on; with `not_reachable` and `too_late` it asks to plug in all the
 same (Plugwhen charges as much as it can). German and English texts.
 
+**Car on the road or away from home (since 0.10.3).** Plugwhen does not know where the car is. If the field *Location or phone at home*
+names the car's `device_tracker` (or your phone, a person), that counts. Without it Plugwhen goes by the plug and the odometer: unplugged
+and the odometer at least 1 km above the one at the last plug-in means the car was driven, and it counts as away **until it is plugged in
+again** (on the road while the odometer still changes). The card *What to do today* then says "The car is on the road" or "The car is not
+at home" instead of asking to plug in, followed by when to plug in after coming back. "Please plug in" (also the evening reminder) is not
+sent then; "too late" and "not reachable" still are. Without a plug sensor (and without evcc) or without an odometer nothing changes. A
+restart during the trip keeps the state. **The charge planning and the switching of the wallbox and its next-trip mode do not change.**
+The sensor *Charge plan* shows it in the attribute `car_location` (`home`, `away`, `driving` or empty, with the source `plug`, `presence`
+or `odometer`).
+
 ## Potential calculator
 
 Sensor *Potential of spreading the charging* and service `plugwhen.calculate_potential` (administrators): it replays your own

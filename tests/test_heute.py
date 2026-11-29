@@ -117,8 +117,57 @@ class AdviceTests(unittest.TestCase):
         self.assertIsNone(v["way_chart"])
         self.assertIsNone(v["week_chart"])
 
-    def test_never_none_in_the_text(self):
+    # 0.10.3 (field find 25.11.2026): the car is away or on the road - no request to plug in
+
+    def test_away_instead_of_later(self):
+        """The 25th of November: parked elsewhere after a trip, the next charge on another night."""
+        h = horizon(with_sun=False)
+        before = view(horizon=h)["today"]
+        self.assertEqual(before["kind"], "later")
+        a = view(horizon=h, where="away")["today"]
+        self.assertEqual((a["kind"], a["title"]), ("away", "Auto ist nicht zu Hause"))
+        self.assertNotIn("anstecken", a["title"].lower())
+        self.assertIn("Geladen wird erst ", a["text"])
+        self.assertTrue(a["text"].startswith(before["text"]), a["text"])   # the day stays as it was
+        self.assertEqual(view(horizon=h, where="driving")["today"]["title"], "Auto ist unterwegs")
+
+    def test_away_with_a_charge_tonight_says_plug_in_when_back(self):
+        a = view(soc=30.0, plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), where="driving")["today"]
+        self.assertEqual((a["kind"], a["title"]), ("away", "Auto ist unterwegs"))
+        self.assertIn("Nach dem Heimkommen anstecken – geladen wird ab 22:40.", a["text"])
+        self.assertIn("fehlen **20,0 kWh**", a["text"])
+        e = view("en", soc=30.0, plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), where="away")["today"]
+        self.assertEqual(e["title"], "The car is not at home")
+        self.assertIn("Plug in when you are back – charging from 22:40.", e["text"])
+
+    def test_away_with_a_warning(self):
+        a = view(notice_kind="plug_in", where="away")["today"]
+        self.assertEqual(a["kind"], "away")
+        self.assertIn("Nach dem Heimkommen", a["text"])
+        self.assertEqual(view(notice_kind="too_late", where="away")["today"]["title"], "Jetzt anstecken – das Ziel wird knapp")
+
+    def test_away_with_nothing_to_charge(self):
+        h = {"status": "no_need", "days": [], "lasts_until": at(4, 7, 30).isoformat(), "first_need": None}
+        a = view(horizon=h, where="away")["today"]
+        self.assertEqual(a["title"], "Auto ist nicht zu Hause")
+        self.assertIn("Kein Laden nötig – reicht bis Do 07:30.", a["text"])
+
+    def test_plugged_in_or_unknown_as_before(self):
+        for where in (None, "home", "x"):
+            self.assertEqual(view(where=where)["today"], view()["today"], where)
+        self.assertEqual(view(plugged=True, where="away")["today"]["kind"], view(plugged=True)["today"]["kind"])
+
+    def test_away_never_none_in_the_text(self):
         partial = {"status": "ok", "days": [{"departure": at(1, 7, 30).isoformat()}], "first_need": {"departure": at(1, 7, 30).isoformat()}}
+        for lang in ("de", "en"):
+            for where in ("away", "driving"):
+                for h in (None, {}, partial, {"status": "ok"}, horizon()):
+                    v = view(lang, horizon=h, where=where)["today"]
+                    for key in ("title", "text", "alt"):
+                        self.assertNotIn("None", v[key], (lang, where, h))
+
+    def test_never_none_in_the_text(self):
+        partial ={"status": "ok", "days": [{"departure": at(1, 7, 30).isoformat()}], "first_need": {"departure": at(1, 7, 30).isoformat()}}
         for lang in ("de", "en"):
             for h in (None, {}, partial, {"status": "ok"}, horizon()):
                 v = view(lang, horizon=h)
