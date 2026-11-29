@@ -73,6 +73,27 @@ class DepartureTargetStepTests(unittest.TestCase):
         row = days(p, v).rows["2026-11-22"]
         self.assertEqual((row["soc"], row["tgt"]), (70, 70.0))
 
+    def test_a_fresh_state_of_charge_is_written(self):
+        v = car(departure=at(22, 7, 0), soc=40.0, soc_age_s=60.0, need=need(80.0, 12.0))
+        p = plug_with_log(v)
+        p._protokoll_step(at(21, 20, 0))
+        v.plugged, v.soc, v.soc_age_s = False, 79.0, 2 * 3600.0     # exactly 2 hours: still counts
+        p._protokoll_step(at(22, 7, 30))
+        self.assertEqual(days(p, v).rows["2026-11-22"]["soc"], 79)
+
+    def test_an_old_state_of_charge_is_not_written(self):
+        """N2: the cloud of some cars reports seldom after the charge; a value older than 2 hours is no measurement."""
+        for age in (2 * 3600.0 + 1, 11 * 3600.0, None):
+            v = car(departure=at(22, 7, 0), soc=40.0, soc_age_s=60.0, need=need(80.0, 12.0))
+            p = plug_with_log(v)
+            p._protokoll_step(at(21, 20, 0))
+            v.plugged, v.soc, v.soc_age_s = False, 79.0, age
+            p._protokoll_step(at(22, 7, 30))
+            row = days(p, v).rows["2026-11-22"]
+            self.assertEqual(row["out"], "07:30", age)
+            self.assertNotIn("soc", row, age)
+            self.assertEqual(row["tgt"], 80.0, age)
+
 
 class SwitchReadyMessageTests(unittest.TestCase):
     def _plug(self, mode):

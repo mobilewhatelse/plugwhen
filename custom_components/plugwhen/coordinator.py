@@ -66,6 +66,7 @@ from .wallboxes import active_wallbox, car_hourly, cumulative, plan_order, share
 _LOGGER = logging.getLogger(__name__)
 _BAD = (None, "", STATE_UNKNOWN, STATE_UNAVAILABLE)
 OWN_GRACE_S = 120   # a value Plugwhen set on the wallbox may take this long to show up before it is sent again
+DEPARTURE_SOC_MAX_AGE_S = 2 * 3600   # the state of charge at a departure (day log, "target reached") at most this old
 
 
 def _to_celsius(value: Any, unit: str | None) -> float | None:
@@ -565,7 +566,10 @@ class Plugwhen:
                 odo = v.cfg.get(V_ODOMETER)
                 # 0.10.2: the target the plan charges to (while plugged in, only with a need) goes with the unplugging into the
                 # day's row, next to the state of charge then: "target reached at departure" for a next-trip wallbox (readiness.py)
-                changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, v.soc,
+                # N2: the state of charge at the unplugging only when it is fresh (some clouds report seldom after a charge):
+                # older than DEPARTURE_SOC_MAX_AGE_S it is no measurement and the departure does not count
+                fresh = v.soc if v.soc_age_s is not None and v.soc_age_s <= DEPARTURE_SOC_MAX_AGE_S else None
+                changed |= days.actual(now, v.plugged, to_km(self._float(odo), self._unit(odo)) if odo else None, fresh,
                                        target_soc=v.need.target_soc if v.need else None,
                                        need_kwh=v.need.charge_kwh if v.need else None,
                                        departure=v.departure)   # the target stays with its departure (W1)
