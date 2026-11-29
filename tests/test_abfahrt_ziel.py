@@ -74,5 +74,47 @@ class DepartureTargetStepTests(unittest.TestCase):
         self.assertEqual((row["soc"], row["tgt"]), (70, 70.0))
 
 
+class SwitchReadyMessageTests(unittest.TestCase):
+    def _plug(self, mode):
+        v = car(mode=mode, cfg={tzm.mods["coordinator"].V_NOTIFY: "notify.handy"})
+        p = tzm.plug()
+        p._sent = {}
+        p.switch_ready = lambda v, now: {"ready": True}
+        p.wallbox_control = lambda v: {"variant": None}
+        p.sent_msgs = []
+
+        async def deliver(v, services, title, message, key):
+            p.sent_msgs.append(key)
+            tzm.mods["coordinator"].remember_sent(p._sent.setdefault(v.sub_id, []), key, 8)
+            return True
+        p._deliver = deliver
+        p._store = tzm.Store()
+        p._store_data = lambda: {}
+        return p, v
+
+    def test_learn_mode_gets_the_message_once(self):
+        p, v = self._plug("learn")
+        asyncio.run(p._send_switch_ready(v, at(22, 12)))
+        asyncio.run(p._send_switch_ready(v, at(22, 13)))
+        self.assertEqual(p.sent_msgs, ["switch_ready"])
+
+    def test_direct_gets_no_message_and_none_later(self):
+        """N4: already 'direct': no message, but noted as sent (a later switch back to learn does not bring it)."""
+        p, v = self._plug("direct")
+        asyncio.run(p._send_switch_ready(v, at(22, 12)))
+        self.assertEqual(p.sent_msgs, [])
+        self.assertIn("switch_ready", p._sent["a"])
+        self.assertEqual(p._store.saves, 1)
+        v.mode = "learn"
+        asyncio.run(p._send_switch_ready(v, at(22, 13)))
+        self.assertEqual(p.sent_msgs, [])
+
+    def test_direct_before_ready_is_not_noted(self):
+        p, v = self._plug("direct")
+        p.switch_ready = lambda v, now: {"ready": False}
+        asyncio.run(p._send_switch_ready(v, at(22, 12)))
+        self.assertNotIn("switch_ready", p._sent.get("a", []))
+
+
 if __name__ == "__main__":
     unittest.main()

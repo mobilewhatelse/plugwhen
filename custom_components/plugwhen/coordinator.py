@@ -2614,6 +2614,10 @@ class Plugwhen:
         services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
         if not services or key in self._sent.get(v.sub_id, []) or not self.switch_ready(v, now)["ready"]:
             return
+        if v.mode == "direct":   # already switched: nothing to tell, but noted as told (it must not come later after all)
+            remember_sent(self._sent.setdefault(v.sub_id, []), key, SENT_KEEP)
+            self._store.async_delay_save(self._store_data, 10)
+            return
         de = (self.hass.config.language or "").lower().startswith("de")
         title = f"Plugwhen · {v.name}"
         if self.wallbox_control(v).get("variant") == "trip":   # 0.10.2: measured at the departures, not at the wallbox's decisions
