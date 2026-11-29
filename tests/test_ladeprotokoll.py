@@ -271,6 +271,55 @@ class ChargeLogTests(unittest.TestCase):
             self.assertEqual(log.rows, [])
             self.assertIsNone(log.open)
 
+    # 0.10.3 (review): a plug sensor two cars share - the charge belongs only to the car whose state of charge rose
+    @staticmethod
+    def _shared(socs, shared=True):
+        log = lp.ChargeLog()
+        t0 = at(21, 22, 0)
+        for i, s in enumerate(socs):
+            log.step(t0 + timedelta(minutes=10 * i), True, 4.0, None, None, soc=s, shared=shared)
+        end = t0 + timedelta(minutes=10 * (len(socs) - 1))
+        log.step(end + timedelta(minutes=5), False, 0.0, None, None, soc=socs[-1], shared=shared)
+        return log, log.step(end + timedelta(minutes=20), False, 0.0, None, None, soc=socs[-1], shared=shared)
+
+    def test_shared_plug_the_charged_car_keeps_the_row(self):
+        log, r = self._shared([50, 50, 51, 52, 53])
+        self.assertIsNotNone(r)
+        self.assertEqual(len(log.rows), 1)
+        self.assertNotIn("q0", r)          # the state of charge is only for the decision, not in the row
+        self.assertNotIn("sh", r)
+
+    def test_shared_plug_the_other_car_gets_no_row(self):
+        for socs in ([70, 70, 70, 70], [None, None, None], [70, 70.5, 70.5, 70.9], [70, 69, 69]):
+            log, r = self._shared(socs)
+            self.assertIsNone(r, socs)
+            self.assertEqual(log.rows, [], socs)
+            self.assertIsNone(log.open, socs)
+
+    def test_shared_plug_a_rise_in_the_grace_time_counts(self):
+        log = lp.ChargeLog()
+        log.step(at(21, 22, 0), True, 4.0, None, None, soc=40, shared=True)
+        log.step(at(21, 22, 30), True, 4.0, None, None, soc=40, shared=True)
+        log.step(at(21, 22, 35), False, 0.0, None, None, soc=43, shared=True)   # the cloud reports a little later
+        r = log.step(at(21, 22, 50), False, 0.0, None, None, soc=43, shared=True)
+        self.assertIsNotNone(r)
+
+    def test_shared_plug_across_a_restart(self):
+        log = lp.ChargeLog()
+        log.step(at(21, 22, 0), True, 4.0, None, None, soc=40, shared=True)
+        log.step(at(21, 22, 30), True, 4.0, None, None, soc=41, shared=True)
+        again = lp.ChargeLog(json.loads(json.dumps(log.to_dict())))
+        again.step(at(21, 22, 40), True, 4.0, None, None, soc=42, shared=True)
+        again.step(at(21, 22, 45), False, 0.0, None, None, soc=42, shared=True)
+        self.assertIsNotNone(again.step(at(21, 23, 0), False, 0.0, None, None, soc=42, shared=True))
+
+    def test_not_shared_unchanged(self):
+        log, r = self._shared([70, 70, 70, 70], shared=False)   # one car per plug sensor: as before, the state of charge is not asked
+        self.assertIsNotNone(r)
+        log2 = lp.ChargeLog()
+        charge(log2, at(21, 10, 0), 60, 4.0, None, None)        # without the new arguments at all
+        self.assertEqual(len(log2.rows), 1)
+
 
 class SunShareTests(unittest.TestCase):
     NOW = at(21, 18, 0)

@@ -192,9 +192,14 @@ class ChargeLog:
 
     def step(self, t: datetime, active: bool, charge_kw: float | None, pv_kw: float | None, grid_kw: float | None,
              counter_kwh: float | None = None, info: Callable[[], dict[str, Any]] | dict[str, Any] | None = None,
-             phases: int | None = None) -> dict[str, Any] | None:
+             phases: int | None = None, soc: Any = None, shared: bool = False) -> dict[str, Any] | None:
         """One sample. `active`: the wallbox charges now. `info` (a dict or a function giving one) is read once, at the start of
-        a charge: departure, need, mode, the wallbox's own next-trip settings. Returns the row of a charge that just ended."""
+        a charge: departure, need, mode, the wallbox's own next-trip settings. Returns the row of a charge that just ended.
+
+        0.10.3 (review): `shared` = the car's plug sensor is also another car's (both read "plugged in", so both look active).
+        Then `soc` (this car's state of charge) is noted while the charge runs (lowest and highest value, the grace time after
+        it included), and the charge becomes a row only if it rose by at least SHARED_SOC_RISE_PCT: otherwise the other car was
+        at the wallbox and this car gets no row (no sun share, no learned start power from someone else's charge)."""
         o = self.open
         counter = _num(counter_kwh)
         if o is None:
@@ -205,7 +210,9 @@ class ChargeLog:
             extra = info() if callable(info) else (info or {})
             self.open = {"s": t.isoformat(), "la": t.isoformat(), "e0": counter, "e1": counter, "mx": max(0.0, _num(charge_kw) or 0.0),
                          "ph": phases, "info": {k: v for k, v in (extra or {}).items() if v is not None}, "int": integ.to_dict()}
+            self._soc_seen(self.open, soc, shared)
             return None
+        self._soc_seen(o, soc, shared)
         integ = Integrator(o.get("int"))
         t0 = _parse(integ.last[0]) if integ.last else None
         # a long silence that ends while the wallbox does not charge is the end (or a pause) of the charge, not a measuring gap
@@ -227,10 +234,28 @@ class ChargeLog:
             return None
         return self.finish()
 
+    @staticmethod
+    def _soc_seen(o: dict[str, Any], soc: Any, shared: bool) -> None:
+        """0.10.3: at a shared plug sensor the lowest state of charge so far ("q0") and the largest rise above it ("qu"): a real
+        rise, a fall (the car driving meanwhile, a sensor jump down) is none."""
+        if not shared:
+            return
+        o["sh"] = True
+        s = _num(soc)
+        if s is None:
+            return
+        lo = _num(o.get("q0"))
+        lo = s if lo is None else min(lo, s)
+        o["q0"] = lo
+        o["qu"] = max(_num(o.get("qu")) or 0.0, s - lo)
+
     def finish(self) -> dict[str, Any] | None:
-        """End the running charge at its last sign of life; the row (or None for a charge too small to keep)."""
+        """End the running charge at its last sign of life; the row (or None for a charge too small to keep, or at a shared plug
+        sensor for a charge in which this car's state of charge did not rise: the other car's)."""
         o, self.open = self.open, None
         if o is None:
+            return None
+        if o.get("sh") and (_num(o.get("qu")) or 0.0) < SHARED_SOC_RISE_PCT - 1e-9:
             return None
         s = Integrator(o.get("int")).s
         start, end = _parse(o.get("s")), _parse(o.get("la"))

@@ -535,7 +535,10 @@ class Plugwhen:
                 ph_state = self._state(ids.get("phases"))
                 ph = lp.phases_of(ph_state.state) if ph_state is not None else None
                 charges, _days = proto.car(v.sub_id)
-                row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph)
+                # 0.10.3 (review): a plug sensor two cars share says "plugged in" for both: the charge is only this car's if its
+                # state of charge rises (ChargeLog decides at the end; evcc's plugged state is per car and never shared)
+                row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
+                                   soc=v.soc, shared=self._shares_plug(v))
                 busy = busy or row is not None or charges.open is not None
             windows = None
             if forecast:
