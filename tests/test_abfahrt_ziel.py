@@ -81,6 +81,20 @@ class DepartureTargetStepTests(unittest.TestCase):
         p._protokoll_step(at(22, 7, 30))
         self.assertEqual(days(p, v).rows["2026-11-22"]["soc"], 79)
 
+    def test_a_short_unplugging_before_the_departure_is_no_departure(self):
+        """N1 (0.10.3) im Koordinator: 05:00 umgeparkt (55 %), 05:10 wieder angesteckt, echte Abfahrt 07:30 mit 81 %."""
+        v = car(departure=at(22, 7, 30), soc=40.0, soc_age_s=60.0, need=need(80.0, 12.0))
+        p = plug_with_log(v)
+        p._protokoll_step(at(21, 20, 0))
+        v.plugged, v.soc = False, 55.0
+        p._protokoll_step(at(22, 5, 0))
+        v.plugged = True
+        p._protokoll_step(at(22, 5, 10))
+        v.plugged, v.soc = False, 81.0
+        p._protokoll_step(at(22, 7, 30))
+        row = days(p, v).rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 81, 80.0))
+
     def test_an_old_state_of_charge_is_not_written(self):
         """N2: the cloud of some cars reports seldom after the charge; a value older than 2 hours is no measurement."""
         for age in (2 * 3600.0 + 1, 11 * 3600.0, None):

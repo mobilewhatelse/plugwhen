@@ -97,6 +97,19 @@ class DepartureRowTests(unittest.TestCase):
         row = third.protokoll.days["sub"].rows["2026-11-22"]
         self.assertEqual((row["soc"], row["tgt"]), (81, 80.0))
 
+    def test_a_short_unplugging_is_no_departure(self):
+        """N1 (0.10.3): 05:00 moved (55 %), 05:10 plugged in again, the real departure at 07:30 counts."""
+        p, v = plugwhen(), car(40.0, True)
+        step(p, v, EVENING)
+        v.plugged, v.soc = False, 55.0
+        step(p, v, DEP.replace(hour=5, minute=0))
+        v.plugged = True
+        step(p, v, DEP.replace(hour=5, minute=10))
+        v.plugged, v.soc = False, 81.0
+        step(p, v, DEP)
+        row = p.protokoll.days["sub"].rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 81, 80.0))
+
     def test_old_store_format(self):
         old = {"version": 1, "cars": {"sub": {"charges": {"rows": [], "open": None},
                                               "days": {"rows": {"2026-11-20": {"out": "07:31", "soc": 78, "o0": 1.0}}}}},

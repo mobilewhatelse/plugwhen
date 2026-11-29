@@ -44,6 +44,7 @@ TRIP_KEEP = 12                # the latest ones count (the median of them)
 MIN_TRIP_KW = 1.0
 TRIP_FULL_SHARE = 0.95        # a start that needs (almost) full power was a start at once: it says nothing about the planning
 EVENING_HOUR, MORNING_HOUR = 21, 3   # the forecast is noted at 21:00 the evening before and at 03:00 on the day
+REPLUG_WINDOW = timedelta(minutes=30)   # N1 (0.10.3): plugged in again this soon after an unplugging: that was no departure
 WEEK_DAYS, MONTH_DAYS = 7, 30
 
 _SUMS = ("charge", "pv", "grid", "sun", "car_grid", "surplus", "house", "meas_s", "sur_s", "pv_s", "house_s", "gap_s", "span_s")
@@ -438,7 +439,8 @@ class WindowLog:
 
 class DayLog:
     """Per car and day: the forecast in the evening before ("ev", 21:00) and early on the day ("mo", 03:00) - departure,
-    source, km, need - and what happened: unplugged at ("out", first time after 03:00), state of charge then ("soc"), the
+    source, km, need - and what happened: unplugged at ("out", first time after 03:00; 0.10.3: a later one of the same day if the
+    car was plugged in again within REPLUG_WINDOW), state of charge then ("soc"), the
     planned target of that departure ("tgt", only when a charge was needed), odometer. `pend` = the target noted while plugged in
     ("tgt") and the departure it is for ("dep", ISO time; missing in an early 0.10.2 store)."""
 
@@ -446,6 +448,10 @@ class DayLog:
         d = data if isinstance(data, dict) else {}
         self.rows: dict[str, dict[str, Any]] = {str(k): v for k, v in (d.get("rows") or {}).items() if isinstance(v, dict)}
         self._plugged: bool | None = None   # only in memory: after a restart the next change counts
+        # N1 (0.10.3), only in memory: when today's departure was written, and whether the car came back to the plug within
+        # REPLUG_WINDOW (the car was only moved): then the next unplugging of the same day is the departure and overwrites it
+        self._out_at: datetime | None = None
+        self._redo: str | None = None
         # the planned target of the coming departure, noted while plugged in (kept in the store: a restart in between keeps it)
         pend = d.get("pend")
         self.pend: dict[str, Any] = dict(pend) if isinstance(pend, dict) and _num(pend.get("tgt")) is not None else {}
@@ -510,7 +516,11 @@ class DayLog:
         """`target_soc`/`need_kwh`/`departure`: the plan of now (target, the energy still to charge, the departure it is for);
         noted only while plugged in. The
         unplugging (the first one after 03:00) writes the state of charge then ("soc", only when it can be read) and the target
-        noted before ("tgt", 0.10.2): the departure for "target reached at departure" (readiness.departure_target)."""
+        noted before ("tgt", 0.10.2): the departure for "target reached at departure" (readiness.departure_target).
+
+        N1 (0.10.3): plugged in again within REPLUG_WINDOW after that unplugging (the car was only moved, e.g. at 05:00), the
+        next unplugging of the same day overwrites "out", "soc" and "tgt": the earlier one was no departure. A target noted
+        in between wins, else the earlier one stays (same departure); a state of charge that cannot be read then is left out."""
         key = now.date().isoformat()
         changed = False
         odo = _r(odometer_km, 1)
@@ -520,17 +530,25 @@ class DayLog:
                 row["o0"], changed = odo, True
             if row.get("o1") != odo:
                 row["o1"], changed = odo, True
+        if (plugged is True and self._plugged is False and self._out_at is not None and self._out_at.date() == now.date()
+                and timedelta(0) <= now - self._out_at <= REPLUG_WINDOW):
+            self._redo = key   # back at the plug soon after: the unplugging before was no departure
         if plugged is True:
             changed |= self._note_target(now, target_soc, need_kwh, departure)
         if self._plugged is True and plugged is False and now.hour >= MORNING_HOUR:
             row = self.rows.setdefault(key, {})
-            if "out" not in row:
+            redo = self._redo == key and "out" in row
+            if "out" not in row or redo:
                 row["out"] = now.strftime("%H:%M")
                 if _r(soc, 0) is not None:
                     row["soc"] = _r(soc, 0)
+                elif redo:
+                    row.pop("soc", None)   # the earlier state of charge is not the one of the departure
                 if self.pend.get("tgt") is not None:
                     row["tgt"] = self.pend["tgt"]
+                self._out_at = now
                 changed = True
+            self._redo = None
         if plugged is False and self.pend:   # away: the noted target belonged to this plugging in
             self.pend, changed = {}, True
         if plugged is not None:

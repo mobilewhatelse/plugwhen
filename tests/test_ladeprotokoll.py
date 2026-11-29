@@ -571,6 +571,70 @@ class DayLogTests(unittest.TestCase):
         dl.actual(at(22, 7, 0), False, None, None)   # unknown before: no unplugging
         self.assertNotIn("out", dl.rows["2026-11-22"])
 
+    # N1 (review 0.10.2): a short unplugging after 03:00 (the car moved, plugged in again) is no departure
+
+    def test_a_short_unplugging_is_no_departure(self):
+        """05:00 unplugged at 55 % (the car parked elsewhere), plugged in again at 05:10, the real departure at 07:30: the row
+        says 07:30 with the state of charge and the target then, not 05:00."""
+        dl = lp.DayLog()
+        dep = at(22, 7, 30)
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0, departure=dep)
+        dl.actual(at(22, 5, 0), False, None, 55)
+        self.assertEqual(dl.rows["2026-11-22"]["out"], "05:00")
+        dl.actual(at(22, 5, 10), True, None, 55, target_soc=80.0, need_kwh=8.0, departure=dep)
+        self.assertTrue(dl.actual(at(22, 7, 30), False, None, 81, target_soc=30.0, need_kwh=0.0, departure=at(23, 7, 30)))
+        row = dl.rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 81, 80.0))
+
+    def test_short_unplugging_target_kept_when_already_charged(self):
+        """Plugged in again already at the target (no need, nothing noted): the target of the earlier row stays."""
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0)
+        dl.actual(at(22, 6, 0), False, None, 80)
+        dl.actual(at(22, 6, 20), True, None, 80, target_soc=80.0, need_kwh=0.0)
+        dl.actual(at(22, 7, 30), False, None, 80)
+        row = dl.rows["2026-11-22"]
+        self.assertEqual((row["out"], row["soc"], row["tgt"]), ("07:30", 80, 80.0))
+
+    def test_short_unplugging_without_soc_at_the_real_departure(self):
+        """The state of charge of the earlier row is not the one of the departure: without a new one there is none."""
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0)
+        dl.actual(at(22, 5, 0), False, None, 55)
+        dl.actual(at(22, 5, 30), True, None, None)
+        dl.actual(at(22, 7, 30), False, None, None)
+        row = dl.rows["2026-11-22"]
+        self.assertEqual(row["out"], "07:30")
+        self.assertNotIn("soc", row)
+        self.assertEqual(row["tgt"], 80.0)
+
+    def test_several_short_unpluggings(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0)
+        for out, back in (((22, 4, 0), (22, 4, 10)), ((22, 5, 0), (22, 5, 25))):
+            dl.actual(at(*out), False, None, 50)
+            dl.actual(at(*back), True, None, 50)
+        dl.actual(at(22, 7, 45), False, None, 79)
+        self.assertEqual((dl.rows["2026-11-22"]["out"], dl.rows["2026-11-22"]["soc"]), ("07:45", 79))
+
+    def test_plugged_in_again_after_more_than_half_an_hour_the_first_counts(self):
+        dl = lp.DayLog()
+        dl.actual(at(21, 20, 0), True, None, 40, target_soc=80.0, need_kwh=12.0)
+        dl.actual(at(22, 5, 0), False, None, 55)
+        dl.actual(at(22, 5, 31), True, None, 55, target_soc=80.0, need_kwh=8.0)
+        dl.actual(at(22, 7, 30), False, None, 81)
+        self.assertEqual((dl.rows["2026-11-22"]["out"], dl.rows["2026-11-22"]["soc"]), ("05:00", 55))
+
+    def test_a_short_unplugging_on_the_day_before_does_not_open_today(self):
+        """Unplugged 23:50, plugged in 00:05 (before 03:00, and another day): nothing is overwritten the next day."""
+        dl = lp.DayLog()
+        dl.actual(at(21, 6, 0), True, None, 40)
+        dl.actual(at(21, 7, 0), False, None, 40)   # the departure of the 21st
+        dl.actual(at(21, 7, 20), True, None, 40)
+        dl.actual(at(22, 7, 10), False, None, 70)   # next day: its own row, the 21st stays
+        self.assertEqual(dl.rows["2026-11-21"]["out"], "07:00")
+        self.assertEqual(dl.rows["2026-11-22"]["out"], "07:10")
+
 
 class ProtokollTests(unittest.TestCase):
     def test_round_trip_and_days(self):
