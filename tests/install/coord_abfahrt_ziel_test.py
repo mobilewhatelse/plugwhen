@@ -50,6 +50,7 @@ def plugwhen(variant: str = "trip", store: dict | None = None) -> co.Plugwhen:
 def car(soc: float, plugged: bool, target: float = 80.0, need: float = 12.0) -> co.Vehicle:
     v = co.Vehicle("sub", "Auto", {co.V_CAPACITY: 66})
     v.soc, v.plugged, v.departure = soc, plugged, DEP
+    v.soc_age_s = 60.0   # a fresh state of charge (since the fix N2 only one up to 2 h old counts for a departure)
     v.need = Need(km=200, kwh=40, target_soc=target, charge_kwh=need, reachable=True, source="learned")
     v.need_must = v.need
     v.model = WEEK
