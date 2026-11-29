@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from typing import Any
-from xml.sax.saxutils import escape
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
     from . import ui_bausteine as ui
@@ -96,7 +95,7 @@ def _fl() -> str:
 
 def _text(x: float, y: float, s: str, anchor: str = "start", fill: str | None = None, weight: str = "400", size: int | None = None) -> str:
     sz = f" font-size='{size}'" if size else ""
-    return f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill or ui.TEXT_LEISE}' font-weight='{weight}'{sz}>{escape(str(s))}</text>"
+    return f"<text x='{x:.1f}' y='{y:.1f}' text-anchor='{anchor}' fill='{fill or ui.TEXT_LEISE}' font-weight='{weight}'{sz}>{ui.escape(s)}</text>"
 
 
 def chart_learning(check: dict[str, Any] | None, lang: str | None = None) -> str:

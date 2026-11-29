@@ -27,6 +27,13 @@ def check():
 
 
 class ChartTest(unittest.TestCase):
+    def test_control_characters_in_a_text_keep_the_svg_valid(self):
+        """N7: a text with a control character (e.g. from a calendar title) must not make the whole image invalid XML."""
+        import charts
+        svg = charts._svg(300, 40, charts._text(10, 20, "Büro\x01 & <Ort>\x1f\tTab"))
+        root = parse(svg)
+        self.assertEqual([t.text for t in root.iter() if t.tag.endswith("text")], ["Büro & <Ort>\tTab"])
+
     def test_learning_chart_is_valid_svg_in_both_languages(self):
         for lang in ("de", "en"):
             svg = chart_learning(check(), lang)
