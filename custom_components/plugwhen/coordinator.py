@@ -7,6 +7,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -1139,14 +1140,16 @@ class Plugwhen:
         ids = self.wallboxes(v)
         return v.wallbox_active if v.wallbox_active in ids else (ids[0] if ids else None)
 
-    def _car_energy(self, v: Vehicle, stats: dict[str, Any], soc: list[tuple[datetime, float | None]]) -> dict[datetime, float] | None:
-        """Energy per hour into this car from its wallboxes (a shared wallbox counts only while the car's state of charge rose)."""
+    def _car_energy(self, v: Vehicle, stats: dict[str, Any], soc: list[tuple[datetime, float | None]],
+                    units: dict[str, str | None] | None = None) -> dict[datetime, float] | None:
+        """Energy per hour into this car from its wallboxes (a shared wallbox counts only while the car's state of charge rose).
+        `units`: the units of the statistics (`_stat_units`), else the units of the states."""
         ids = self.wallboxes(v)
         if not ids:
             return None
         changes = {}
         for wid in ids:
-            unit = self._unit(wid)
+            unit = units[wid] if units and wid in units else self._unit(wid)
             changes[wid] = {dt_util.as_local(dt_util.utc_from_timestamp(r["start"])): to_kwh(float(r["change"]), unit)
                             for r in stats.get(wid, []) if r.get("change") is not None}
         return car_hourly(changes, self.shared_wallboxes(), soc_rise_hours(soc))
@@ -1687,6 +1690,27 @@ class Plugwhen:
         st = self._state(eid)
         return st.attributes.get("unit_of_measurement") if st else None
 
+    async def _stat_units(self, ids) -> dict[str, str | None]:
+        """The unit each statistic is stored in (the recorder's metadata), else the unit of the entity's state. The statistics
+        are read right after a start, often before the sensor has a state: field 29.11.2026, the Wattpilot counter (Wh) came
+        23 s after Plugwhen, its energy was taken as kWh (1000 times too much), nothing could be learned and the stored
+        capacity factor was dropped. The metadata is there from the first second."""
+        out = {e: self._unit(e) for e in ids if e}
+        if not out:
+            return out
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import get_metadata
+
+            meta = await get_instance(self.hass).async_add_executor_job(partial(get_metadata, self.hass, statistic_ids=set(out)))
+            for eid, (_mid, m) in (meta or {}).items():
+                unit = m.get("unit_of_measurement") if isinstance(m, dict) else None
+                if eid in out and unit:
+                    out[eid] = unit
+        except Exception as err:  # noqa: BLE001 - without metadata the state's unit stays (as before)
+            _LOGGER.debug("Plugwhen: statistics units not read: %s", err)
+        return out
+
     # ---------- learning from the long-term statistics ----------
 
     async def _load_history(self, v: Vehicle, now: datetime) -> None:
@@ -1706,11 +1730,12 @@ class Plugwhen:
             v.history_error = err_text(err)
             _LOGGER.warning("Plugwhen: history of %s could not be read: %s", v.name, err)
             return
+        units = await self._stat_units(ids)
 
         def series(eid: str | None, first: str, second: str, convert) -> list[tuple[datetime, float | None]]:
             if not eid:
                 return []
-            unit = self._unit(eid)
+            unit = units.get(eid) if eid in units else self._unit(eid)
             out = []
             for row in stats.get(eid, []):
                 val = row.get(first)
@@ -1720,7 +1745,7 @@ class Plugwhen:
             return out
 
         soc_series = series(soc_id, "mean", "state", lambda x, _u: x)
-        hourly_wb = self._car_energy(v, stats, soc_series)
+        hourly_wb = self._car_energy(v, stats, soc_series, units)
         if hourly_wb is not None:
             v.habit = charging_habit(hourly_wb, now)
         odometer = series(odo_id, "state", "max", to_km)
@@ -1841,9 +1866,10 @@ class Plugwhen:
         except Exception as err:  # noqa: BLE001 - a calculation that cannot run must not disturb the planner
             v.potential = {"status": "no_data", "error": err_text(err), "computed_at": now.isoformat()}
             return v.potential
+        units = await self._stat_units({grid_id, odo_id, *wbs})
 
         def hourly(eid: str, field: str, convert) -> dict[datetime, float]:
-            unit = self._unit(eid)
+            unit = units.get(eid) if eid in units else self._unit(eid)
             out = {}
             for row in stats.get(eid, []):
                 val = convert(row.get(field), unit)
@@ -1854,7 +1880,7 @@ class Plugwhen:
         grid = clean_grid(hourly(grid_id, "change", to_kwh))
         soc_rows = [(dt_util.as_local(dt_util.utc_from_timestamp(r["start"])), r.get("mean") if r.get("mean") is not None else r.get("state"))
                     for r in stats.get(soc_id, [])] if soc_id else []
-        car = {t: max(0.0, x) for t, x in (self._car_energy(v, stats, soc_rows) or {}).items()}
+        car = {t: max(0.0, x) for t, x in (self._car_energy(v, stats, soc_rows, units) or {}).items()}
         odo = hourly(odo_id, "state", to_km)
         ks = sorted(odo)
         trips = [b for a, b in zip(ks, ks[1:]) if 0.5 < odo[b] - odo[a] < 400]
@@ -2128,7 +2154,7 @@ class Plugwhen:
             if grid_power:
                 stats = await rec.async_add_executor_job(
                     statistics_during_period, self.hass, now - timedelta(days=10), now, {grid_power}, "5minute", None, {"mean"})
-                unit = (self._unit(grid_power) or "W").strip().lower()
+                unit = ((await self._stat_units({grid_power})).get(grid_power) or "W").strip().lower()
                 scale = 0.001 if unit == "w" else 1.0
                 series = [(dt_util.as_local(dt_util.utc_from_timestamp(r["start"])), (float(r["mean"]) * scale) if r.get("mean") is not None else None)
                           for r in stats.get(grid_power, [])]
@@ -2138,8 +2164,9 @@ class Plugwhen:
                     wstats = await rec.async_add_executor_job(
                         statistics_during_period, self.hass, now - timedelta(days=10), now, wb_ids, "hour", None, {"change"})
                     wb_hourly = {}
+                    wunits = await self._stat_units(wb_ids)
                     for wid in wb_ids:
-                        wunit = self._unit(wid)
+                        wunit = wunits.get(wid)
                         for r in wstats.get(wid, []):
                             if r.get("change") is not None:
                                 k = dt_util.as_local(dt_util.utc_from_timestamp(r["start"]))
@@ -2151,7 +2178,7 @@ class Plugwhen:
             if grid_energy:
                 stats = await rec.async_add_executor_job(
                     statistics_during_period, self.hass, now - timedelta(days=14), now, {grid_energy}, "hour", None, {"change"})
-                unit = self._unit(grid_energy)
+                unit = (await self._stat_units({grid_energy})).get(grid_energy)
                 hourly = {dt_util.as_local(dt_util.utc_from_timestamp(r["start"])): to_kwh(float(r["change"]), unit)
                           for r in stats.get(grid_energy, []) if r.get("change") is not None}
                 b = base_load_from_hourly(hourly)
@@ -2647,6 +2674,8 @@ class Plugwhen:
         if not isinstance(store, dict):
             store = self._calib["eff"] = {}
         prev = store.get(v.sub_id) if isinstance(store.get(v.sub_id), dict) else {}
+        if raw is None and not sessions and not any(getattr(r, "home_kwh", None) for r in records or []):
+            return   # no wallbox energy in the history at all (counter missing for a while): keep what was learned
         if kind == "learned_capacity":
             before = prev.get("v") if prev.get("k") == kind else None
             v.efficiency = smooth_efficiency(float(before) if isinstance(before, (int, float)) else None, raw, self.default_efficiency(v))

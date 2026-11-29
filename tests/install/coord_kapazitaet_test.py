@@ -88,9 +88,15 @@ class LearnTests(unittest.TestCase):
         self.assertEqual(p._calib["eff"]["sub"]["k"], "learned_capacity")
 
     def test_nothing_learned_drops_the_stored_value(self):
+        """Charges that no longer show the factor drop it. A history without any wallbox energy keeps it (field 29.11.2026,
+        see coord_einheit_test.py)."""
         p, v = learner()
         p._learn_efficiency(v, [], sessions(), TODAY)
+        stored = dict(p._calib["eff"]["sub"])
         p._learn_efficiency(v, [], [], TODAY)
+        self.assertEqual(p._calib["eff"]["sub"], stored)
+        normal = [DayRecord(TODAY - timedelta(days=i), home_kwh=20.0, charged_kwh=18.0) for i in range(3)]
+        p._learn_efficiency(v, [], normal, TODAY)
         self.assertIsNone(v.efficiency)
         self.assertIsNone(v.efficiency_kind)
         self.assertNotIn("sub", p._calib["eff"])
