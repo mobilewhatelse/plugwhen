@@ -85,7 +85,8 @@ def warn(p, v, now):
 
 
 class AwayTests(unittest.TestCase):
-    def test_trip_and_parked_elsewhere_no_plug_in_message(self):
+    def test_trip_and_parked_elsewhere_shown_but_still_reminded(self):
+        """Away only by the odometer: shown, the reminder comes as in 0.10.2 (decision 29.11.2026)."""
         odo = {"km": 12000.0}
         p, v = plugwhen(odo), car()
         self.assertEqual(look(p, v, at(6), True), "home")
@@ -93,8 +94,16 @@ class AwayTests(unittest.TestCase):
         self.assertEqual(look(p, v, at(8, 3), False), "driving")
         self.assertEqual(look(p, v, at(8, 51), False), "away")
         warn(p, v, at(19))
-        self.assertEqual(p.out, [])
+        self.assertEqual(len(p.out), 1)
         self.assertEqual(look(p, v, at(19, 30), True), "home")
+
+    def test_tracker_not_home_holds_the_reminder(self):
+        odo = {"km": 12000.0}
+        p, v = plugwhen(odo, {"device_tracker.car": "not_home"}), car("device_tracker.car")
+        look(p, v, at(6), True)
+        self.assertEqual(look(p, v, at(8, 51), False), "away")
+        warn(p, v, at(19))
+        self.assertEqual(p.out, [])
 
     def test_unplugged_at_home_as_before(self):
         odo = {"km": 12000.0}

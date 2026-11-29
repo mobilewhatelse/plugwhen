@@ -2737,9 +2737,11 @@ class Plugwhen:
             _LOGGER.info("Plugwhen: heads-up for tomorrow sent for %s (%s)", v.name, "+".join(a.kind for a in items))
 
     def _home(self, v: Vehicle, now: datetime | None = None) -> bool | None:
-        """Is the car at home? The location set for it first (car, phone or person); without one (0.10.3) False while it is on
-        the road or away after a trip (unplugged, odometer higher) until it is plugged in again. None = not known: as before."""
-        return uw.home_of(self.location(v, now))
+        """Is the car at home, for holding back "please plug in"? Only a location signal counts (the car's tracker, a phone or a
+        person). "Away" known only from the odometer (0.10.3) is shown, but holds no reminder back (decision 29.11.2026: the car
+        may be parked at home unplugged; the safety net of 0.10.2 stays). None = not known: as before."""
+        loc = self.location(v, now)
+        return None if loc.get("source") == "odometer" else uw.home_of(loc)
 
     async def _send_ready(self, v: Vehicle, now: datetime) -> None:
         n = v.notice

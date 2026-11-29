@@ -162,20 +162,32 @@ class PresenceTests(unittest.TestCase):
         self.assertTrue(p._home(v, at(8, 51)))
         p.hass.states.values["device_tracker.auto"] = "not_home"
         self.assertFalse(p._home(v, at(8, 51)))
-        p.hass.states.values["device_tracker.auto"] = "unavailable"   # not known: the signals
+        p.hass.states.values["device_tracker.auto"] = "unavailable"   # not known: the signals (shown only)
         self.assertEqual(p.location(v, at(8, 51))["source"], "odometer")
-        self.assertFalse(p._home(v, at(8, 51)))
+        self.assertIsNone(p._home(v, at(8, 51)))   # the odometer alone never holds a reminder back
 
 
 class ReminderTests(unittest.TestCase):
-    def test_no_plug_in_reminder_while_away(self):
+    def test_away_by_the_odometer_alone_still_reminds(self):
+        """Decision 29.11.2026 (keep the safety net): away only by the odometer is shown, but "Bitte anstecken" and the
+        evening reminder are sent as in 0.10.2 - the car may well be parked at home unplugged."""
         odo = {"km": 12000.0}
         p, v = plug(odo), car()
         look(p, v, at(6), True)
         odo["km"] = 12014.0
+        self.assertEqual(look(p, v, at(8, 3), False)["state"], "driving")
+        warn(p, v, at(19, 0))
+        self.assertEqual(len(p.out), 1)
+        self.assertIn("Bitte anstecken", p.out[0][1])
+
+    def test_no_plug_in_reminder_while_the_tracker_says_away(self):
+        odo = {"km": 12000.0}
+        p, v = plug(odo, {"device_tracker.auto": "not_home"}), car(presence="device_tracker.auto")
+        look(p, v, at(6), True)
+        odo["km"] = 12014.0
         look(p, v, at(8, 3), False)
         warn(p, v, at(19, 0))
-        self.assertEqual(p.out, [])   # the car is not at home: "Bitte anstecken" waits
+        self.assertEqual(p.out, [])   # the location says not at home: "Bitte anstecken" waits
         look(p, v, at(19, 5), True)   # plugged in at home: nothing to warn about
         warn(p, v, at(19, 6))
         self.assertEqual(p.out, [])
@@ -221,7 +233,7 @@ class NothingSwitchedTests(unittest.TestCase):
         users = [line.strip() for line in src.splitlines() if "self.location(" in line or "self._home(" in line]
         self.assertTrue(users)
         for line in users:
-            self.assertTrue(line.startswith(("if presence_holds(", "return uw.home_of(self.location(")) or "def " in line, line)
+            self.assertTrue(line.startswith(("if presence_holds(", "loc = self.location(v, now)")) or "def " in line, line)
 
 
 if __name__ == "__main__":

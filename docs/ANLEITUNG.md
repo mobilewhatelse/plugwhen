@@ -106,8 +106,10 @@ zuhause“ den `device_tracker` des Autos (oder dein Handy, eine Person) gewähl
 Stecker und dem Kilometerstand: Ist das Auto abgesteckt und der Kilometerstand mindestens 1 km höher als beim letzten Anstecken, ist es
 gefahren und gilt **bis zum nächsten Anstecken** als nicht zu Hause (ändert sich der Kilometerstand noch, als unterwegs). Dann steht in
 der Karte „Was heute zu tun ist“ „Auto ist unterwegs“ bzw. „Auto ist nicht zu Hause“ statt einer Aufforderung zum Anstecken, darunter,
-wann du nach dem Heimkommen anstecken solltest. „Bitte anstecken“ (auch die Abend-Erinnerung) kommt dann nicht; „zu spät“ und „nicht
-erreichbar“ kommen weiter. Ohne Stecker-Sensor (und ohne evcc) oder ohne Kilometerstand bleibt alles wie bisher. Ein Neustart während
+wann du nach dem Heimkommen anstecken solltest. Die Erinnerungen warten nur, wenn ein Standort-Signal es sagt: Meldet das Feld
+„Standort oder Handy zuhause“ „nicht zu Hause“, warten „Bitte anstecken“ und die Abend-Erinnerung bis zum Heimkommen. Beruht
+„unterwegs“ nur auf dem Kilometerstand, kommen sie wie bisher (das Auto kann ja abgesteckt zu Hause stehen). „Zu spät“ und „nicht
+erreichbar“ kommen immer. Ohne Stecker-Sensor (und ohne evcc) oder ohne Kilometerstand bleibt alles wie bisher. Ein Neustart während
 der Fahrt behält den Zustand. **Die Ladeplanung und das Schalten von Wallbox und Next Trip ändern sich dadurch nicht.** Der Sensor
 *Ladeplan* zeigt es im Attribut `car_location` (`home`, `away`, `driving` oder leer, mit der Quelle `plug`, `presence` oder `odometer`).
 
