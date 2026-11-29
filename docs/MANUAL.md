@@ -212,6 +212,38 @@ value as soon as there is enough data (daily, in the background; the dashboard s
 | deduction from the solar forecast | 0.5 kW | the night-time base load (median of the hours 1 to 5 of the grid import counter); a setting overrides it |
 | quarter-hour add of the potential calculator | 0.7 kW | the 5-minute statistics of the grid import of the chosen peak guard, **for the house alone** (hours in which the wallbox delivered nothing) and **by load level** (quiet, medium, high hours): highest quarter hour above its hour's mean, 80th percentile; a level needs 12 hours, until then 0.7 kW applies there; the hours are collected for good |
 | accuracy of the solar forecast | 1.0 | predicted against measured solar energy per day (the Energy dashboard's production statistic), median ratio of the last 30 days, 0.5 to 1.5; the plan uses the scaled forecast |
+| effective capacity (from 0.10.3) | rated capacity / efficiency | the single charges of the last 30 days (see below) |
+
+### Efficiency and effective capacity (from 0.10.3)
+
+Plugwhen computes the energy from the wallbox as: missing percentage points x battery size / factor. The factor is the ratio of
+"rise of the state of charge x battery size" to "energy from the wallbox".
+
+- **Factor up to 1 = efficiency.** As before: on at least 5 days with home charging only the ratio lies between 0.6 and 1.02; the
+  median counts (clamped to 0.75 .. 0.98). The dashboard shows the charging loss as "measured".
+- **Factor above 1 = effective capacity.** In some cars rated capacity and state of charge do not fit together: the wallbox delivers
+  clearly less per percentage point than the rated capacity suggests (example: 0.54 instead of 0.74 kWh per point at 66 kWh). Up
+  to 0.10.2 such charges counted as "charged elsewhere", nothing was learned, and plan and next-trip energy were about 35 % too
+  high. Now: with at least 5 charges above 1.02 (up to 1.6) in the last 30 days, very steady (quartile distance at most 10 % of the
+  median), and at most a third as many in the normal range, the median of these charges is the factor. It is counted per charge
+  (from the hourly statistics: state of charge before the charge against the highest value in the two hours after it), not per
+  day - a charge across midnight would otherwise be split into two odd halves.
+- **What "above 1" means:** 1.22 means the car needs 66 / 1.22 = 54 kWh from the wallbox per 100 %. It is no gain: the real
+  charging loss stays unknown, the dashboard keeps showing it as the default. Whether the battery is smaller or the car's state
+  of charge works that way does not matter for the planning.
+- **Safeguards:** the value rises at most 3 % per hour (it gets there in about half a day, after a restart it goes on from where
+  it was) but falls at once. The energy per point never goes below 60 % of the rated calculation. The factor is used only when the
+  consumption is learned from your own trips (then points, kilometres and wallbox energy fit together); with a typed-in or the
+  fleet consumption Plugwhen keeps planning with the rated capacity, to be safe. Target state of charge, reserve, the minimum
+  charge of the next trip and the safety check before the departure are unchanged: if the car charges worse after all, every run
+  plans again from the real state of charge.
+- **How to see it:** on the sensor *Energy to charge* the attributes `efficiency_kind` (`learned`, `learned_capacity` or
+  `default`), `energy_per_pct_kwh` (wallbox kWh per percentage point the plan uses), `energy_per_pct_rated_kwh` (the same from the
+  rated calculation), `capacity_factor`, `capacity_effective_kwh` and `efficiency_note`, e.g. "Plugwhen learned that your car
+  needs about 0.54 kWh from the wallbox per percentage point (instead of 0.74 from the rated capacity)." In the timeline of the
+  *Today* card the charge says "learned: 0.54 kWh per point" instead of a loss. No need to create the dashboard again.
+- **The rated capacity stays** as you set it (the car's settings); Plugwhen does not change it and only shows the learned value
+  next to it.
 
 ## Looking ahead: when must I charge at the latest?
 

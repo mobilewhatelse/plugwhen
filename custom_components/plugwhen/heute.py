@@ -49,6 +49,7 @@ T = {
         trip_one="Fahrt ca. {km} km", trip_more="{n} Fahrten ca. {km} km", trip_nokm="Fahrt", trips_nokm="{n} Fahrten",
         trip_sub_hi="lang bis {km} km", from_t="ab {t}", evening="abends",
         car_in="{kwh} kWh ins Auto", from_wb="{kwh} kWh aus der Wallbox", loss="{kwh} kWh Verlust ({p} %, {how})",
+        per_pct="gelernt: {kwh} kWh je Prozentpunkt", wb_load="{kwh} kWh laden", wb_from="aus der Wallbox",
         measured="gemessen", estimated="geschätzt", until_t="bis {t}", latest="spätestens", charge_label="Laden",
         ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", leaves_with="fährt mit {p} %",
         week_to="Diese Woche bis {d}", k_km="erwartet", k_kwh="Verbrauch", k_charges="× laden", k_wb="{kwh} kWh",
@@ -101,6 +102,7 @@ T = {
         trip_one="trip about {km} km", trip_more="{n} trips about {km} km", trip_nokm="trip", trips_nokm="{n} trips",
         trip_sub_hi="long up to {km} km", from_t="from {t}", evening="evening",
         car_in="{kwh} kWh into the car", from_wb="{kwh} kWh from the wallbox", loss="{kwh} kWh loss ({p} %, {how})",
+        per_pct="learned: {kwh} kWh per point", wb_load="charge {kwh} kWh", wb_from="from the wallbox",
         measured="measured", estimated="estimated", until_t="until {t}", latest="latest", charge_label="charging",
         ready_with="ready with {p} %", range_ca="about {km} km range", departure="departure", leaves_with="leaves with {p} %",
         week_to="This week until {d}", k_km="expected", k_kwh="used", k_charges="× charging", k_wb="{kwh} kWh",
@@ -451,18 +453,26 @@ def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_
                      "title": title, "line": line, "right": f"{_pct(after)} %" if after is not None else "",
                      "right_sub": t["evening"] if after is not None else ""})
     if charged:
-        wb, eff = float(charge["kwh"] or 0.0), max(0.1, min(1.0, float(efficiency or 0.9)))
-        car = wb * eff
+        wb, eff = float(charge["kwh"] or 0.0), max(0.1, float(efficiency or 0.9))
+        # 0.10.3: a learned effective-capacity factor above 1 is no gain - the battery energy in rated kWh says nothing then:
+        # only the wallbox energy and the learned energy per percentage point are shown, never a negative loss
+        gain = eff > 1.0
+        car = wb * min(1.0, eff)
         a, b = charge["start"], charge["end"]
         main = _when(a, now, t) if a.date() != now.date() else f"{a:%H:%M}"
+        if gain:
+            note = t["per_pct"].format(kwh=_n(capacity_kwh / eff / 100.0, t, 2)) if capacity_kwh > 0 else ""
+        else:
+            note = t["loss"].format(kwh=_n(wb - car, t), p=_pct((1 - eff) * 100),
+                                    how=t["measured"] if efficiency_learned else t["estimated"]) if wb > 0 else ""
         rows.append({"at": a, "mark": "charge", "main": main,
                      "sub": t["until_t"].format(t=f"{b:%H:%M}") if charge["from_plan"] else charge.get("label") or t["latest"],
-                     "title": t["car_in"].format(kwh=_n(car, t)), "line": t["from_wb"].format(kwh=_n(wb, t)),
+                     "title": t["wb_load" if gain else "car_in"].format(kwh=_n(wb if gain else car, t)),
+                     "line": t["wb_from"] if gain else t["from_wb"].format(kwh=_n(wb, t)),
                      "right": f"→ {_pct(charge.get('car_soc'))} %" if charge.get("car_soc") is not None else "",
                      "bar": ([(min(car, float(charge.get("sun") or 0.0)), ui.SONNE),
                               (max(0.0, car - float(charge.get("sun") or 0.0)), ui.NETZ)], wb),
-                     "note": t["loss"].format(kwh=_n(wb - car, t), p=_pct((1 - eff) * 100),
-                                              how=t["measured"] if efficiency_learned else t["estimated"]) if wb > 0 else ""})
+                     "note": note})
     if end is not None:
         rng = end_soc / 100.0 * capacity_kwh / consumption if end_soc is not None and consumption > 0 else None
         rows.append({"at": end, "mark": "end", "main": _when(end, now, t), "sub": t["departure"],
@@ -513,7 +523,8 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
         return "", ""
     last_day = min(now.date() + timedelta(days=days - 1), groups[-1]["date"])
     by_date = {g["date"]: g for g in groups}
-    eff = max(0.1, min(1.0, float(efficiency or 0.9)))
+    eff = max(0.1, float(efficiency or 0.9))   # 0.10.3: above 1 with a learned effective capacity (the arrow follows it)
+    gain = eff > 1.0                           # then no "car ..." and no loss (it would be negative)
     plan_charge = _plan_charge(plan, now)
     dep = _local(departure, now)
     # the figures on top
@@ -574,12 +585,12 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
                         f"stroke='{colour}' stroke-opacity='0.8' stroke-width='1.5'/>")
             for i, cr in enumerate(chip_rows):
                 body.append(ui.chips(12, y + 68 + i * (ui.CHIP_H + 6), cr, W - 12))
-            alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":"),
-                                   t["ch_amounts"].format(car=_n(g["need"] * eff, t)) + " kWh",
-                                   t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))]
+            amounts = [] if gain else [t["ch_amounts"].format(car=_n(g["need"] * eff, t)) + " kWh",
+                                       t["ch_loss"].format(kwh=_n(g["need"] * (1 - eff), t))]
+            alts.append(", ".join([t["alt_charge"].format(label=label, sub=sub, kwh=_n(g["need"], t)).replace(" :", ":")] + amounts
                                   + [c[1] for c in chip_list if c[1]]))
             body.append(ui.text(12, y + L1, ui.fit(label, ui.S_TEXT + 1, B0 - 18), weight="700", size=ui.S_TEXT + 1, fill=ui.TEXT_STARK))
-            loss_s = t["ch_loss_kwh"].format(kwh=_n(g["need"] * (1 - eff), t))
+            loss_s = "" if gain else t["ch_loss_kwh"].format(kwh=_n(g["need"] * (1 - eff), t))
             if ui.breite_von(sub, ui.MIN_SCHRIFT) <= B0 - 16:
                 body.append(ui.text(12, y + L2, sub))
             else:   # too long next to the bar: in the third line, left of the loss (nothing is cut)

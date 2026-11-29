@@ -267,6 +267,32 @@ class ChartTests(unittest.TestCase):
                 self.assertLessEqual(lo + width, heute.W, txt)
             self.assertIn("Verlust" if lang == "de" else "loss", alt)   # the alt text stays complete
 
+    def test_learned_capacity_shows_no_negative_loss(self):
+        """0.10.3: a learned effective-capacity factor above 1 (0.54 kWh per point instead of 0.74) is no "gain": the charge rows
+        say the energy per point instead of a loss, and the state of charge after the charge follows the factor."""
+        f = 1.219
+        svg, alt = heute.chart_way(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=f, efficiency_learned=True,
+                                   plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), plugged=True, lang="de")
+        valid(svg)
+        self.assertNotIn("Verlust", svg)
+        self.assertNotIn("−", alt)
+        self.assertNotIn("ins Auto", svg)
+        self.assertIn("aus der Wallbox", svg)
+        self.assertIn(f"gelernt: {CAP / f / 100:.2f}".replace(".", ",") + " kWh je Prozentpunkt", svg)
+        self.assertIn("20,0 kWh laden", svg)
+        self.assertNotIn("…", svg)
+        en, _ = heute.chart_way(NOW, soc=30.0, capacity_kwh=CAP, consumption=CONS, efficiency=f, efficiency_learned=True,
+                                plan=PLAN_TONIGHT, departure=at(1, 7, 30), target_soc=52.0, horizon=horizon(30.0), plugged=True, lang="en")
+        self.assertIn("learned: 0.82 kWh per point".replace("0.82", f"{CAP / f / 100:.2f}"), en)
+        self.assertIn("charge 20.0 kWh", en)
+        big = horizon_plan(NOW, 0.05 * CAP, CAP, CONS, [Trip(at(1, 7, 30), 120, 200, 150)], None, 11.0, efficiency=f, pref_kw=4.0)
+        for lang in ("de", "en"):
+            svg, alt = heute.chart_week(NOW, soc=5.0, capacity_kwh=CAP, consumption=CONS, efficiency=f, horizon=big, daily_cap=80.0, lang=lang)
+            valid(svg)
+            self.assertNotIn("Verlust" if lang == "de" else "loss", svg + alt)
+            self.assertNotIn("−-", svg + alt)
+            self.assertIn(f"+{big['days'][0]['need_kwh']:.1f}".replace(".", "," if lang == "de" else ".") + " kWh", svg)
+
     def test_week_without_look_ahead_is_empty(self):
         for h in (None, {}, {"status": "unknown_soc"}, {"status": "ok", "days": []}):
             self.assertEqual(heute.chart_week(NOW, soc=50.0, capacity_kwh=CAP, consumption=CONS, efficiency=EFF, horizon=h), ("", ""))

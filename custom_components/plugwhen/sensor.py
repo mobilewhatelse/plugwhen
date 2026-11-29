@@ -97,7 +97,9 @@ class NeedChargeSensor(PlugwhenEntity, SensorEntity):
             "learn_km": v.learn_km,
             "weekly_full": v.weekly_full, "weekly_day": v.weekly_day.isoformat() if v.weekly_day else None,
             "weekly_active": v.weekly_active,
-            "efficiency": self.plug.efficiency_of(v), "efficiency_learned": v.efficiency is not None,
+            # efficiency (share reaching the battery, at most 1), efficiency_learned, efficiency_kind, energy_per_pct_kwh,
+            # energy_per_pct_rated_kwh, capacity_factor, capacity_effective_kwh, efficiency_note (0.10.3, calibrate.efficiency_view)
+            **self.plug.efficiency_info(v, self.hass.config.language),
             "departure": v.departure.isoformat() if v.departure else None,
             "samples": v.plan.samples if v.plan else 0,
         }
@@ -233,7 +235,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
         try:
             return today_view(
                 dt_util.now(), soc=v.soc, capacity_kwh=float(v.cfg.get("capacity_kwh") or 60.0), consumption=float(v.consumption or 0.0),
-                efficiency=self.plug.efficiency_of(v), efficiency_learned=v.efficiency is not None, plan=v.charge_plan,
+                efficiency=self.plug.efficiency_of(v), efficiency_learned=self.plug.efficiency_kind_of(v) != "default", plan=v.charge_plan,
                 departure=(dt_util.parse_datetime(v.pre_evening["by"]) if v.pre_evening else None) or v.departure,
                 target_soc=v.need.target_soc if v.need else None, horizon=v.horizon, plugged=v.plugged,
                 notice_kind=v.notice.kind if v.notice else None, pre_evening=v.pre_evening,

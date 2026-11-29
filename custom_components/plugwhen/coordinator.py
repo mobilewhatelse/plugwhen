@@ -39,8 +39,9 @@ from .direct import (detect as detect_wallbox, in_grid_window, next_action, soc_
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
 from .freshness import soc_is_stale
-from .calibrate import (QuarterAddModel, SolarAccuracy, base_load_from_hourly, day_load_from_windows, efficiency_from_records,
-                        quarter_add_samples, solar_deduct)
+from .calibrate import (QuarterAddModel, SolarAccuracy, base_load_from_hourly, charge_sessions, day_load_from_windows,
+                        effective_efficiency, efficiency_view, learn_efficiency, quarter_add_samples, smooth_efficiency,
+                        solar_deduct)
 from .habit import charging_habit
 from .history import records_from_hourly, to_km, to_kwh
 from .insight import learning_check
@@ -124,6 +125,9 @@ class Vehicle:
     records: list = field(default_factory=list)   # daily records of the history (for the check of the learning)
     insight_cache: tuple | None = None       # ((reserve, number of records, loaded at), result)
     efficiency: float | None = None          # learned share of the wallbox energy that reaches the battery (None = default)
+    # 0.10.3: what `efficiency` is: "learned" (charging efficiency, as before) or "learned_capacity" (the effective-capacity
+    # factor, above 1: wallbox energy per point = capacity / factor / 100; smoothed, kept in the calibration store)
+    efficiency_kind: str | None = None
     habit: dict | None = None                # when the car is charged (per weekday: day, night, in between)
     horizon: dict | None = None              # look-ahead over the next departures (deficits, pre-charging with the sun)
     mode: str = DEFAULT_MODE                 # "off" or "learn" (nothing is switched in either)
@@ -259,6 +263,12 @@ class Plugwhen:
         calib = await self._calib_store.async_load() or {}
         if isinstance(calib.get("calib"), dict):
             self._calib.update({k: calib["calib"].get(k) for k in ("quarter_add_kw", "base_load_kw", "at")})
+            if isinstance(calib["calib"].get("eff"), dict):   # 0.10.3: the smoothed effective-capacity factor per car
+                self._calib["eff"] = dict(calib["calib"]["eff"])
+                for v in self.vehicles.values():
+                    e = self._calib["eff"].get(v.sub_id)
+                    if isinstance(e, dict) and e.get("k") == "learned_capacity" and isinstance(e.get("v"), (int, float)):
+                        v.efficiency, v.efficiency_kind = float(e["v"]), "learned_capacity"
         self._solar_acc = SolarAccuracy(calib.get("solar"))
         self._add_model = QuarterAddModel(calib.get("add"))
         for v in self.vehicles.values():
@@ -1725,7 +1735,7 @@ class Plugwhen:
             temp_c=series(temp_id, "mean", "state", _to_celsius) or None,
         )
         v.records = records
-        v.efficiency = efficiency_from_records(records)
+        self._learn_efficiency(v, records, charge_sessions(soc_series, hourly_wb, float(v.cfg.get(V_CAPACITY) or 0) or None), now.date())
         skip = await self._calendar_days(v, now)   # special trips from the calendar are exceptions, not the usual week
         model = MobilityModel()
         for r in records:
@@ -2601,14 +2611,55 @@ class Plugwhen:
                     break
         return trips
 
-    def efficiency_of(self, v: Vehicle) -> float:
-        """Share of the wallbox energy that reaches the battery: learned from the own history, else the start value at the power
-        the car usually charges with (the preferred power, within min..max): about 89 % at 4 kW, 76 % at 1.4 kW, 93 % at 11 kW."""
-        if v.efficiency:
-            return v.efficiency
+    def default_efficiency(self, v: Vehicle) -> float:
+        """The start value at the power the car usually charges with (the preferred power, within min..max): about 89 % at 4 kW,
+        76 % at 1.4 kW, 93 % at 11 kW."""
         lo = float(v.cfg.get(V_CHARGE_MIN, DEFAULT_CHARGE_MIN))
         hi = float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))
         return charge_efficiency(max(lo, min(hi, float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF)))))
+
+    def _efficiency_used(self, v: Vehicle) -> tuple[float, str]:
+        kind = v.efficiency_kind or ("learned" if v.efficiency else None)
+        return effective_efficiency(v.efficiency, kind, self.default_efficiency(v), v.consumption_source)
+
+    def efficiency_of(self, v: Vehicle) -> float:
+        """What the plan divides the battery energy by to get the wallbox energy: the charging efficiency learned from the own
+        history, else (0.10.3) the learned effective-capacity factor (above 1; only with a consumption of the own trips, never
+        below 60 % of the rated energy per point), else the start value (`default_efficiency`)."""
+        return self._efficiency_used(v)[0]
+
+    def efficiency_kind_of(self, v: Vehicle) -> str:
+        """"learned", "learned_capacity" or "default": what `efficiency_of` uses now."""
+        return self._efficiency_used(v)[1]
+
+    def efficiency_info(self, v: Vehicle, lang: str | None) -> dict[str, Any]:
+        """The attributes of the need sensor (calibrate.efficiency_view): efficiency, kind, energy per point, the note."""
+        used, kind = self._efficiency_used(v)
+        return efficiency_view(used, kind, self.default_efficiency(v), float(v.cfg.get(V_CAPACITY) or 60.0), lang,
+                               learned=v.efficiency, learned_kind=v.efficiency_kind)
+
+    def _learn_efficiency(self, v: Vehicle, records: list, sessions: list, today: date) -> None:
+        """After reading the history: the charging efficiency as before (at once), else the effective-capacity factor, which
+        rises at most a few percent per hour from the last value (kept in the calibration store, a restart does not start
+        again from the default) and falls at once."""
+        raw, kind = learn_efficiency(records, sessions, today)
+        store = self._calib.get("eff")
+        if not isinstance(store, dict):
+            store = self._calib["eff"] = {}
+        prev = store.get(v.sub_id) if isinstance(store.get(v.sub_id), dict) else {}
+        if kind == "learned_capacity":
+            before = prev.get("v") if prev.get("k") == kind else None
+            v.efficiency = smooth_efficiency(float(before) if isinstance(before, (int, float)) else None, raw, self.default_efficiency(v))
+        else:
+            v.efficiency = raw
+        v.efficiency_kind = kind if v.efficiency is not None else None
+        new = {"v": v.efficiency, "k": kind} if kind == "learned_capacity" and v.efficiency is not None else None
+        if (new or None) != (prev or None):
+            if new is None:
+                store.pop(v.sub_id, None)
+            else:
+                store[v.sub_id] = new
+            self._save_calib()
 
     def _horizon(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> dict[str, Any] | None:
         """Where the energy for the next departures comes from and whether charging with the sun in advance saves grid energy. Works without

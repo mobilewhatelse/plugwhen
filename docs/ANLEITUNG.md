@@ -328,6 +328,39 @@ sobald genug Daten da sind (täglich im Hintergrund; das Dashboard sagt, welcher
 | Abzug von der Solarprognose | 0,5 kW | die nächtliche Grundlast (Median der Stunden 1 bis 5 des Bezugszählers); eine Einstellung geht vor |
 | Viertelstunden-Zuschlag des Potenzialrechners | 0,7 kW | die 5-Minuten-Statistik des Netzbezugs des gewählten Wächters, **nur für das Haus** (Stunden ohne Wallbox-Energie) und **nach Lastzustand** (ruhige, mittlere, hohe Stunden): höchste Viertelstunde über dem Stundenmittel, 80. Perzentil; ein Zustand braucht 12 Stunden, bis dahin gilt dort 0,7 kW; die Stunden werden dauerhaft gesammelt |
 | Treffsicherheit der Solarprognose | 1,0 | erwartete gegen gemessene Solarenergie je Tag (Erzeugungsstatistik des Energie-Dashboards), Median der letzten 30 Tage, 0,5 bis 1,5; der Plan rechnet mit der skalierten Prognose |
+| wirksame Kapazität (ab 0.10.3) | Nennkapazität ÷ Wirkungsgrad | die einzelnen Ladungen der letzten 30 Tage (siehe unten) |
+
+### Wirkungsgrad und wirksame Kapazität (ab 0.10.3)
+
+Plugwhen rechnet die Energie aus der Wallbox so: fehlende Prozentpunkte × Akkugröße ÷ Faktor. Der Faktor ist das Verhältnis
+„Anstieg des Ladestands × Akkugröße“ zu „Energie aus der Wallbox“.
+
+- **Faktor bis 1 = Wirkungsgrad.** Wie bisher: An mindestens 5 Tagen mit Laden nur zu Hause liegt das Verhältnis zwischen 0,6 und
+  1,02; der Median gilt (begrenzt auf 0,75 bis 0,98). Das Dashboard zeigt den Ladeverlust als „gemessen“.
+- **Faktor über 1 = wirksame Kapazität.** Bei manchen Autos stimmen Nennkapazität und Ladestand nicht zusammen: Die Wallbox liefert
+  für einen Prozentpunkt deutlich weniger, als die Nennkapazität erwarten lässt (Beispiel: 0,54 statt 0,74 kWh je Prozentpunkt bei
+  66 kWh). Bis 0.10.2 galten solche Ladungen als „woanders geladen“, gelernt wurde nichts, und Plan sowie Next-Trip-Energie lagen
+  rund 35 % zu hoch. Jetzt gilt: Liegen in den letzten 30 Tagen mindestens 5 Ladungen über 1,02 (bis 1,6), sehr gleichmäßig
+  (Quartilsabstand höchstens 10 % des Medians), und höchstens ein Drittel so viele im Normalbereich, dann ist der Median dieser
+  Ladungen der Faktor. Gezählt wird je Ladung (aus der Stundenstatistik: Ladestand vor der Ladung gegen den höchsten Wert in den
+  zwei Stunden danach), nicht je Tag – eine Ladung über Mitternacht wird sonst in zwei schiefe Hälften geteilt.
+- **Was „über 1“ bedeutet:** 1,22 heißt, je 100 % Ladestand braucht das Auto 66 ÷ 1,22 = 54 kWh aus der Wallbox. Das ist kein
+  Gewinn: Der echte Ladeverlust bleibt unbekannt, das Dashboard zeigt ihn weiter als Standardwert. Ob der Akku kleiner ist oder die
+  Ladestandsanzeige des Autos so rechnet, spielt für die Planung keine Rolle.
+- **Sicherheiten:** Der Wert steigt höchstens um 3 % je Stunde (er nähert sich über etwa einen halben Tag an, auch nach einem
+  Neustart geht es von dort weiter), fällt aber sofort. Die Energie je Prozentpunkt sinkt nie unter 60 % der Nennrechnung. Der
+  Faktor gilt nur, wenn der Verbrauch aus deinen eigenen Fahrten gelernt ist (dann passen Prozentpunkte, Kilometer und
+  Wallbox-Energie zusammen); mit einem eingetragenen oder dem Flotten-Verbrauch plant Plugwhen sicherheitshalber weiter mit der
+  Nennkapazität. Ziel-Ladestand, Reserve, die Mindestladung der nächsten Fahrt und die Sicherheitsprüfung vor der Abfahrt
+  bleiben unverändert: Lädt das Auto doch schlechter, plant Plugwhen in jedem Lauf vom echten Ladestand aus nach.
+- **Woran du es erkennst:** am Sensor *Zu ladende Energie* die Attribute `efficiency_kind` (`learned`, `learned_capacity`
+  oder `default`), `energy_per_pct_kwh` (kWh aus der Wallbox je Prozentpunkt, die der Plan nutzt), `energy_per_pct_rated_kwh`
+  (dasselbe aus der Nennrechnung), `capacity_factor`, `capacity_effective_kwh` und `efficiency_note`, z. B. „Plugwhen hat
+  gelernt, dass dein Auto je Prozentpunkt etwa 0,54 kWh aus der Wallbox braucht (statt 0,74 aus der Nennkapazität).“ Im
+  Zeitstrahl der Karte *Heute* steht bei der Ladung „gelernt: 0,54 kWh je Prozentpunkt“ statt eines Verlusts. Das Dashboard
+  musst du dafür nicht neu erstellen.
+- **Die Nennkapazität bleibt**, wie du sie eingetragen hast (Einstellung des Autos); Plugwhen ändert sie nicht und zeigt den
+  gelernten Wert nur daneben.
 
 ## Vorausschau: wann muss ich spätestens laden?
 

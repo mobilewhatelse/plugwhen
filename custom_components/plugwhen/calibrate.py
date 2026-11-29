@@ -15,7 +15,8 @@ Every number here has a default that works everywhere and an override in the set
   softly from the old value (night base load or default) to it: the more windows, the more it counts (all from 6 on). This is
   what is taken off the solar forecast first.
 * `efficiency`: the share of the wallbox energy that reaches the battery, from days with home charging only (state of charge
-  rise times capacity divided by the wallbox energy).
+  rise times capacity divided by the wallbox energy). 0.10.3: a ratio steadily above 1 is the effective capacity instead
+  (`capacity_factor`, per charge from `charge_sessions`; `learn_efficiency`, `smooth_efficiency`, `effective_efficiency`).
 * `SolarAccuracy`: how good the solar forecast is in this place: per day the predicted energy against the measured one, the
   median ratio of the last days becomes a factor on the forecast (0.5 to 1.5).
 
@@ -25,8 +26,8 @@ Nothing is invented: with too few data each function returns None and the caller
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime
-from statistics import median
+from datetime import date, datetime, timedelta
+from statistics import median, quantiles
 from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
@@ -163,6 +164,155 @@ def efficiency_from_records(records: list[DayRecord]) -> float | None:
     if len(ratios) < MIN_DAYS_EFFICIENCY:
         return None
     return round(min(0.98, max(0.75, median(ratios))), 3)
+
+
+# ---------- 0.10.3: the effective capacity (user's car 29.11.2026: 0.54 kWh per point measured, 0.74 planned) ----------
+#
+# The factor F = state-of-charge rise x rated capacity / wallbox energy. Up to 1.02 it is the charging efficiency (above). A
+# ratio that stays the same well above 1 over many charges is no charging elsewhere: the car's 100 % hold less than the rated
+# capacity (or the car's state of charge is not linear with it). For the planning the cause does not matter: the wallbox
+# energy per percentage point is rated capacity / F / 100. F is used like an efficiency everywhere (energy = points x capacity
+# / F), with the rated capacity unchanged.
+
+CAPACITY_DAYS = 30               # only the charges of the last days count (a new car, a new battery, the season)
+MIN_CHARGES_CAPACITY = 5         # charges (or days) above 1.02 before the factor is trusted
+CAPACITY_MIN, CAPACITY_MAX = 1.02, 1.6   # above the upper bound: charged elsewhere as before
+NORMAL_SHARE_MAX = 1 / 3         # at most this many normal charges (0.6 .. 1.02) per charge above 1.02: else nothing is learned
+MAX_SPREAD = 0.10                # quartile distance at most this share of the median: the ratio must be steady
+SMOOTH_STEP = 0.03               # a learned value rises at most 3 % per recalculation (every hour); a fall counts at once
+MIN_ENERGY_SHARE = 0.6           # the energy per point never below 60 % of the rated calculation (capacity / default efficiency)
+MIN_SESSION_KWH = 6.0            # a charge with less says too little (one point of rounding is ~10 %)
+SESSION_GAP_H = 1                # a pause of at most one hour stays the same charge
+SESSION_AFTER_H = 2              # the state of charge after the charge: the highest of the next two hours (the cloud is late)
+SESSION_MIN_KWH_H = 0.2          # an hour with less wallbox energy is no charging
+OWN_CONSUMPTION = ("learned", "curve", "rule")   # consumption measured with the same state of charge and the rated capacity
+
+
+def capacity_factor(samples: list[DayRecord], today: date) -> float | None:
+    """The effective-capacity factor from charges (or days) of the last `CAPACITY_DAYS` days with at least `MIN_HOME_KWH` from
+    the wallbox: the median of the ratios in (1.02, 1.6] if there are at least `MIN_CHARGES_CAPACITY` of them, the normal ones
+    (0.6 .. 1.02) are at most a third of them and the quartile distance is at most `MAX_SPREAD` of the median. Else None."""
+    high: list[float] = []
+    normal = 0
+    for r in samples or []:
+        if r.home_kwh is None or r.charged_kwh is None or r.home_kwh < MIN_HOME_KWH:
+            continue
+        if not 0 <= (today - r.day).days < CAPACITY_DAYS:
+            continue
+        ratio = r.charged_kwh / r.home_kwh
+        if CAPACITY_MIN < ratio <= CAPACITY_MAX:
+            high.append(ratio)
+        elif 0.6 <= ratio <= CAPACITY_MIN:
+            normal += 1
+    if len(high) < MIN_CHARGES_CAPACITY or normal > len(high) * NORMAL_SHARE_MAX:
+        return None
+    med = median(high)
+    q1, _q2, q3 = quantiles(high, n=4, method="inclusive")
+    if q3 - q1 > MAX_SPREAD * med:
+        return None
+    return round(min(CAPACITY_MAX, med), 3)
+
+
+def learn_efficiency(records: list[DayRecord], sessions: list[DayRecord] | None, today: date) -> tuple[float | None, str | None]:
+    """(value, kind): the charging efficiency as before ("learned", from the days), else the effective-capacity factor
+    ("learned_capacity", from the single charges if there are any, else from the days), else (None, None)."""
+    eff = efficiency_from_records(records)
+    if eff is not None:
+        return eff, "learned"
+    f = capacity_factor(sessions if sessions else records, today)
+    return (f, "learned_capacity") if f is not None else (None, None)
+
+
+def smooth_efficiency(previous: float | None, new: float | None, start: float) -> float | None:
+    """The value used from now on: a rise (less energy planned) at most `SMOOTH_STEP` above the previous value (or `start`, the
+    default, when there was none); a fall (more energy) at once. None stays None (the default applies)."""
+    if new is None:
+        return None
+    base = previous if previous else start
+    return round(min(new, base * (1.0 + SMOOTH_STEP)), 3)
+
+
+def effective_efficiency(learned: float | None, kind: str | None, default: float, consumption_source: str | None) -> tuple[float, str]:
+    """(value the plan uses, kind). The effective capacity counts only with a consumption of the car's own trips (it was measured
+    with the same state of charge and the rated capacity: then points, km and wallbox energy fit together); a typed-in or
+    fleet consumption is in real kWh and the target would come out too low. It never brings the energy per point below
+    `MIN_ENERGY_SHARE` of the rated calculation."""
+    if not learned:
+        return default, "default"
+    if kind != "learned_capacity":
+        return learned, "learned"
+    if consumption_source not in OWN_CONSUMPTION:
+        return default, "default"
+    return min(learned, round(default / MIN_ENERGY_SHARE, 3)), "learned_capacity"
+
+
+_NOTE = {
+    "de": ("Plugwhen hat gelernt, dass dein Auto je Prozentpunkt etwa {e} kWh aus der Wallbox braucht (statt {r} aus der Nennkapazität).",
+           " Das nutzt Plugwhen, sobald es den Verbrauch aus deinen Fahrten kennt; bis dahin plant es sicherheitshalber mit der "
+           "Nennkapazität – du musst nichts tun."),
+    "en": ("Plugwhen learned that your car needs about {e} kWh from the wallbox per percentage point (instead of {r} from the rated capacity).",
+           " Plugwhen uses this once it knows the consumption from your trips; until then it plans with the rated capacity to be "
+           "safe – nothing to do for you."),
+}
+
+
+def efficiency_view(used: float, kind: str, default: float, capacity_kwh: float, lang: str | None,
+                    learned: float | None = None, learned_kind: str | None = None) -> dict[str, Any]:
+    """The attributes of the need sensor. `efficiency` stays the share that reaches the battery (at most 1, as the dashboard
+    shows it as a loss): with the effective capacity that is the default, the factor is shown on its own (`capacity_factor`,
+    `capacity_effective_kwh` = rated capacity x default / factor, `energy_per_pct_kwh`). The rated capacity is not changed."""
+    de = (lang or "").lower().startswith("de")
+    cap = float(capacity_kwh or 0.0)
+    per = round(cap / max(0.1, used) / 100.0, 3) if cap > 0 else None
+    rated = round(cap / max(0.1, default) / 100.0, 3) if cap > 0 else None
+    out: dict[str, Any] = {"efficiency": used if kind != "learned_capacity" else default, "efficiency_learned": kind == "learned",
+                           "efficiency_kind": kind, "energy_per_pct_kwh": per, "energy_per_pct_rated_kwh": rated,
+                           "capacity_factor": None, "capacity_effective_kwh": None, "efficiency_note": None}
+    factor = learned if (learned_kind or kind) == "learned_capacity" else None
+    if factor and cap > 0:
+        shown = used if kind == "learned_capacity" else min(factor, round(default / MIN_ENERGY_SHARE, 3))
+        out["capacity_factor"] = factor
+        if kind == "learned_capacity":
+            out["capacity_effective_kwh"] = round(cap * default / used, 1)
+        fmt = (lambda x: f"{x:.2f}".replace(".", ",")) if de else (lambda x: f"{x:.2f}")
+        first, wait = _NOTE["de" if de else "en"]
+        out["efficiency_note"] = first.format(e=fmt(cap / shown / 100.0), r=fmt(cap / default / 100.0)) + ("" if kind == "learned_capacity" else wait)
+    return out
+
+
+def charge_sessions(soc_pct: list[tuple[datetime, float | None]], wallbox_hourly: dict[datetime, float] | None,
+                    capacity_kwh: float | None) -> list[DayRecord]:
+    """One `DayRecord` per charge at the wallbox (day = its start), from the hourly statistics: `home_kwh` = the wallbox energy
+    of the charge, `charged_kwh` = (highest state of charge in the `SESSION_AFTER_H` hours after it - the state of charge of
+    the hour before it) x capacity. A charge across midnight is one sample (per day it falls into two odd halves, the hourly
+    mean of the state of charge lags behind the counter). Charges below `MIN_SESSION_KWH` or without a state of charge before
+    and after are left out."""
+    if not capacity_kwh or not wallbox_hourly:
+        return []
+    soc = {t: float(s) for t, s in soc_pct or [] if s is not None}
+    hours = sorted(t for t, e in wallbox_hourly.items() if e is not None and e >= SESSION_MIN_KWH_H)
+    groups: list[list[datetime]] = []
+    for t in hours:
+        if groups and (t - groups[-1][-1]) <= timedelta(hours=SESSION_GAP_H + 1):
+            groups[-1].append(t)
+        else:
+            groups.append([t])
+    out: list[DayRecord] = []
+    for i, g in enumerate(groups):
+        kwh = sum(float(wallbox_hourly.get(t) or 0.0) for t in g)
+        if kwh < MIN_SESSION_KWH:
+            continue
+        before = soc.get(g[0] - timedelta(hours=1))
+        nxt = groups[i + 1][0] if i + 1 < len(groups) else None
+        after_hours = [g[-1] + timedelta(hours=k) for k in range(1, SESSION_AFTER_H + 1)]
+        after_vals = [soc[t] for t in after_hours if t in soc and (nxt is None or t < nxt)]
+        if before is None or not after_vals:
+            continue
+        rise = max(after_vals) - before
+        if rise <= 0:
+            continue
+        out.append(DayRecord(g[0].date(), home_kwh=round(kwh, 2), charged_kwh=round(rise / 100.0 * capacity_kwh, 2)))
+    return out
 
 
 class SolarAccuracy:

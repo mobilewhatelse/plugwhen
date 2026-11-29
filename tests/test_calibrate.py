@@ -9,7 +9,9 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from calibrate import SolarAccuracy, base_load_from_hourly, efficiency_from_records, quarter_add_from_5min  # noqa: E402
+from calibrate import (CAPACITY_DAYS, CAPACITY_MAX, MIN_ENERGY_SHARE, SMOOTH_STEP, SolarAccuracy, base_load_from_hourly,  # noqa: E402
+                       capacity_factor, charge_sessions, effective_efficiency, efficiency_from_records, efficiency_view,
+                       learn_efficiency, quarter_add_from_5min, smooth_efficiency)
 from learning import DayRecord  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
@@ -60,6 +62,182 @@ class EfficiencyTest(unittest.TestCase):
     def test_too_few_days_or_no_data(self):
         self.assertIsNone(efficiency_from_records([DayRecord(date(2027, 1, 4), home_kwh=10.0, charged_kwh=9.0)]))
         self.assertIsNone(efficiency_from_records([DayRecord(date(2027, 1, 4), km=10.0)] * 10))
+
+
+TODAY = date(2026, 11, 29)
+CAP = 66.0
+# the user's charges of 20.-27.11.2026 (Wallbox energy, state of charge from -> to), 66 kWh rated capacity
+USER = [(date(2026, 11, 20), 25.7, 37, 84), (date(2026, 11, 21), 18.2, 64, 100), (date(2026, 11, 23), 17.5, 51, 83),
+        (date(2026, 11, 24), 25.0, 48, 94), (date(2026, 11, 24), 12.9, 77, 100), (date(2026, 11, 25), 33.9, 30, 94),
+        (date(2026, 11, 26), 22.1, 53, 94), (date(2026, 11, 27), 11.6, 67, 92)]
+
+
+def user_records():
+    return [DayRecord(d, km=30.0, home_kwh=kwh, charged_kwh=(b - a) / 100.0 * CAP) for d, kwh, a, b in USER]
+
+
+def ratio_records(ratios, start=date(2026, 11, 1), home=20.0):
+    return [DayRecord(start + timedelta(days=i), km=30.0, home_kwh=home, charged_kwh=home * r) for i, r in enumerate(ratios)]
+
+
+class CapacityFactorTest(unittest.TestCase):
+    """0.10.3: a ratio charged/wallbox above 1.02 that stays the same over many days is the effective capacity, not "elsewhere"."""
+
+    def test_the_users_charges(self):
+        recs = user_records()
+        self.assertIsNone(efficiency_from_records(recs))             # the old learning finds nothing here (all above 1.02)
+        f = capacity_factor(recs, TODAY)
+        self.assertGreaterEqual(f, 1.2)
+        self.assertLessEqual(f, 1.25)
+        self.assertEqual(learn_efficiency(recs, None, TODAY), (f, "learned_capacity"))
+        self.assertAlmostEqual(CAP / f / 100.0, 0.54, places=2)      # kWh from the wallbox per percentage point
+
+    def test_old_behaviour_wins_with_enough_normal_days(self):
+        recs = ratio_records([0.88] * 5 + [1.22] * 6)
+        self.assertEqual(learn_efficiency(recs, None, TODAY), (0.88, "learned"))
+
+    def test_some_normal_days_keep_it_unknown(self):
+        recs = ratio_records([0.88] * 3 + [1.22] * 6)                # a quarter or more of the days normal: no capacity
+        self.assertIsNone(capacity_factor(recs, TODAY))
+        self.assertEqual(learn_efficiency(recs, None, TODAY), (None, None))
+        self.assertIsNotNone(capacity_factor(ratio_records([0.88] + [1.22] * 6), TODAY))
+
+    def test_too_few_days(self):
+        self.assertIsNone(capacity_factor(ratio_records([1.22] * 4), TODAY))
+        self.assertIsNone(capacity_factor([], TODAY))
+
+    def test_large_spread(self):
+        self.assertIsNone(capacity_factor(ratio_records([1.05, 1.15, 1.3, 1.45, 1.55, 1.1]), TODAY))
+
+    def test_one_outlier(self):
+        self.assertEqual(capacity_factor(ratio_records([1.2] * 6 + [1.5]), TODAY), 1.2)
+
+    def test_upper_bound(self):
+        self.assertIsNone(capacity_factor(ratio_records([1.8] * 8), TODAY))          # above 1.6: charged elsewhere, as before
+        self.assertLessEqual(capacity_factor(ratio_records([1.58, 1.6, 1.59, 1.6, 1.6, 1.6]), TODAY), CAPACITY_MAX)
+
+    def test_only_the_last_days_count(self):
+        old = ratio_records([1.22] * 8, start=TODAY - timedelta(days=60))
+        self.assertIsNone(capacity_factor(old, TODAY))
+        self.assertIsNotNone(capacity_factor(ratio_records([1.22] * 8, start=TODAY - timedelta(days=CAPACITY_DAYS - 9)), TODAY))
+
+    def test_small_days_and_missing_values_are_left_out(self):
+        recs = ratio_records([1.22] * 4) + ratio_records([1.22] * 3, home=2.0) + [DayRecord(TODAY, km=3.0, home_kwh=10.0)]
+        self.assertIsNone(capacity_factor(recs, TODAY))
+
+    def test_sessions_come_first(self):
+        days = ratio_records([0.9] * 2 + [1.6] * 2)                   # charges across midnight: the days look mixed
+        self.assertEqual(learn_efficiency(days, user_records(), TODAY)[1], "learned_capacity")
+        self.assertEqual(learn_efficiency(days, [], TODAY), (None, None))
+
+
+class SmoothTest(unittest.TestCase):
+    def test_rises_only_a_few_percent_per_run(self):
+        x, runs = 0.89, 0
+        while x < 1.219 and runs < 50:
+            x = smooth_efficiency(x, 1.219, 0.89)
+            runs += 1
+        self.assertEqual(x, 1.219)
+        self.assertGreater(runs, 5)
+        self.assertAlmostEqual(smooth_efficiency(None, 1.219, 0.89), round(0.89 * (1 + SMOOTH_STEP), 3))
+
+    def test_falls_at_once_and_none_is_none(self):
+        self.assertEqual(smooth_efficiency(1.22, 0.95, 0.89), 0.95)       # more energy: at once
+        self.assertIsNone(smooth_efficiency(1.22, None, 0.89))
+        self.assertEqual(smooth_efficiency(0.93, 0.94, 0.89), 0.94)       # within the step: as learned
+
+
+class EffectiveEfficiencyTest(unittest.TestCase):
+    def test_learned_and_default(self):
+        self.assertEqual(effective_efficiency(None, None, 0.89, "learned"), (0.89, "default"))
+        self.assertEqual(effective_efficiency(0.92, "learned", 0.89, "config"), (0.92, "learned"))
+
+    def test_capacity_needs_the_own_consumption(self):
+        self.assertEqual(effective_efficiency(1.22, "learned_capacity", 0.89, "learned"), (1.22, "learned_capacity"))
+        for src in ("curve", "rule"):
+            self.assertEqual(effective_efficiency(1.22, "learned_capacity", 0.89, src)[1], "learned_capacity")
+        for src in ("config", "rule_config", "fleet_model", "fleet_all", None):
+            self.assertEqual(effective_efficiency(1.22, "learned_capacity", 0.89, src), (0.89, "default"), src)
+
+    def test_never_below_60_percent_of_the_rated_energy(self):
+        eff, kind = effective_efficiency(1.6, "learned_capacity", 0.89, "learned")
+        self.assertAlmostEqual(eff, round(0.89 / MIN_ENERGY_SHARE, 3))
+        self.assertGreaterEqual(CAP / eff, 0.6 * CAP / 0.89 - 1e-6)
+
+
+class EfficiencyViewTest(unittest.TestCase):
+    def test_learned_capacity(self):
+        v = efficiency_view(1.219, "learned_capacity", 0.89, CAP, "de", learned=1.219)
+        self.assertEqual(v["efficiency"], 0.89)                     # the loss is still the default: honest for the old cards
+        self.assertFalse(v["efficiency_learned"])
+        self.assertEqual(v["efficiency_kind"], "learned_capacity")
+        self.assertEqual(v["energy_per_pct_kwh"], 0.541)
+        self.assertEqual(v["energy_per_pct_rated_kwh"], 0.742)
+        self.assertEqual(v["capacity_factor"], 1.219)
+        self.assertEqual(v["capacity_effective_kwh"], 48.2)
+        self.assertEqual(v["efficiency_note"],
+                         "Plugwhen hat gelernt, dass dein Auto je Prozentpunkt etwa 0,54 kWh aus der Wallbox braucht "
+                         "(statt 0,74 aus der Nennkapazität).")
+        en = efficiency_view(1.219, "learned_capacity", 0.89, CAP, "en", learned=1.219)["efficiency_note"]
+        self.assertIn("0.54 kWh", en)
+
+    def test_learned_and_default(self):
+        v = efficiency_view(0.92, "learned", 0.89, CAP, "de", learned=0.92)
+        self.assertEqual((v["efficiency"], v["efficiency_learned"], v["efficiency_kind"]), (0.92, True, "learned"))
+        self.assertIsNone(v["capacity_factor"])
+        self.assertIsNone(v["efficiency_note"])
+        d = efficiency_view(0.89, "default", 0.89, CAP, "de")
+        self.assertEqual((d["efficiency"], d["efficiency_learned"], d["efficiency_kind"]), (0.89, False, "default"))
+        self.assertEqual(d["energy_per_pct_kwh"], 0.742)
+
+    def test_learned_but_waiting_for_the_consumption(self):
+        v = efficiency_view(0.89, "default", 0.89, CAP, "de", learned=1.219, learned_kind="learned_capacity")
+        self.assertEqual(v["efficiency_kind"], "default")
+        self.assertEqual(v["capacity_factor"], 1.219)
+        self.assertIn("Verbrauch", v["efficiency_note"])
+        self.assertIn("du", v["efficiency_note"].split())
+
+
+class ChargeSessionsTest(unittest.TestCase):
+    """Per charge (hourly statistics) instead of per day: a charge across midnight is one sample, not two odd days."""
+
+    @staticmethod
+    def night(start_h=22, hours=4, kwh_h=4.0, soc0=40.0, per_kwh=1 / 0.54, t0=datetime(2026, 11, 24, 0, 0, tzinfo=TZ)):
+        soc, wb = [], {}
+        level = soc0
+        for h in range(30):
+            t = t0 + timedelta(hours=h)
+            charging = start_h <= h < start_h + hours
+            if charging:
+                wb[t] = kwh_h
+            else:
+                wb[t] = 0.0
+            mean = level + (kwh_h * per_kwh / 2 if charging else 0.0)   # the hourly mean lies in the middle of the rise
+            soc.append((t, mean))
+            if charging:
+                level += kwh_h * per_kwh
+        return soc, wb
+
+    def test_one_charge_across_midnight(self):
+        soc, wb = self.night()
+        s = charge_sessions(soc, wb, CAP)
+        self.assertEqual(len(s), 1)
+        self.assertAlmostEqual(s[0].home_kwh, 16.0)
+        self.assertAlmostEqual(s[0].charged_kwh / s[0].home_kwh, CAP / 100.0 / 0.54, places=2)
+        self.assertEqual(s[0].day, date(2026, 11, 24))
+
+    def test_small_charges_and_no_soc_are_left_out(self):
+        soc, wb = self.night(hours=1)                               # 4 kWh: too little to say anything
+        self.assertEqual(charge_sessions(soc, wb, CAP), [])
+        soc, wb = self.night()
+        self.assertEqual(charge_sessions([(t, None) for t, _ in soc], wb, CAP), [])
+        self.assertEqual(charge_sessions(soc, wb, None), [])
+        self.assertEqual(charge_sessions(soc, {}, CAP), [])
+
+    def test_a_short_pause_stays_one_charge(self):
+        soc, wb = self.night()
+        wb[datetime(2026, 11, 24, 23, 0, tzinfo=TZ)] = 0.0         # the wallbox pauses an hour
+        self.assertEqual(len(charge_sessions(soc, wb, CAP)), 1)
 
 
 class SolarAccuracyTest(unittest.TestCase):
