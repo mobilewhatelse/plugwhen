@@ -96,7 +96,8 @@ def svc(domain, service, data=None):
 
 
 def notification(nid):
-    """Message of a persistent notification (only over the websocket since HA 2023.6), or None."""
+    """Message of a persistent notification (only over the websocket since HA 2023.6), or None. `nid` ending in '*': the first
+    notification whose id starts with the rest."""
     from websockets.sync.client import connect
 
     with connect(BASE.replace("http", "ws") + "/api/websocket", max_size=None) as ws:
@@ -109,7 +110,8 @@ def notification(nid):
             m = json.loads(ws.recv())
             if m.get("id") == 1 and m.get("type") == "result":
                 for n in m.get("result") or []:
-                    if n.get("notification_id") == nid:
+                    got = str(n.get("notification_id") or "")
+                    if got == nid or (nid.endswith("*") and got.startswith(nid[:-1])):
                         return n.get("message")
                 return None
     return None
@@ -258,7 +260,7 @@ def main():
 
     time.sleep(15)
     ents = states_like("testauto")
-    log(len(ents) == 28, "entities of the vehicle exist (28 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days and the sun share of charging)",
+    log(len(ents) == 30, "entities of the vehicle exist (30 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, 'Charge now' and 'Message: charge done')",
         f"{len(ents)}: " + ", ".join(sorted(e["entity_id"].split(".")[1] for e in ents)))
     wf = find("switch", "once_a_week_full")
     wt = find("number", "target_of_the_weekly")
@@ -487,6 +489,11 @@ def main():
         "the dashboard has the cards 'plan for evcc' (says what happens without evcc) and 'where the data comes from'")
     log("repository=viertelstunden-waechter" in text,
         "without the quarter-hour peak guard the dashboard has the card 'Goes well with: Viertelstunden-Waechter' (link to the marketplace)")
+    boost_b, done_s, pause_s = find("button", "testauto_charge_now"), find("switch", "testauto_message_charge_done"), find("select", "plugwhen_pause")
+    log(all((boost_b, done_s, pause_s)) and all(x["entity_id"] in text for x in (boost_b, done_s, pause_s))
+        and "link_pause" not in text,
+        "0.11.0: the dashboard has 'Charge now', 'Message: charge done' and the pause (the link only with the guard)",
+        str([(x or {}).get("entity_id") for x in (boost_b, done_s, pause_s)]))
     cards_md = [c for v in dash.get("views", []) for sec in v.get("sections", []) for c in sec.get("cards", [])
                 if c.get("type") == "markdown"]
     bad = []
@@ -622,6 +629,39 @@ def main():
     log(isinstance(wk["attributes"].get("week"), list) and len(wk["attributes"]["week"]) == 7, "weekly plan has seven days", str(wk["state"]))
     log("history_error" in wk["attributes"], "history state is reported", str(wk["attributes"].get("history_error")))
 
+    # ---------- 0.11.0: pause, "Charge now", "Message: charge done" (KONZEPT_PAUSE_KOPPLUNG cases 6, 13, 14) ----------
+    pause_s, coupled_s = find("select", "plugwhen_pause"), find("switch", "plugwhen_link_pause")
+    boost_b, done_s = find("button", "testauto_charge_now"), find("switch", "testauto_message_charge_done")
+    log(bool(pause_s and pause_s["state"] == "off" and pause_s["attributes"].get("options") == ["off", "1h", "2h", "4h", "8h", "24h"]
+             and pause_s["attributes"].get("pause_until") is None and pause_s["attributes"].get("pause_partner") is False),
+        "pause: select on the Plugwhen device, off, options 1 to 24 hours, no partner", str((pause_s or {}).get("attributes")))
+    log(bool(coupled_s and coupled_s["state"] == "on"), "pause: the switch of the link is on by default", str((coupled_s or {}).get("state")))
+    log(bool(done_s and done_s["state"] == "off"), "message charge done: switch per car, off by default", str((done_s or {}).get("state")))
+    pause_until = None
+    if boost_b and mode_s:
+        svc("select", "select_option", {"entity_id": mid, "option": "learn"})
+        wait_for(lambda: (state(mid) or {}).get("state") == "learn", 20)
+        svc("button", "press", {"entity_id": boost_b["entity_id"]})
+        msg = wait_for(lambda: notification("plugwhen_boost_*"), 30, 2) or ""
+        log("learn mode" in msg.lower() and "does not switch" in msg, "charge now in the learn mode: only a hint, nothing switched", msg[:160])
+    if pause_s:
+        pe = pause_s["entity_id"]
+        n0 = num("counter.meldungen") or 0
+        svc("select", "select_option", {"entity_id": pe, "option": "4h"})
+        ok = wait_for(lambda: (state(pe) or {}).get("state") == "4h" and state(pe)["attributes"].get("pause_until"), 30)
+        pa = (state(pe) or {}).get("attributes") or {}
+        pause_until = pa.get("pause_until")
+        log(bool(ok) and pa.get("pause_source") == "hand" and pa.get("pause_set_at"), "pause 4 h: attributes until, set at, source hand",
+            json.dumps({k: pa.get(k) for k in ("pause_until", "pause_set_at", "pause_source")}))
+        ok = wait_for(lambda: (num("counter.meldungen") or 0) >= n0 + 1, 30)
+        log(bool(ok) and "Pause until" in (state("input_text.meldung") or {}).get("state", ""),
+            "pause: announced once through the car's notify services", (state("input_text.meldung") or {}).get("state", ""))
+        if boost_b:
+            svc("button", "press", {"entity_id": boost_b["entity_id"]})
+            msg = wait_for(lambda: "pause" in (notification("plugwhen_boost_*") or "").lower() and notification("plugwhen_boost_*"), 30, 2) or ""
+            log("pause is running" in msg.lower(), "charge now during a pause: nothing switched, a hint", msg[:160])
+        log((state(mid) or {}).get("state") == "learn", "pause: the mode stays as chosen", str((state(mid) or {}).get("state")))
+
     # ---------- restart: settings are restored ----------
     svc("switch", "turn_off", {"entity_id": lid})
     if mode_s:
@@ -647,6 +687,16 @@ def main():
     if mode_s:
         ok = wait_for(lambda: (state(mid) or {}).get("state") == "off", 30)
         log(bool(ok), "the mode is restored after the restart (off, as chosen)", str((state(mid) or {}).get("state")))
+    if pause_s and pause_until:   # case 6: a restart in the middle of the pause goes on with it
+        pe = pause_s["entity_id"]
+        ok = wait_for(lambda: (state(pe) or {}).get("state") == "4h", 60)
+        log(bool(ok) and state(pe)["attributes"].get("pause_until") == pause_until, "pause: goes on after the restart (same end)",
+            str((state(pe) or {}).get("attributes")))
+        svc("select", "select_option", {"entity_id": pe, "option": "off"})
+        ok = wait_for(lambda: (state(pe) or {}).get("state") == "off" and state(pe)["attributes"].get("pause_until") is None, 30)
+        log(bool(ok) and state(pe)["attributes"].get("pause_source") == "hand", "pause: ended by hand (an entry as well)",
+            str((state(pe) or {}).get("attributes")))
+        time.sleep(3)
     ok = wait_for(lambda: (state(rdid)["attributes"].get("plugging") or {}).get("recorded_since") is not None, 60)
     plg2 = state(rdid)["attributes"].get("plugging") or {}
     log(bool(ok) and plg2.get("recorded_since") == plg.get("recorded_since") and plg2.get("plug_ins", 0) >= plg.get("plug_ins", 0),

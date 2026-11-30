@@ -120,7 +120,15 @@ def upgrade_from(old: str) -> None:
     log(not unavailable, "no entity unavailable after the update", ", ".join(unavailable))
     rep = [e["entity_id"] for e in it.states_like("plugwhen") if e["entity_id"].startswith("button.") and "bug_report" in e["entity_id"]]
     log(len(rep) == 1, "the new button 'Send bug report' is there", str(rep))
-    logs = subprocess.run(["docker", "logs", NAME], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    # 0.11.0 (KONZEPT_PAUSE_KOPPLUNG case 16): the pause, its link, "Charge now" and "Message: charge done" come with the update,
+    # with their defaults (no pause, link on, message off)
+    new = {k: [e for e in it.states_like(k) if e["entity_id"].startswith(d + ".")]
+           for d, k in (("select", "plugwhen_pause"), ("switch", "link_pause"), ("button", "charge_now"), ("switch", "message_charge_done"))}
+    log(all(len(v) == 1 for v in new.values()) and new["plugwhen_pause"][0]["state"] == "off" and new["link_pause"][0]["state"] == "on"
+        and new["message_charge_done"][0]["state"] == "off",
+        "0.11.0: pause (off), link (on), 'Charge now' and 'Message: charge done' (off) are there after the update",
+        str({k: [(e["entity_id"], e["state"]) for e in v] for k, v in new.items()}))
+    logs =subprocess.run(["docker", "logs", NAME], capture_output=True, text=True, encoding="utf-8", errors="replace")
     bad = [line for line in (logs.stdout + logs.stderr).splitlines()
            if "plugwhen" in line and ("ERROR" in line or "Error importing" in line or "Traceback" in line)]
     log(not bad, f"{old}: no errors of Plugwhen in the log", bad[0][:200] if bad else "")

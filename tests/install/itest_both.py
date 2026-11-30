@@ -31,6 +31,70 @@ def option_suggestion(entry_id, field):
     return suggested
 
 
+def guard_pause():
+    """The guard's pause select with the attributes of the link, or None while the installed guard has no linked pause."""
+    for e in it.states_like("_pause"):
+        a = e.get("attributes") or {}
+        if e["entity_id"].startswith("select.") and "plugwhen" not in e["entity_id"] and "pause_set_at" in a:
+            return e["entity_id"]
+    return None
+
+
+def skip(name, why):
+    """A prepared step that cannot run yet: printed, not counted as passed or failed."""
+    print(f"SKIP  {name}  [{why}]", flush=True)
+
+
+def pause_link(pw_id):
+    """KONZEPT_PAUSE_KOPPLUNG case 9: the pause in both, the one set last wins, only read. Steps a-e need the guard with the link
+    (attributes pause_until, pause_set_at, pause_source on its pause select); without it only f) runs: no error, no following."""
+    mine = (it.find("select", "plugwhen_pause") or {}).get("entity_id")
+    link = (it.find("switch", "plugwhen_link_pause") or {}).get("entity_id")
+    log(bool(mine and link), "pause: Plugwhen's pause select and link switch are there", str((mine, link)))
+    if not (mine and link):
+        return
+    theirs = guard_pause()
+    attrs = lambda e: (it.state(e) or {}).get("attributes") or {}  # noqa: E731
+    if theirs is None:   # f) the installed guard has no linked pause: Plugwhen pauses alone, without an error
+        it.svc("select", "select_option", {"entity_id": mine, "option": "1h"})
+        ok = it.wait_for(lambda: (it.state(mine) or {}).get("state") == "1h", 30)
+        log(bool(ok) and attrs(mine).get("pause_partner") is False, "pause without a linked guard: Plugwhen pauses alone, no partner",
+            json.dumps(attrs(mine)))
+        it.svc("select", "select_option", {"entity_id": mine, "option": "off"})
+        it.wait_for(lambda: (it.state(mine) or {}).get("state") == "off", 30)
+        for step in ("a) guard 1 h -> Plugwhen follows", "b) Plugwhen -> guard follows", "c) ending follows",
+                     "d) a new length follows", "e) link off: nothing follows; on again: the newer wins", "g) restart in the pause",
+                     "h) both end at once, a message only where entered", "i) unloading one, the other runs on", "j) update of both"):
+            skip(f"pause link {step}", "the installed guard has no linked pause yet (pause_set_at missing)")
+        return
+    # a) the guard is set, Plugwhen follows (same end, source partner)
+    it.svc("select", "select_option", {"entity_id": theirs, "option": "1h"})
+    ok = it.wait_for(lambda: attrs(mine).get("pause_until") and attrs(mine).get("pause_until") == attrs(theirs).get("pause_until"), 60)
+    log(bool(ok) and attrs(mine).get("pause_source") == "partner" and attrs(mine).get("pause_partner") is True,
+        "pause link a): set in the guard, Plugwhen shows the same pause (source partner)", json.dumps(attrs(mine)))
+    # d) a new length in Plugwhen, the guard follows
+    it.svc("select", "select_option", {"entity_id": mine, "option": "2h"})
+    ok = it.wait_for(lambda: attrs(theirs).get("pause_until") == attrs(mine).get("pause_until") and attrs(theirs).get("pause_source") == "partner", 60)
+    log(bool(ok), "pause link b) and d): set in Plugwhen with another length, the guard follows", json.dumps(attrs(theirs)))
+    # c) ending in the guard ends Plugwhen's
+    it.svc("select", "select_option", {"entity_id": theirs, "option": "off"})
+    ok = it.wait_for(lambda: (it.state(mine) or {}).get("state") == "off", 60)
+    log(bool(ok), "pause link c): ended in the guard, ended in Plugwhen", json.dumps(attrs(mine)))
+    # e) link off: nothing follows; on again: the newer wins
+    it.svc("switch", "turn_off", {"entity_id": link})
+    it.svc("select", "select_option", {"entity_id": theirs, "option": "1h"})
+    time.sleep(10)
+    log((it.state(mine) or {}).get("state") == "off", "pause link e): link off in Plugwhen, the guard's pause is not followed")
+    it.svc("switch", "turn_on", {"entity_id": link})
+    ok = it.wait_for(lambda: (it.state(mine) or {}).get("state") != "off", 60)
+    log(bool(ok), "pause link e): link on again, the newer pause wins", json.dumps(attrs(mine)))
+    it.svc("select", "select_option", {"entity_id": theirs, "option": "off"})
+    it.wait_for(lambda: (it.state(mine) or {}).get("state") == "off", 60)
+    for step in ("g) restart in the pause", "h) both end at once, a message only where entered", "i) unloading one, the other runs on",
+                 "j) update of both"):
+        skip(f"pause link {step}", "needs a container restart or an hour of waiting: in the release chain of the guard")
+
+
 def main():
     if not it.wait_ready():
         log(False, "Home Assistant starts")
@@ -140,6 +204,8 @@ def main():
         json.dumps({k: sugg.get(k) for k in ("name", "soc_entity", "capacity_kwh", "charge_kw_max", "departure_entity")}) + " | " + note)
     if isinstance(d, dict) and d.get("flow_id"):
         it.api("DELETE", f"/api/config/config_entries/subentries/flow/{d['flow_id']}")
+
+    pause_link(pw_id)
 
     logs = subprocess.run(["docker", "logs", it.CONTAINER], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace").stdout
     errs = [ln for ln in logs.splitlines() if ("plugwhen" in ln.lower() or "viertelstunden" in ln.lower()) and (" ERROR " in ln or "Traceback" in ln)]

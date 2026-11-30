@@ -207,6 +207,21 @@ def main():
     sw = it.state(sw.get("entity_id")) or {}
     log(sw.get("state") == "evcc", "after a reload the mode is still 'via evcc'", str(sw.get("state")))
 
+    # 0.11.0 (KONZEPT_PAUSE_KOPPLUNG case 11): a pause gives Plugwhen's plan back (evcc charges by its own settings), the user's
+    # own plan stays, the mode stays; the end writes Plugwhen's plan again
+    pause = (it.find("select", "plugwhen_pause") or {}).get("entity_id")
+    if pause and written.get("soc"):
+        it.svc("select", "select_option", {"entity_id": pause, "option": "1h"})
+        ok = it.wait_for(lambda: not (evcc_vehicle("vehicle_2").get("plan") or {}).get("soc"), 120, step=5)
+        log(bool(ok) and evcc_vehicle("vehicle_1").get("plan") == own_before and (it.state(sw.get("entity_id")) or {}).get("state") == "evcc",
+            "pause: Plugwhen's plan is removed from evcc, the own plan of the first car stays, the mode stays",
+            json.dumps({"car2": evcc_vehicle("vehicle_2").get("plan"), "car1": evcc_vehicle("vehicle_1").get("plan")}))
+        it.svc("select", "select_option", {"entity_id": pause, "option": "off"})
+        ok = it.wait_for(plan_written, 240, step=10)
+        log(bool(ok), "pause ended: Plugwhen writes its plan into evcc again", json.dumps(written))
+    else:
+        log(False, "pause: select and a written plan for the pause test", str((pause, written)))
+
     logs = subprocess.run(["docker", "logs", it.CONTAINER], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace").stdout
     errs = [ln for ln in logs.splitlines() if "plugwhen" in ln.lower() and (" ERROR " in ln or "Traceback" in ln)]
     log(not errs, "no errors of Plugwhen in the log", "; ".join(errs[:3]))
