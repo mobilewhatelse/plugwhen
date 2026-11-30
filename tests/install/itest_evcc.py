@@ -222,6 +222,36 @@ def main():
     else:
         log(False, "pause: select and a written plan for the pause test", str((pause, written)))
 
+    # 0.11.0 (case 13): "Charge now" in the mode 'via evcc' puts the car's loadpoint on 'now'; a pause gives evcc's own mode back
+    def loadpoint(key):
+        out = subprocess.run(["curl", "-s", "-m", "5", "http://localhost:17070/api/state"], capture_output=True, text=True).stdout
+        try:
+            d = json.loads(out)
+        except ValueError:
+            return {}
+        return next((lp for lp in (d.get("result", d).get("loadpoints") or []) if lp.get("vehicleName") == key), {})
+    boost = (it.find("button", "kalenderauto_charge_now") or {}).get("entity_id")
+    mode_before = loadpoint("vehicle_2").get("mode")
+    if boost and pause and mode_before:
+        it.svc("button", "press", {"entity_id": boost})
+        msg = it.wait_for(lambda: it.notification("plugwhen_boost_*"), 30, 2) or ""
+        if "reached the target" in msg:
+            print(f"SKIP  charge now via evcc  [the demo car is at its target already: {msg[:120]}]", flush=True)
+        else:
+            ok = it.wait_for(lambda: loadpoint("vehicle_2").get("mode") == "now", 120, step=5)
+            log(bool(ok) and "Charge now" in msg, "charge now via evcc: the loadpoint of the car is on 'now'",
+                json.dumps({"before": mode_before, "now": loadpoint("vehicle_2").get("mode"), "message": msg[:120]}))
+            it.svc("select", "select_option", {"entity_id": pause, "option": "1h"})
+            ok = it.wait_for(lambda: loadpoint("vehicle_2").get("mode") == mode_before, 120, step=5)
+            log(bool(ok), "charge now ended by a pause: evcc's own mode of the loadpoint is back",
+                json.dumps({"before": mode_before, "now": loadpoint("vehicle_2").get("mode")}))
+            it.svc("select", "select_option", {"entity_id": pause, "option": "off"})
+            time.sleep(10)
+            log(loadpoint("vehicle_2").get("mode") == mode_before, "after the pause 'charge now' does not come back (it was ended)",
+                str(loadpoint("vehicle_2").get("mode")))
+    else:
+        log(False, "charge now via evcc: button, pause select and the loadpoint of the car", str((boost, pause, mode_before)))
+
     logs = subprocess.run(["docker", "logs", it.CONTAINER], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace").stdout
     errs = [ln for ln in logs.splitlines() if "plugwhen" in ln.lower() and (" ERROR " in ln or "Traceback" in ln)]
     log(not errs, "no errors of Plugwhen in the log", "; ".join(errs[:3]))
