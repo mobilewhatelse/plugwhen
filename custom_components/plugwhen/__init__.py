@@ -113,7 +113,7 @@ async def _create_dashboard(hass: HomeAssistant) -> dict[str, Any]:
     from homeassistant.helpers import entity_registry as er
     from homeassistant.util import yaml as ha_yaml
 
-    from .dashboard import ENTITY_KEYS, build_views, is_installed
+    from .dashboard import ENTITY_KEYS, MAIN_KEYS, build_views, is_installed
 
     entries = hass.config_entries.async_entries(DOMAIN)
     if not entries:
@@ -132,9 +132,7 @@ async def _create_dashboard(hass: HomeAssistant) -> dict[str, Any]:
                          "evcc": bool(sub.data.get("evcc_vehicle")), "reserve_mode": sub.data.get("reserve_mode")})
     if not vehicles:
         raise ServiceValidationError("Add a vehicle first (integration page: Add vehicle)")
-    main_ids = {k: registry.async_get_entity_id(d, DOMAIN, f"{entry.entry_id}_{k}")
-                for k, d in (("feedback_text", "text"), ("feedback_send", "button"), ("share_usage", "switch"),
-                             ("feedback_report", "button"))}
+    main_ids = {k: registry.async_get_entity_id(d, DOMAIN, f"{entry.entry_id}_{k}") for k, d in MAIN_KEYS.items()}
     config = {"views": build_views(vehicles, hass.config.language, hass.config.currency,
                                    {k: v for k, v in main_ids.items() if v},
                                    waechter=is_installed(hass.config_entries.async_entries("viertelstunden_waechter")))}

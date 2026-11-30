@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+# the entities of Plugwhen itself (key -> domain), found by the dashboard service; each part only appears with its entities
+MAIN_KEYS = {"feedback_text": "text", "feedback_send": "button", "share_usage": "switch", "feedback_report": "button",
+             "pause": "select", "pause_coupled": "switch"}
+
 # key of the entity (the end of its unique id) -> domain
 ENTITY_KEYS = {
     "departure": "sensor", "need_charge": "sensor", "need_range": "sensor", "target_soc": "sensor", "charge_plan": "sensor",
@@ -16,6 +20,7 @@ ENTITY_KEYS = {
     "mode": "select", "would_switch": "sensor", "learning_check": "sensor", "habit": "sensor",
     "notice_enabled": "switch", "switch_ready": "sensor", "sun_share": "sensor",
     "weekly_full": "switch", "weekly_target": "number", "days_ahead": "number", "daily_cap": "number",
+    "boost": "button", "notify_done": "switch",   # 0.11.0: "Charge now" and the message "charge done"
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -146,6 +151,13 @@ TEXT = {
         ct_evcc_w="evcc lädt nach diesem Plan.", ct_evcc="Betriebsart evcc: der Plan wird an evcc übergeben.",
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
+        ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
+        boost="Jetzt laden", notify_done="Meldung: Ladung fertig",
+        pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
+        pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
+                   "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
+        pause_note_coupled=" Mit dem Wächter gekoppelt: eine Pause in einem gilt auch im anderen.",
+        pause_line="**Pause bis {t}**{p}: Plugwhen schaltet nichts, die Wallbox lädt normal.", pause_partner=", gleichzeitig im Wächter",
         bs_h="Grundlagen", bs_profile="Fahrprofil aus {n} Tagen", bs_cons="{c} kWh/100 km", bs_temp="bei {t} °C", bs_learned="gelernt",
         bs_fleet="Flotte", bs_default="Vorgabe", bs_loss="Ladeverlust {p} %", bs_measured="gemessen", bs_estimated="geschätzt",
         bs_factor="Sonnenprognose × {f}", bs_deduct="Abzug fürs Haus {k} kW", bs_cap="Grenze für mehrere Tage {p} %",
@@ -276,6 +288,13 @@ TEXT = {
         ct_evcc_w="evcc charges by this plan.", ct_evcc="Mode evcc: the plan is handed to evcc.",
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
+        ct_boost="Charge now is running: full power until the target or until unplugged.",
+        boost="Charge now", notify_done="Message: charge done",
+        pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
+        pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
+                   "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
+        pause_note_coupled=" Linked with the guard: a pause in one applies to the other too.",
+        pause_line="**Pause until {t}**{p}: Plugwhen switches nothing, the wallbox charges as usual.", pause_partner=", at the same time in the guard",
         bs_h="Basis", bs_profile="driving profile from {n} days", bs_cons="{c} kWh/100 km", bs_temp="at {t} °C", bs_learned="learned",
         bs_fleet="fleet", bs_default="default", bs_loss="charging loss {p} %", bs_measured="measured", bs_estimated="estimated",
         bs_factor="solar forecast × {f}", bs_deduct="deduction for the house {k} kW", bs_cap="limit for several days {p} %",
@@ -504,7 +523,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% if a.get('wallbox_decides') %}" + t["ct_trip"] + "{% elif m == 'direct' %}" + t["ct_direct"]
         + "{% elif m == 'evcc' %}{{ '" + t["ct_evcc_w"] + "' if e.get('written') else '" + t["ct_evcc"] + "' }}"
         "{% elif m == 'learn' %}" + t["ct_learn"] + "{% elif m == 'off' %}" + t["ct_off"] + "{% endif %}"
-        "{% if sr.get('safety_check') %} **" + t["ct_safety"] + "**{% endif %}</small>{% endif %}"
+        "{% if sr.get('safety_check') %} **" + t["ct_safety"] + "**{% elif sr.get('boost') %} **" + t["ct_boost"] + "**{% endif %}"
+        "</small>{% endif %}"
     )
     # the basis of the week: driving profile, consumption, charging loss, solar factor, deduction for the house, the limit
     cap_txt = ""
@@ -540,6 +560,11 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "next_chart", "next_alt")
              + "{% if not state_attr('" + plan_id + "', 'next_chart') %}" + status + "{% endif %}"},   # an older state: the line as before
             {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "way_chart", "way_alt")},
+            # 0.11.0: "Charge now", only where Plugwhen switches (modes direct and evcc)
+            *([{"type": "conditional", "conditions": [{"condition": "state", "entity": ids["mode"], "state": ["direct", "evcc"]}],
+                "card": {"type": "tile", "entity": ids["boost"], "name": t["boost"], "icon": "mdi:lightning-bolt",
+                         "tap_action": {"action": "perform-action", "perform_action": "button.press",
+                                        "target": {"entity_id": ids["boost"]}}}}] if ids.get("boost") else []),
         ]},
         {"type": "grid", "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
             {"type": "heading", "heading": head(t["msg_h"]), "icon": "mdi:message-text-clock-outline"},
@@ -604,6 +629,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             _setting(ids["reserve_km"], t["reserve"] if reserve_mode == "at_departure" else t["reserve_after"]),   # default: what is left after the trip
             _setting(ids["learn_km"], t["learn"]),
             _setting(ids["notice_enabled"], t["notice"]),
+            *([_setting(ids["notify_done"], t["notify_done"])] if ids.get("notify_done") else []),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
         ]},
         {"type": "grid", "cards": [
@@ -718,6 +744,9 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
             tabs[key] += parts[key]
     if main_ids and all(k in main_ids for k in ("feedback_text", "feedback_send", "share_usage")):
         tabs["settings"] += feedback_section(main_ids, language)
+    if main_ids and "pause" in main_ids:   # 0.11.0: the pause in the settings, a line on Today while it runs
+        tabs["settings"].insert(1, pause_section(main_ids, t, bool(waechter)))
+        tabs["overview"].insert(0, pause_line(main_ids["pause"], t))
     if main_ids and "share_usage" in main_ids:   # quiet, only while sharing is off: what the fleet values would bring
         n = 1   # after the controls (of the first car)
         tabs["settings"].insert(n, fleet_off_section(main_ids["share_usage"], language))
@@ -760,6 +789,27 @@ WAECHTER_TEXT = {
            f"Free in the [Marketplace]({WAECHTER_LINK}) · more at [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/?lang=en)\n\n"
            "*After installing it: create the dashboard again, then this card disappears.*"),
 }
+
+
+def pause_section(ids: dict[str, str], t: dict[str, str], waechter: bool) -> dict:
+    """The group 'Pause' in the settings: the select, and with the guard installed the switch of the link."""
+    cards: list[dict[str, Any]] = [{"type": "heading", "heading": t["pause_h"], "icon": "mdi:pause-circle-outline"},
+                                   {"type": "markdown", "content": t["pause_note"] + (t["pause_note_coupled"] if waechter else "")},
+                                   _setting(ids["pause"], t["pause"])]
+    if waechter and ids.get("pause_coupled"):
+        cards.append(_setting(ids["pause_coupled"], t["pause_coupled"]))
+    return {"type": "grid", "cards": cards}
+
+
+def pause_line(pause_id: str, t: dict[str, str]) -> dict:
+    """On Today, only while a pause runs: until when, and whether the guard pauses at the same time (linked with it)."""
+    a = _attrs(pause_id)
+    until = "{{ (a.get('pause_until') | as_datetime | as_local).strftime('%H:%M') }}"
+    partner = "{{ '" + t["pause_partner"] + "' if a.get('pause_partner') else '' }}"
+    return {"type": "grid", "cards": [{
+        "type": "conditional", "conditions": [{"condition": "state", "entity": pause_id, "state_not": "off"}],
+        "card": {"type": "markdown", "content": "{% set a = " + a + " %}{% if a.get('pause_until') %}"
+                 + t["pause_line"].replace("{t}", until).replace("{p}", partner) + "{% endif %}"}}]}
 
 
 def is_installed(entries: Any) -> bool:

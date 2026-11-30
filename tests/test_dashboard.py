@@ -140,8 +140,9 @@ class DashboardTest(unittest.TestCase):
 
     def test_only_standard_cards(self):
         views = build_views([{"name": "X", "ids": ids("x")}], "en")
-        types = {c["type"] for s in views[0]["sections"] for c in s["cards"]}
-        self.assertTrue(types <= {"heading", "tile", "markdown", "entities"}, types)
+        cards = [c for s in views[0]["sections"] for c in s["cards"]]
+        types = {c["type"] for c in cards} | {c["card"]["type"] for c in cards if c["type"] == "conditional"}
+        self.assertTrue(types <= {"heading", "tile", "markdown", "entities", "conditional"}, types)   # 0.11.0: "Charge now" shown by mode
 
     def test_templates_are_balanced(self):
         for lang in ("de", "en"):
