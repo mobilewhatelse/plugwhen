@@ -368,6 +368,27 @@ class CouplingTests(Patched):
         self.assertEqual(self.listeners, [])
         self.assertIsNone(p._partner_id)
 
+    def test_unload_saves_the_stores_at_once(self):
+        # a reload right after a write must not lose the pause or the plan Plugwhen wrote into evcc (found by itest_evcc)
+        p = plugwhen({MODE: "Eco"})
+        car(p)
+        saved = []
+
+        async def save(data):
+            saved.append(data)
+        p._store = SimpleNamespace(async_delay_save=lambda *a: None, async_save=save)
+        p._evcc_store = SimpleNamespace(async_delay_save=lambda *a: None, async_save=save)
+        p._proto_store = None
+        p._written = {"auto": {"soc": 80, "time": T0.isoformat()}}
+        p._routes = p._direct = p._geo = p._usage = p._fleet = {}
+        p._evcc_data = co.Plugwhen._evcc_data.__get__(p)   # the real one (the fake returns {})
+        p.pause.start(T0, "1h")
+        p._unsub = p._unsub_states = p._pending = p._unsub_meter = None
+        p._watches, p._diag_lines, p._evcc_session = {}, co.fb.Lines(), None
+        run(p.async_stop())
+        self.assertEqual([d["pause"]["option"] for d in saved if "pause" in d], ["1h"])
+        self.assertEqual([d["written"] for d in saved if "written" in d], [p._written])
+
     def test_broken_partner_attributes_change_nothing(self):
         p = plugwhen({MODE: "Eco"}, partner=True)
         car(p)

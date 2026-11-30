@@ -337,6 +337,15 @@ class Plugwhen:
         self._watches.clear()
         self._unsub = self._unsub_states = self._pending = self._unsub_meter = self._unsub_partner = None
         self._partner_id = None
+        # a reload loads the stores at once: a delayed save still waiting (e.g. the plan just written into evcc, a pause just set)
+        # would be missing, and the new run would take Plugwhen's own evcc plan for the user's
+        for store, data in ((getattr(self, "_store", None), self._store_data), (getattr(self, "_evcc_store", None), self._evcc_data)):
+            if store is None or not hasattr(store, "async_save"):
+                continue
+            try:
+                await store.async_save(data())
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Plugwhen: store not saved on unload: %s", err)
         if getattr(self, "_proto_store", None) is not None:   # a reload (changed settings) must not lose the running charge
             try:
                 await self._proto_store.async_save(self.protokoll.to_dict())
