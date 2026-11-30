@@ -405,6 +405,19 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
 **With evcc, evcc controls; without evcc, Plugwhen does.** A car linked to an evcc vehicle gets the mode *Via evcc*, a car without that
 link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the car. The peak guard still has the last word.
 
+## Pause and Charge now (0.11.0)
+
+**Guests or a party: how do I pause Plugwhen?** Choose a time at *Pause* (settings of the dashboard, 1 to 24 hours). Plugwhen then
+switches nothing and gives back what it set itself; with evcc set up it also gives back its plan and loadpoint mode, and evcc charges by
+its own settings. The mode stays, the plan is only shown, reminders rest. At the end Plugwhen goes on as before by itself; *off* ends it
+earlier. With the quarter-hour peak guard installed and *Link pause with Guard* on, the guard pauses at the same time (and the other way
+round).
+
+**What does Charge now do?** The button per car charges at once at full power up to the target (at least the everyday limit, or the
+plan's higher target) or until the car is unplugged, then Plugwhen goes back to the plan. It works in the modes *Direct* and *Via evcc*;
+in *Learn* and *Off* Plugwhen does not switch and only says so. With *Message: charge done* on, a message tells the energy, the sun share
+and the battery after each charge.
+
 ## Entities per vehicle
 
 | Entity | |
@@ -418,6 +431,7 @@ link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the ca
 | `select` Mode | `off`, `learn`, `evcc` (car linked to evcc) or `direct` (once offered) |
 | `sensor` Charging habit | share of the energy charged at night; attributes `by_weekday`, `day_share_pct`, `weekend_share_pct`, `chart` |
 | `sensor` Does learning help? | `learning_helps`, `reserve_enough`, `little`, `too_little_data`; attributes `coverage_reserve_pct`, `coverage_learned_pct`, `departure_right_pct`, `chart` |
+| `button` Charge now, `switch` Message: charge done (0.11.0) | see *Pause and Charge now* |
 | `number` Reserve, `switch` Learn kilometres per weekday, `switch` Warn when the car will not be ready, `switch` Once a week full, `select` Days for the weekly full charge, `number` Target of the weekly full charge | settings |
 
 ## Limits

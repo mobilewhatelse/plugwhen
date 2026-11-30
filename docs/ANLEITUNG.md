@@ -473,6 +473,19 @@ Wallbox, wie schnell und verlässlich ihre Einstellungen antworten, ob die Senso
 Entitäts-IDs, Adressen und Uhrzeiten sind entfernt. Danach zeigt eine Benachrichtigung genau, was gesendet wurde. Unabhängig von
 *Anonyme Daten teilen*.
 
+## Pause und Jetzt laden (0.11.0)
+
+**Gäste oder Party: wie pausiere ich Plugwhen?** Bei *Pause* (Einstellungen im Dashboard) eine Zeit wählen, 1 bis 24 Stunden. Plugwhen
+schaltet dann nichts und gibt zurück, was es selbst gesetzt hat; ist evcc eingerichtet, gibt es auch seinen Plan und Ladepunkt-Modus
+zurück, und evcc lädt nach seinen eigenen Einstellungen. Die Betriebsart bleibt, der Plan wird nur angezeigt, Erinnerungen ruhen. Am Ende
+geht es von selbst wie vorher weiter; *Aus* beendet die Pause früher. Ist der Viertelstunden-Wächter installiert und *Pause mit Wächter
+koppeln* an, pausiert der Wächter gleichzeitig (und umgekehrt).
+
+**Was macht Jetzt laden?** Der Knopf je Auto lädt sofort mit voller Leistung bis zum Ziel (mindestens die Grenze für mehrere Tage oder
+das höhere Ziel des Plans) oder bis du absteckst, danach plant Plugwhen wieder wie vorher. Das geht in den Betriebsarten *Direkt* und
+*Über evcc*; in *Lernen* und *Aus* schaltet Plugwhen nicht und sagt das nur. Mit *Meldung: Ladung fertig* bekommst du nach jeder Ladung
+eine Meldung mit Energie, Sonnenanteil und Akku.
+
 ## Grenzen
 
 Gesteuert wird nur in den Betriebsarten „Über evcc“ und „Direkt“; im Standard „Lernen“ schaltet Plugwhen nichts. Der Plan beruht auf Gewohnheiten und Prognosen, er ist keine
