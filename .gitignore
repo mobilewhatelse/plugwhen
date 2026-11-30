@@ -5,6 +5,7 @@ tests/install/run/
 tests/install/report.txt
 tests/install/report_both.txt
 tests/install/run_both/
+tests/install/run_both_upgrade/
 tests/install/run_evcc/
 tests/install/report_evcc.txt
 tests/install/run_local/
