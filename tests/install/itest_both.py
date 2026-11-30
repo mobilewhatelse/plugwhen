@@ -187,7 +187,7 @@ def link_restart_and_end(pw_id, wa_id, mine, theirs, attrs):
     ok = it.wait_for(lambda: (it.state(mine) or {}).get("state") == "off" and (it.state(theirs) or {}).get("state") == "off", 420, step=10)
     log(bool(ok) and not attrs(mine).get("pause_until") and not attrs(theirs).get("pause_until"),
         "pause link h): both pauses end at once", json.dumps({"plugwhen": attrs(mine), "guard": attrs(theirs)}))
-    ok = it.wait_for(lambda: "Pause ended" in sent() or "Pause beendet" in sent(), 60)
+    ok = it.wait_for(lambda: "Pause over" in sent() or "Pause vorbei" in sent(), 60)   # the text of an end by time (by hand: "Pause ended")
     log(bool(ok), "pause link h): entered in Plugwhen, Plugwhen sends the end message", sent())
 
     # h) entered in the guard: Plugwhen follows and ends with it, but sends nothing (the guard tells)
