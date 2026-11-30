@@ -51,7 +51,7 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import PlugLog
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_digest, ahead_text, notice_text, trip_route_text
+from .messages import ahead_digest, ahead_text, done_text, notice_text, pause_text, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
@@ -59,6 +59,7 @@ from .startwerte import charge_efficiency
 from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_ready, covered_by_plan, presence_holds, reserve_only, worth_sending, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
                      trip_route_key)
 from .plan import make_plan
+from .pause import Pause, follow
 from . import vollladen as vl
 from . import sicherheit
 from . import unterwegs as uw
@@ -86,6 +87,9 @@ TRIPS_REFRESH = timedelta(minutes=15)   # the calendar is read this often
 MIN_DRIVE_SHARE = 0.5        # a weekday counts as a day of departure if the car is used on at least half of its days
 SHARED_COMPACT = 0.75        # at a shared wallbox a plan charges with at least this share of the wallbox power
 SENT_KEEP = 8                # warnings remembered per vehicle (so that a restart does not repeat them)
+DONE_KEEP = 8                # "charge done" messages remembered per vehicle (start times, kept apart from the warnings)
+BOOST_MAX = timedelta(hours=12)   # "charge now" by the button ends at the latest after this long (it never stays on by mistake)
+PARTNER_DOMAIN = "viertelstunden_waechter"   # the quarter-hour peak guard: its pause and Plugwhen's belong together
 MESSAGES_KEEP = 10           # messages kept per vehicle for the dashboard (a message swiped away on the phone stays readable)
 
 
@@ -166,6 +170,9 @@ class Vehicle:
     stall_since: datetime | None = None      # safety check: a planned window runs, but the car does not charge
     safety_told: dict = field(default_factory=dict)   # safety check: when the user was last told ("ok" / "failed")
     where: dict = field(default_factory=dict)   # 0.10.3: on the road / away from home (unterwegs.py), kept with the plug-in times
+    boost: datetime | None = None            # 0.11.0: the button "Charge now" was pressed (kept in the store until target or unplugged)
+    notify_done: bool = False                # 0.11.0: message "charge done" (switch, default off)
+    done_pending: list = field(default_factory=list)   # charges that just ended, still to be told: (row, state of charge then)
 
 
 def err_text(err: BaseException) -> str:
@@ -206,6 +213,12 @@ class Plugwhen:
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.sent")
         self._sent: dict[str, list[str]] = {}
         self._messages: dict[str, list[dict[str, str]]] = {}   # per vehicle the latest messages, newest first
+        self._done_sent: dict[str, list[str]] = {}   # per vehicle the start times of the charges told as done
+        # 0.11.0: pause for some hours, linked with the guard's pause (pause.py); kept in the store, the link is a switch
+        self.pause = Pause()
+        self.pause_coupled = True
+        self._partner_id: str | None = None   # the guard's pause select, while it is watched
+        self._unsub_partner = None
         self._plug_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.plugs")
         self._shadow_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.shadow")
         self._calib_store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.calib")
@@ -244,6 +257,11 @@ class Plugwhen:
         stored = await self._store.async_load() or {}
         self._sent = stored.get("sent", {})
         self._messages = stored.get("messages", {}) if isinstance(stored.get("messages"), dict) else {}
+        self._done_sent = stored.get("done", {}) if isinstance(stored.get("done"), dict) else {}
+        self.pause = Pause.from_dict(stored.get("pause"))   # a restart in the middle of a pause goes on with the rest of it
+        boosts = stored.get("boost") if isinstance(stored.get("boost"), dict) else {}
+        for v in self.vehicles.values():
+            v.boost = dt_util.parse_datetime(str(boosts.get(v.sub_id) or ""))
         ev = await self._evcc_store.async_load() or {}
         self._written = ev.get("written", {}) if isinstance(ev.get("written"), dict) else {}
         self._routes = ev.get("routes", {}) if isinstance(ev.get("routes"), dict) else {}
@@ -311,13 +329,14 @@ class Plugwhen:
         if self._evcc_session is not None and not self._evcc_session.closed:
             self._evcc_session.detach()   # released with detach() (Home Assistant 2026.10+ warns about close())
         self._evcc_session = None
-        for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None)):
+        for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None), self._unsub_partner):
             if unsub:
                 unsub()
         for cancel in list(self._watches.values()):   # open reply watches must not write after unloading
             cancel()
         self._watches.clear()
-        self._unsub = self._unsub_states = self._pending = self._unsub_meter = None
+        self._unsub = self._unsub_states = self._pending = self._unsub_meter = self._unsub_partner = None
+        self._partner_id = None
         if getattr(self, "_proto_store", None) is not None:   # a reload (changed settings) must not lose the running charge
             try:
                 await self._proto_store.async_save(self.protokoll.to_dict())
@@ -357,13 +376,23 @@ class Plugwhen:
 
     async def _act_once(self, now: datetime) -> None:
         acted = False
+        paused = await self._pause_step(now)
+        if paused:
+            self._end_boosts(now)
         for v in self.vehicles.values():
-            await self._maybe_send(v, now)
-            await self._safety_step(v, now)
             before = (v.evcc_write, v.direct_last)
-            await self._write_evcc(v, now)
-            await self._direct_step(v, now)
-            await self._safety_tell(v, now)
+            if paused:   # 0.11.0: nothing is switched, what Plugwhen set is given back (evcc too), messages rest
+                v.done_pending.clear()
+                await self._write_evcc(v, now, hold=True)
+                await self._direct_step(v, now, hold=True)
+            else:
+                await self._maybe_send(v, now)
+                await self._send_done(v, now)
+                self._boost_step(v, now)
+                await self._safety_step(v, now)
+                await self._write_evcc(v, now)
+                await self._direct_step(v, now)
+                await self._safety_tell(v, now)
             acted = acted or before != (v.evcc_write, v.direct_last)
         if acted:   # show at once what was written into evcc or set on the wallbox, not only at the next run
             async_dispatcher_send(self.hass, self.signal)
@@ -373,7 +402,8 @@ class Plugwhen:
         now = dt_util.now()
         await self._refresh_evcc(now)
         self._compute(vehicle, now)
-        await self._write_evcc(vehicle, now)
+        if not self.pause.active(now):   # during a pause nothing is written into evcc
+            await self._write_evcc(vehicle, now)
         async_dispatcher_send(self.hass, self.signal)
 
     async def async_recompute(self, vehicle: Vehicle) -> None:
@@ -386,6 +416,189 @@ class Plugwhen:
         self._compute(vehicle, now)
         async_dispatcher_send(self.hass, self.signal)
         self.entry.async_create_background_task(self.hass, self._send_and_act(now), f"{DOMAIN} act after a setting")
+
+    # ---------- pause for some hours, linked with the guard's pause (0.11.0, pause.py) ----------
+
+    def _lang(self) -> str:
+        return str(self.hass.config.language or "")
+
+    async def async_set_pause(self, option: str) -> None:
+        """The pause select: 'off' ends a running pause, any other option starts one (the mode itself stays). An entry by hand:
+        announced, and the guard follows it (it reads the attributes of the select)."""
+        now = dt_util.now()
+        if option == "off":
+            if self.pause.cancel(now):
+                await self._announce(pause_text(self._lang(), "cancel"), True)
+        else:
+            self.pause.start(now, option)
+            if self.pause.until is not None:
+                await self._announce(pause_text(self._lang(), "start", until=dt_util.as_local(self.pause.until)), True)
+        self._store.async_delay_save(self._store_data, 1)
+        async_dispatcher_send(self.hass, self.signal)
+        self.entry.async_create_background_task(self.hass, self._send_and_act(now), f"{DOMAIN} act after the pause")
+
+    async def async_set_coupled(self, on: bool) -> None:
+        """The switch 'Link pause with the guard': on again, the side set last wins at once."""
+        self.pause_coupled = on
+        now = dt_util.now()
+        if await self._follow_partner(now):
+            self.entry.async_create_background_task(self.hass, self._send_and_act(now), f"{DOMAIN} act after the link")
+
+    async def _announce(self, text: str, tell: bool) -> None:
+        """A line in the log and, with `tell` (the pause was entered here), the same text through the notify services of the cars
+        whose warnings are on (each service once; without services only the log)."""
+        _LOGGER.info("Plugwhen: %s", text)
+        if not tell:
+            return
+        services: list[str] = []
+        for v in self.vehicles.values():
+            if v.notice_enabled:
+                services += [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x and x.strip() not in services]
+        for service in services:
+            domain, name = service.split(".", 1)
+            try:
+                await self.hass.services.async_call(domain, name, {"title": "Plugwhen", "message": text}, blocking=False)
+            except Exception as err:  # noqa: BLE001 - a wrong service name must not stop the pause
+                _LOGGER.warning("Plugwhen: the pause message could not be sent through %s: %s", service, err)
+
+    async def _pause_step(self, now: datetime) -> bool:
+        """In every run: follow the guard if it was set later (also after a restart or a missed event), end the pause at its time
+        (in the log; announced only by the side it was entered at). True while a pause runs."""
+        await self._follow_partner(now)
+        if self.pause.expire(now):
+            await self._announce(pause_text(self._lang(), "end"), self.pause.source == "hand")
+            self._store.async_delay_save(self._store_data, 1)
+            async_dispatcher_send(self.hass, self.signal)
+        return self.pause.active(now)
+
+    def _partner_entity(self) -> str | None:
+        """The guard's pause select: found in the entity registry (domain select of the guard's config entries, unique id ending in
+        '_pause'). None without the guard or with the link off."""
+        if not self.pause_coupled:
+            return None
+        entries = [e for e in self.hass.config_entries.async_entries(PARTNER_DOMAIN) if not getattr(e, "disabled_by", None)]
+        if not entries:
+            return None
+        from homeassistant.helpers import entity_registry as er
+
+        reg = er.async_get(self.hass)
+        for e in entries:
+            for ent in er.async_entries_for_config_entry(reg, e.entry_id):
+                if ent.domain == "select" and str(ent.unique_id or "").endswith("_pause"):
+                    return ent.entity_id
+        return None
+
+    def _watch_partner(self, entity_id: str | None) -> None:
+        """Listen to changes of the guard's pause select (only reading); a new or vanished select is watched anew."""
+        if entity_id == self._partner_id:
+            return
+        if self._unsub_partner is not None:
+            self._unsub_partner()
+            self._unsub_partner = None
+        self._partner_id = entity_id
+        if entity_id:
+            self._unsub_partner = async_track_state_change_event(self.hass, [entity_id], self._partner_changed)
+
+    @callback
+    def _partner_changed(self, _event) -> None:
+        self.entry.async_create_background_task(self.hass, self._partner_now(), f"{DOMAIN} follow the guard's pause")
+
+    async def _partner_now(self) -> None:
+        now = dt_util.now()
+        if await self._follow_partner(now):
+            await self._send_and_act(now)
+
+    async def _follow_partner(self, now: datetime) -> bool:
+        """Take over the guard's pause if it was set later than Plugwhen's (pause.follow). Only reads its attributes, never calls a
+        service of the guard. Followed: written into the log only. True if the pause changed."""
+        eid = self._partner_entity()
+        self._watch_partner(eid)
+        if not eid:
+            return False
+        st = self.hass.states.get(eid)
+        if st is None or st.state in _BAD:
+            return False
+        a = st.attributes
+        res = follow(self.pause.state(), (a.get("pause_until"), a.get("pause_set_at"), a.get("pause_source")))
+        if res is None:
+            return False
+        self.pause.adopt(*res)
+        if self.pause.active(now):
+            await self._announce(pause_text(self._lang(), "follow_start", until=dt_util.as_local(self.pause.until)), False)
+        else:
+            await self._announce(pause_text(self._lang(), "follow_end"), False)
+        self._store.async_delay_save(self._store_data, 1)
+        async_dispatcher_send(self.hass, self.signal)
+        return True
+
+    def pause_partner(self) -> bool:
+        """Is the pause linked with the guard right now (the link on and the guard's pause select found)?"""
+        return self._partner_id is not None
+
+    # ---------- E1 "Charge now" (0.11.0): the button per car ----------
+
+    def boost_target(self, v: Vehicle) -> float:
+        """Charged to at least the everyday limit, or to the plan's target if that is higher."""
+        cap = float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP))
+        return max(cap, v.need.target_soc if v.need is not None else 0.0)
+
+    async def async_boost(self, v: Vehicle) -> str:
+        """The button: charge at once with the full power of the wallbox until the target or the unplugging, then back to the plan.
+        Only in the modes direct and evcc. Returns what happened, for the hint ('started', 'running', 'pause', 'learn', 'off',
+        'no_control', 'full')."""
+        now = dt_util.now()
+        if self.pause.active(now):
+            return "pause"
+        if v.mode not in ("direct", "evcc"):
+            return "off" if v.mode == "off" else "learn"
+        if not self.can_charge_now(v):
+            return "no_control"
+        if v.boost is not None:
+            return "running"   # pressed twice: nothing changes
+        if v.soc is not None and v.soc >= self.boost_target(v) - sicherheit.DONE_MARGIN:
+            return "full"
+        v.boost = now
+        self._diag_action(v, now, "Jetzt laden gedrueckt")
+        self._store.async_delay_save(self._store_data, 1)
+        async_dispatcher_send(self.hass, self.signal)
+        self.entry.async_create_background_task(self.hass, self._send_and_act(now), f"{DOMAIN} charge now")
+        return "started"
+
+    def _boost_step(self, v: Vehicle, now: datetime) -> None:
+        """Ends "Charge now": target reached, unplugged, the mode changed to one that does not switch, or after BOOST_MAX."""
+        if v.boost is None:
+            return
+        reached = v.soc is not None and v.soc >= self.boost_target(v) - sicherheit.DONE_MARGIN
+        if v.mode in ("direct", "evcc") and v.plugged is not False and not reached and now - v.boost < BOOST_MAX:
+            return
+        v.boost = None
+        self._diag_action(v, now, "Jetzt laden beendet")
+        self._store.async_delay_save(self._store_data, 1)
+
+    def _end_boosts(self, now: datetime) -> None:
+        """A pause gives everything back: a running "Charge now" ends with it."""
+        for v in self.vehicles.values():
+            if v.boost is not None:
+                v.boost = None
+                self._diag_action(v, now, "Jetzt laden beendet (Pause)")
+                self._store.async_delay_save(self._store_data, 1)
+
+    # ---------- E2 "Charge done" (0.11.0) ----------
+
+    async def _send_done(self, v: Vehicle, now: datetime) -> None:
+        """One message per finished charge (key: its start), through the car's notify services; switch off or no services: none."""
+        pending, v.done_pending = v.done_pending, []
+        services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
+        if not pending or not v.notify_done or not services:
+            return
+        sent = self._done_sent.setdefault(v.sub_id, [])
+        for row, soc in pending:
+            text = done_text(self._lang(), v.name, row, soc)
+            if text is None:
+                continue   # a broken row: no message, never an error
+            key = f"done:{row.get('s')}"
+            if key not in sent:
+                await self._deliver(v, services, text[0], text[1], key, sent, DONE_KEEP)
 
     async def _tick(self, _now: datetime | None = None) -> None:
         now = dt_util.now()
@@ -550,6 +763,8 @@ class Plugwhen:
                 # state of charge rises (ChargeLog decides at the end; evcc's plugged state is per car and never shared)
                 row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
                                    soc=v.soc, shared=self._shares_plug(v))
+                if row is not None and v.notify_done:   # 0.11.0: told in the next run ("charge done"), with the battery then
+                    v.done_pending.append((row, None if v.soc_stale else v.soc))
                 busy = busy or row is not None or charges.open is not None
             windows = None
             if forecast:
@@ -1355,18 +1570,20 @@ class Plugwhen:
             mine.pop("evcc_loadpoint", None)
         return f"evcc loadpoint {lp[0]}={value}"
 
-    async def _direct_step(self, v: Vehicle, now: datetime) -> None:
+    async def _direct_step(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """The mode decides who controls, and Plugwhen sets what belongs to it (only what it set itself is given back):
         direct - the wallbox's base mode is its sun mode (e.g. Eco), before a departure the next-trip mode or the grid mode (evcc must
         only read this wallbox: evcc's "off" blocks charging, it is not touched); evcc - the wallbox's grid mode (e.g. Default), evcc
-        regulates; off/learn - everything Plugwhen set is given back."""
+        regulates; off/learn - everything Plugwhen set is given back. `hold` (a pause, 0.11.0): like off/learn, the mode stays."""
         caps = self.wallbox_control(v)
         variant = caps.get("variant")
+        mode = "off" if hold else v.mode
         done: list[str] = []
         try:
-            if v.safety is not None and v.mode in ("direct", "evcc"):   # safety check: charge now until the target or the departure
+            charge_now = v.safety is not None or v.boost is not None   # the safety check or the button "Charge now"
+            if charge_now and mode in ("direct", "evcc"):   # charge now until the target, the departure or the unplugging
                 switched = False
-                if v.mode == "evcc":
+                if mode == "evcc":
                     if caps.get("mode") and caps.get("mode_grid"):
                         r = await self._own(v, caps["mode"], caps["mode_grid"], now, force=True)
                         done += [r] if r else []
@@ -1389,8 +1606,9 @@ class Plugwhen:
                 else:
                     r = None
                 done += [r] if r else []
-                v.safety["switched"] = switched
-            elif v.mode == "direct" and variant:
+                if v.safety is not None:
+                    v.safety["switched"] = switched
+            elif mode == "direct" and variant:
                 mine_trip = self._direct.setdefault(v.sub_id, {})
                 if variant == "trip" and soc_gap_hold(mine_trip, v.soc, now):
                     pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
@@ -1443,7 +1661,7 @@ class Plugwhen:
                 # only read the wallbox (or not be there); a mode Plugwhen set earlier is given back.
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
-            elif v.mode == "evcc":
+            elif mode == "evcc":
                 if caps.get("mode") and caps.get("mode_grid"):   # evcc regulates: the wallbox charges when evcc lets it
                     r = await self._own(v, caps["mode"], caps["mode_grid"], now)
                     done += [r] if r else []
@@ -1561,14 +1779,16 @@ class Plugwhen:
         return evcc_plan(self.evcc_state, key, ahead, week, now, reason, lasts, last_written=self._written.get(key),
                          write_enabled=v.mode == "evcc")
 
-    async def _write_evcc(self, v: Vehicle, now: datetime) -> None:
-        """Write the plan for the next needed departure into evcc (only when switched on, only plans Plugwhen wrote itself)."""
+    async def _write_evcc(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
+        """Write the plan for the next needed departure into evcc (only when switched on, only plans Plugwhen wrote itself).
+        `hold` (a pause, 0.11.0): as in the modes off and learn a plan Plugwhen wrote is removed; after the pause it is written again.
+        Without evcc set up nothing at all happens here."""
         key = v.cfg.get(V_EVCC_VEHICLE)
         conn = self.evcc_connection()
         if not key or conn is None or self.evcc_state is None:
             return
         plan = self.evcc_plan_for(v, now) or {}
-        if v.mode != "evcc":
+        if v.mode != "evcc" or hold:
             # Off and Learn give everything back: a plan Plugwhen wrote is removed again; one the user changed in evcc stays
             if key not in self._written:
                 return
@@ -1577,7 +1797,7 @@ class Plugwhen:
                 self._written.pop(key, None)   # gone already, or the user's own now: forget it, never touch it
                 self._evcc_store.async_delay_save(self._evcc_data, 5)
                 return
-            why = "mode_left"
+            why = "pause" if hold else "mode_left"
         else:
             action, why = decide_write(plan.get("would_write"), plan.get("current"), self._written.get(key))
         if action is None:
@@ -2772,8 +2992,9 @@ class Plugwhen:
                    if de else "The learn mode is through: Plugwhen decided like reality often enough. Without evcc the mode “direct” can be chosen now.")
         await self._deliver(v, services, title, msg, key)
 
-    async def _deliver(self, v: Vehicle, services: list[str], title: str, message: str, key: str) -> bool:
-        sent = self._sent.setdefault(v.sub_id, [])
+    async def _deliver(self, v: Vehicle, services: list[str], title: str, message: str, key: str,
+                       sent: list[str] | None = None, keep: int = SENT_KEEP) -> bool:
+        sent = self._sent.setdefault(v.sub_id, []) if sent is None else sent
         delivered = 0
         for service in services:
             domain, name = service.split(".", 1)
@@ -2784,13 +3005,14 @@ class Plugwhen:
                 _LOGGER.warning("Plugwhen: the warning for %s could not be sent through %s: %s", v.name, service, err)
         if not delivered:
             return False
-        remember_sent(sent, key, SENT_KEEP)
+        remember_sent(sent, key, keep)
         self._remember_message(v, message)
         self._store.async_delay_save(self._store_data, 10)
         return True
 
     def _store_data(self) -> dict[str, Any]:
-        return {"sent": self._sent, "messages": self._messages}
+        return {"sent": self._sent, "messages": self._messages, "done": self._done_sent, "pause": self.pause.to_dict(),
+                "boost": {v.sub_id: v.boost.isoformat() for v in self.vehicles.values() if v.boost is not None}}
 
     def _remember_message(self, v: Vehicle, message: str) -> None:
         """Keep the message for the dashboard ('Latest messages'), newest first."""

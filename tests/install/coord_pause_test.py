@@ -1,0 +1,580 @@
+"""Coordinator (0.11.0): pause for some hours, its link with the guard's pause, evcc during a pause, "Charge now" and "Charge done".
+
+Cases of KONZEPT_PAUSE_KOPPLUNG section 8 on Plugwhen's side: 1 (restart), 4 (nothing switched, given back, mode stays, messages
+rest, afterwards as before), 5 (messages only for an entry here), 8 (partner found in the entity registry, followed on a change
+and in the cycle, never a service at the partner, listener removed), 10 and 11 (evcc: given back, set again, nothing foreign
+touched; without evcc no access), 13 (boost), 14 (charge done). Runs in the Home Assistant image, found by
+tests/install/run_coordinator_tests.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from homeassistant.helpers import entity_registry as er  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
+
+from custom_components.plugwhen import coordinator as co, ladeprotokoll as lp  # noqa: E402
+from custom_components.plugwhen.messages import boost_text, done_text  # noqa: E402
+from custom_components.plugwhen.need import Need  # noqa: E402
+from custom_components.plugwhen.pause import Pause  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+T0 = datetime(2027, 1, 4, 20, 0, tzinfo=TZ)
+MODE = "select.wb_mode"
+CAPS_MODE = {"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"}
+PARTNER = "select.waechter_pause"
+MADE: list = []   # every Plugwhen of a test: its background tasks not run by the test are closed afterwards
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class FakeServices:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+
+    async def async_call(self, domain, name, data, blocking=False):
+        self.calls.append((domain, name, data))
+
+
+class FakeEvcc:
+    """evcc's answers: one plan per car, the loadpoint modes; every call is noted."""
+
+    calls: list[tuple] = []
+    plans: dict[str, dict] = {}
+
+    def __init__(self, session, url, password) -> None:
+        pass
+
+    async def set_plan(self, key, soc, when):
+        FakeEvcc.calls.append(("set_plan", key, soc))
+        FakeEvcc.plans[key] = {"soc": soc, "time": when.isoformat()}
+
+    async def delete_plan(self, key):
+        FakeEvcc.calls.append(("delete_plan", key))
+        FakeEvcc.plans.pop(key, None)
+
+    async def set_loadpoint_mode(self, number, mode):
+        FakeEvcc.calls.append(("mode", number, mode))
+
+    async def state(self):
+        return {"loadpoints": [{"vehicleName": "auto", "mode": "pv"}]}
+
+
+def plugwhen(states: dict[str, str] | None = None, caps: dict | None = None, attrs: dict | None = None,
+             partner: bool = False) -> co.Plugwhen:
+    """A Plugwhen without Home Assistant around it; `partner` = the guard is installed (its pause select is PARTNER)."""
+    p = co.Plugwhen.__new__(co.Plugwhen)
+    MADE.append(p)
+    states = {} if states is None else states
+    attrs = {} if attrs is None else attrs
+    p.states, p.attrs = states, attrs
+    services = FakeServices()
+    entries = [SimpleNamespace(entry_id="w1", disabled_by=None)] if partner else []
+    p.hass = SimpleNamespace(
+        config=SimpleNamespace(language="de"), services=services,
+        config_entries=SimpleNamespace(async_entries=lambda d: entries if d == co.PARTNER_DOMAIN else []),
+        states=SimpleNamespace(get=lambda e: SimpleNamespace(state=states[e], attributes=attrs.get(e, {})) if e in states else None))
+    p.tasks = []
+    p.entry = SimpleNamespace(async_create_background_task=lambda hass, coro, name: p.tasks.append(coro))
+    p._sent, p._direct, p._messages, p._done_sent, p._written = {}, {}, {}, {}, {}
+    p._evcc_data = lambda: {}
+    p.saved = 0
+
+    def save(*_a, **_k):
+        p.saved += 1
+    p._store = p._evcc_store = SimpleNamespace(async_delay_save=save)
+    p.diag: list[str] = []
+    p._diag_action = lambda v, now, text: p.diag.append(text)
+    p.efficiency_of = lambda v: 0.9
+    p.wallbox_control = lambda v: caps or CAPS_MODE
+    p.evcc_connection = lambda: None
+    p.evcc_state = None
+    p.evcc_session = lambda: None
+    p.signal = "plugwhen_test"
+    p.vehicles = {}
+    p.pause, p.pause_coupled, p._partner_id, p._unsub_partner = Pause(), True, None, None
+    p.written: list[tuple[str, object]] = []
+    p._acting = p._act_again = False
+
+    async def no_warnings(v, now):   # the warnings have their own tests (coord_notice_test, coord_messages_test)
+        return None
+    p._maybe_send = no_warnings
+
+    async def set_entity(eid, value):
+        p.written.append((eid, value))
+        if value is not None:
+            states[eid] = str(value)
+    p._set_entity = set_entity
+    return p
+
+
+def window(start, end) -> dict:
+    """A planned window that takes energy from the grid."""
+    return {"start": start, "end": end, "energy_kwh": 8.0, "available_kwh": 0.0}
+
+
+def car(p, mode: str = "direct", soc: float = 40.0, notify: str = "notify.handy") -> co.Vehicle:
+    v = co.Vehicle("sub", "Auto", {co.V_CAPACITY: 60, co.V_CHARGE_MAX: 11, co.V_NOTIFY: notify, co.V_DAILY_CAP: 80})
+    v.mode, v.soc, v.plugged = mode, soc, True
+    v.need = Need(km=50, kwh=10, target_soc=60.0, charge_kwh=8.0, reachable=True, source="learned")
+    p.vehicles[v.sub_id] = v
+    return v
+
+
+class Patched(unittest.TestCase):
+    """Replaces what reaches Home Assistant: the dispatcher, the state listener, the registry, evcc."""
+
+    def setUp(self):
+        self._saved = (co.async_dispatcher_send, co.async_track_state_change_event, co.EvccClient,
+                       er.async_get, er.async_entries_for_config_entry, co.dt_util.now)
+        co.async_dispatcher_send = lambda hass, signal: None
+        self.listeners: list = []
+
+        def track(hass, ids, cb):
+            self.listeners.append((list(ids), cb))
+            return lambda: self.listeners.remove((list(ids), cb)) if (list(ids), cb) in self.listeners else None
+        co.async_track_state_change_event = track
+        co.EvccClient = FakeEvcc
+        FakeEvcc.calls, FakeEvcc.plans = [], {}
+        er.async_get = lambda hass: None
+        er.async_entries_for_config_entry = lambda reg, entry_id: [
+            SimpleNamespace(domain="select", unique_id="w1_mode", entity_id="select.waechter_mode"),
+            SimpleNamespace(domain="sensor", unique_id="w1_pause", entity_id="sensor.not_this_one"),
+            SimpleNamespace(domain="select", unique_id="w1_pause", entity_id=PARTNER)] if entry_id == "w1" else []
+        self.now = T0
+        co.dt_util.now = lambda: self.now
+        self._tz = dt_util.get_default_time_zone()
+        dt_util.set_default_time_zone(TZ)
+
+    def tearDown(self):
+        (co.async_dispatcher_send, co.async_track_state_change_event, co.EvccClient,
+         er.async_get, er.async_entries_for_config_entry, co.dt_util.now) = self._saved
+        dt_util.set_default_time_zone(self._tz)
+        for p in MADE:
+            for coro in p.tasks:
+                coro.close()
+        MADE.clear()
+
+
+def drain(p) -> None:
+    """Run the background tasks the coordinator started (acting after a setting)."""
+    while p.tasks:
+        run(p.tasks.pop(0))
+
+
+def phone(p) -> list[dict]:
+    return [d for dom, _n, d in p.hass.services.calls if dom == "notify"]
+
+
+class PauseTests(Patched):
+    def test_pause_gives_back_what_plugwhen_set_and_keeps_the_mode(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.charge_plan = {"windows": [window(T0 - timedelta(hours=1), T0 + timedelta(hours=5))]}
+        run(p._direct_step(v, T0))
+        self.assertEqual(p.states[MODE], "Default")   # in a planned window: the grid mode
+        run(p.async_set_pause("2h"))
+        drain(p)
+        self.assertEqual(p.states[MODE], "Eco")       # given back
+        self.assertEqual(v.mode, "direct")             # the mode stays
+        self.assertTrue(p.pause.active(T0 + timedelta(minutes=5)))
+        self.assertEqual(p.pause.source, "hand")
+        n = len(p.written)
+        run(p._act_once(T0 + timedelta(minutes=30)))
+        self.assertEqual(len(p.written), n)            # nothing switched during the pause
+        self.assertGreater(p.saved, 0)
+
+    def test_a_value_the_user_set_is_not_touched(self):
+        p = plugwhen({MODE: "Sport"})                  # the user's own value, never set by Plugwhen
+        car(p)
+        run(p.async_set_pause("1h"))
+        drain(p)
+        self.assertEqual(p.written, [])
+        self.assertEqual(p.states[MODE], "Sport")
+
+    def test_after_the_end_as_before_and_announced_once(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.charge_plan = {"windows": [window(T0, T0 + timedelta(hours=9))]}
+        run(p.async_set_pause("1h"))
+        drain(p)
+        self.assertEqual(len(phone(p)), 1)
+        self.assertIn("Pause bis 21:00", phone(p)[0]["message"])
+        run(p._act_once(T0 + timedelta(hours=1, minutes=1)))
+        self.assertEqual(p.states[MODE], "Default")    # switched again as planned
+        self.assertEqual(len(phone(p)), 2)
+        self.assertIn("Pause vorbei", phone(p)[1]["message"])
+        run(p._act_once(T0 + timedelta(hours=1, minutes=6)))
+        self.assertEqual(len(phone(p)), 2)             # only once
+
+    def test_end_by_hand_is_announced_and_nothing_without_a_running_pause(self):
+        p = plugwhen({MODE: "Eco"})
+        car(p)
+        run(p.async_set_pause("off"))
+        self.assertEqual(phone(p), [])
+        run(p.async_set_pause("4h"))
+        run(p.async_set_pause("off"))
+        drain(p)
+        self.assertIn("Pause beendet", phone(p)[-1]["message"])
+        self.assertFalse(p.pause.active(T0))
+
+    def test_messages_only_with_warnings_on_and_a_service(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.notice_enabled = False
+        run(p.async_set_pause("1h"))
+        drain(p)
+        self.assertEqual(phone(p), [])
+
+    def test_reminders_and_safety_rest(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        called = []
+
+        async def nope(*a):
+            called.append(a)
+        p._maybe_send = p._safety_step = p._safety_tell = nope
+        p.pause.start(T0, "2h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertEqual(called, [])
+        p.pause.cancel(T0 + timedelta(minutes=2))
+        run(p._act_once(T0 + timedelta(minutes=3)))
+        self.assertEqual(len(called), 3)
+        self.assertEqual(v.mode, "direct")
+
+    def test_restart_in_the_middle_goes_on(self):
+        p = plugwhen({MODE: "Eco"})
+        car(p)
+        run(p.async_set_pause("4h"))
+        data = p._store_data()
+        q = plugwhen({MODE: "Eco"})
+        car(q)
+        q.pause = Pause.from_dict(data["pause"])
+        self.assertTrue(run(q._pause_step(T0 + timedelta(hours=3))))
+        self.assertFalse(run(q._pause_step(T0 + timedelta(hours=4, minutes=1))))
+
+    def test_learn_mode_never_switches_also_after_a_pause(self):
+        p = plugwhen({MODE: "Eco"})
+        car(p, mode="learn")
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        run(p._act_once(T0 + timedelta(hours=2)))
+        self.assertEqual(p.written, [])
+
+
+class CouplingTests(Patched):
+    def partner_state(self, p, until, set_at, source="hand"):
+        p.states[PARTNER] = "1h" if until else "off"
+        p.attrs[PARTNER] = {"pause_until": until.isoformat() if until else None,
+                            "pause_set_at": set_at.isoformat() if set_at else None, "pause_source": source}
+
+    def test_found_in_the_registry_and_followed_in_the_cycle(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        self.partner_state(p, T0 + timedelta(hours=1), T0)
+        self.assertEqual(p._partner_entity(), PARTNER)
+        self.assertTrue(run(p._pause_step(T0 + timedelta(minutes=1))))
+        self.assertEqual(p.pause.state(), (T0 + timedelta(hours=1), T0, "partner"))
+        self.assertEqual(p.pause.option, "1h")
+        self.assertEqual(self.listeners[0][0], [PARTNER])   # watched
+        self.assertEqual(phone(p), [])                       # the following side does not announce
+        self.assertTrue(p.pause_partner())
+
+    def test_followed_on_a_change_of_the_partner(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        run(p._pause_step(T0))                     # watches the partner
+        self.partner_state(p, T0 + timedelta(hours=2), T0 + timedelta(minutes=1))
+        self.listeners[0][1](None)                 # the partner's select changed
+        drain(p)
+        self.assertTrue(p.pause.active(T0 + timedelta(minutes=2)))
+
+    def test_same_set_at_changes_nothing(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        p.pause.start(T0, "2h")
+        before = p.pause.to_dict()
+        self.partner_state(p, T0 + timedelta(hours=2), T0, "partner")   # the guard followed us
+        self.assertFalse(run(p._follow_partner(T0 + timedelta(minutes=1))))
+        self.assertEqual(p.pause.to_dict(), before)
+
+    def test_ending_is_followed_and_not_announced(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        p.pause.start(T0, "4h")
+        self.partner_state(p, None, T0 + timedelta(minutes=30))
+        self.assertFalse(run(p._pause_step(T0 + timedelta(minutes=31))))
+        self.assertEqual(p.pause.source, "partner")
+        self.assertEqual(phone(p), [])
+
+    def test_expiry_of_a_followed_pause_only_in_the_log(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        self.partner_state(p, T0 + timedelta(hours=1), T0)
+        run(p._pause_step(T0))
+        self.partner_state(p, None, T0)            # the guard ended at its time too (set_at unchanged)
+        self.assertFalse(run(p._pause_step(T0 + timedelta(hours=1, minutes=1))))
+        self.assertEqual(phone(p), [])
+
+    def test_without_partner_or_with_the_link_off_nothing(self):
+        p = plugwhen({MODE: "Eco"})
+        car(p)
+        self.partner_state(p, T0 + timedelta(hours=1), T0)
+        self.assertFalse(run(p._pause_step(T0)))
+        self.assertEqual(self.listeners, [])
+        q = plugwhen({MODE: "Eco"}, partner=True)
+        car(q)
+        self.partner_state(q, T0 + timedelta(hours=1), T0)
+        run(q.async_set_coupled(False))
+        self.assertFalse(run(q._pause_step(T0)))
+        self.assertEqual(self.listeners, [])
+        self.assertFalse(q.pause_partner())
+
+    def test_link_on_again_the_newer_wins(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        p.pause_coupled = False
+        self.partner_state(p, T0 + timedelta(hours=1), T0)
+        run(p.async_set_coupled(True))
+        self.assertTrue(p.pause.active(T0 + timedelta(minutes=1)))
+
+    def test_never_a_service_at_the_partner(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        self.partner_state(p, T0 + timedelta(hours=1), T0)
+        run(p._act_once(T0))
+        run(p.async_set_pause("off"))
+        drain(p)
+        self.assertFalse([c for c in p.hass.services.calls if c[0] in ("select", "viertelstunden_waechter")])
+
+    def test_listener_removed_when_unloaded(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        run(p._pause_step(T0))
+        self.assertEqual(len(self.listeners), 1)
+        p._unsub = p._unsub_states = p._pending = p._unsub_meter = None
+        p._watches, p._diag_lines, p._evcc_session = {}, co.fb.Lines(), None
+        run(p.async_stop())
+        self.assertEqual(self.listeners, [])
+        self.assertIsNone(p._partner_id)
+
+    def test_broken_partner_attributes_change_nothing(self):
+        p = plugwhen({MODE: "Eco"}, partner=True)
+        car(p)
+        p.states[PARTNER], p.attrs[PARTNER] = "1h", {"pause_until": "x", "pause_set_at": "y"}
+        self.assertFalse(run(p._pause_step(T0)))
+        p.states[PARTNER] = "unavailable"
+        self.assertFalse(run(p._pause_step(T0)))
+
+
+class EvccTests(Patched):
+    def evcc_car(self, p):
+        v = car(p, mode="evcc")
+        v.cfg[co.V_EVCC_VEHICLE] = "auto"
+        p.evcc_connection = lambda: ("http://evcc", None, "own")
+        p.evcc_state = {"loadpoints": [{"vehicleName": "auto", "mode": "pv"}]}
+        when = (T0 + timedelta(hours=10)).isoformat()
+
+        def plan_for(_v, _now):
+            current = FakeEvcc.plans.get("auto")
+            return {"would_write": {"soc": 80, "time": when}, "current": current}
+        p.evcc_plan_for = plan_for
+        return v
+
+    def test_plan_given_back_during_the_pause_and_written_again_after(self):
+        p = plugwhen({MODE: "Eco"}, caps={"variant": None})
+        v = self.evcc_car(p)
+        run(p._write_evcc(v, T0))
+        self.assertEqual(FakeEvcc.calls, [("set_plan", "auto", 80)])
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertIn(("delete_plan", "auto"), FakeEvcc.calls)     # Plugwhen's own plan is removed
+        self.assertEqual(v.evcc_write["reason"], "pause")
+        n = len(FakeEvcc.calls)
+        run(p._act_once(T0 + timedelta(minutes=6)))
+        self.assertEqual(len(FakeEvcc.calls), n)                    # nothing more during the pause
+        run(p._act_once(T0 + timedelta(hours=1, minutes=1)))
+        self.assertEqual(FakeEvcc.calls[-1], ("set_plan", "auto", 80))   # written again as before
+
+    def test_a_plan_of_the_user_stays(self):
+        p = plugwhen({MODE: "Eco"}, caps={"variant": None})
+        v = self.evcc_car(p)
+        FakeEvcc.plans["auto"] = {"soc": 50, "time": (T0 + timedelta(hours=3)).isoformat()}   # set in evcc by hand
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertEqual(FakeEvcc.calls, [])
+        self.assertEqual(v.mode, "evcc")
+
+    def test_loadpoint_mode_of_charge_now_given_back_and_no_now_during_the_pause(self):
+        p = plugwhen({MODE: "Eco"}, caps={"variant": None})
+        v = self.evcc_car(p)
+        p.evcc_plan_for = lambda _v, _n: {}
+        v.boost = T0
+        run(p._direct_step(v, T0))
+        self.assertIn(("mode", 1, "now"), FakeEvcc.calls)
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertEqual(FakeEvcc.calls[-1], ("mode", 1, "pv"))   # back to evcc's own mode
+        self.assertIsNone(v.boost)                                  # the pause ended the boost
+        n = len(FakeEvcc.calls)
+        run(p._act_once(T0 + timedelta(minutes=6)))
+        self.assertEqual(len(FakeEvcc.calls), n)
+
+    def test_a_loadpoint_mode_of_the_user_stays(self):
+        p = plugwhen({MODE: "Eco"}, caps={"variant": None})
+        v = self.evcc_car(p)
+        p.evcc_plan_for = lambda _v, _n: {}
+        p.evcc_state = {"loadpoints": [{"vehicleName": "auto", "mode": "minpv"}]}
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertEqual(FakeEvcc.calls, [])
+        self.assertEqual(v.mode, "evcc")
+
+    def test_without_evcc_no_access_at_all(self):
+        p = plugwhen({MODE: "Eco"})
+        car(p)
+        touched = []
+        p.evcc_plan_for = lambda *a: touched.append(a)
+        p.evcc_session = lambda: touched.append("session")
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        run(p._act_once(T0 + timedelta(hours=2)))
+        self.assertEqual((FakeEvcc.calls, touched), ([], []))
+        self.assertFalse([d for d in p.diag if "evcc" in d.lower()])
+
+
+class BoostTests(Patched):
+    def test_only_direct_and_evcc(self):
+        for mode, want in (("learn", "learn"), ("off", "off")):
+            p = plugwhen({MODE: "Eco"})
+            v = car(p, mode=mode)
+            self.assertEqual(run(p.async_boost(v)), want)
+            self.assertIsNone(v.boost)
+            run(p._act_once(T0))
+            self.assertEqual(p.written, [])
+        self.assertIn("Im Modus Lernen schaltet Plugwhen nicht", boost_text("de", "learn", "Auto"))
+
+    def test_charges_now_until_the_target_then_back_to_the_plan(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p, soc=40.0)
+        v.charge_plan = {"windows": []}
+        self.assertEqual(run(p.async_boost(v)), "started")
+        self.assertEqual(run(p.async_boost(v)), "running")   # pressed twice: nothing changes
+        started = v.boost
+        drain(p)
+        self.assertEqual(p.states[MODE], "Default")             # full power
+        self.assertEqual(v.boost, started)
+        self.assertEqual(p.boost_target(v), 80.0)               # at least the everyday limit
+        v.soc = 79.5
+        run(p._act_once(T0 + timedelta(hours=2)))
+        self.assertIsNone(v.boost)
+        self.assertEqual(p.states[MODE], "Eco")                 # back to the plan
+        self.assertGreater(p.saved, 0)
+
+    def test_ends_when_unplugged(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        run(p.async_boost(v))
+        v.plugged = False
+        p._boost_step(v, T0)
+        self.assertIsNone(v.boost)
+
+    def test_a_pause_blocks_the_button(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        p.pause.start(T0 - timedelta(minutes=1), "1h")
+        self.assertEqual(run(p.async_boost(v)), "pause")
+        self.assertIsNone(v.boost)
+        self.assertIn("Pause läuft", boost_text("de", "pause", "Auto"))
+
+    def test_kept_over_a_restart(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        run(p.async_boost(v))
+        self.assertEqual(p._store_data()["boost"], {"sub": T0.isoformat()})
+
+    def test_full_already(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p, soc=85.0)
+        self.assertEqual(run(p.async_boost(v)), "full")
+
+
+class DoneTests(Patched):
+    ROW = {"s": T0.isoformat(), "e": (T0 + timedelta(hours=2)).isoformat(), "kwh": 18.4, "sun_pct": 62}
+
+    def test_once_per_charge(self):
+        p = plugwhen()
+        v = car(p)
+        v.notify_done = True
+        v.done_pending = [(dict(self.ROW), 85.0)]
+        run(p._send_done(v, T0))
+        v.done_pending = [(dict(self.ROW), 85.0)]
+        run(p._send_done(v, T0))
+        msgs = phone(p)
+        self.assertEqual(len(msgs), 1)
+        self.assertEqual(msgs[0]["message"], "Ladung fertig: 18,4 kWh, 62 % Sonne, Akku 85 %")
+        self.assertEqual(p._store_data()["done"], {"sub": [f"done:{T0.isoformat()}"]})
+        self.assertEqual(p._sent, {})   # apart from the warnings
+
+    def test_switch_off_or_no_service_nothing(self):
+        p = plugwhen()
+        v = car(p)
+        v.done_pending = [(dict(self.ROW), 85.0)]
+        run(p._send_done(v, T0))
+        w = car(plugwhen(), notify="")
+        w.notify_done, w.done_pending = True, [(dict(self.ROW), 85.0)]
+        run(p._send_done(w, T0))
+        self.assertEqual(phone(p), [])
+
+    def test_broken_row_never_raises(self):
+        p = plugwhen()
+        v = car(p)
+        v.notify_done = True
+        v.done_pending = [({"s": "x", "kwh": "?"}, None), ("text", None)]
+        run(p._send_done(v, T0))
+        self.assertEqual(phone(p), [])
+
+    def test_a_finished_charge_from_the_log_is_told_and_a_small_one_is_not(self):
+        p = plugwhen()
+        v = car(p)
+        v.notify_done = True
+        log = lp.ChargeLog()
+        log.step(T0, True, 11.0, 0.0, 11.0, 100.0)
+        log.step(T0 + timedelta(hours=1), True, 11.0, 0.0, 11.0, 111.0)
+        row = log.step(T0 + timedelta(hours=2), False, 0.0, 0.0, 0.0, 111.0)
+        self.assertIsNotNone(row)
+        small = lp.ChargeLog()
+        small.step(T0, True, 11.0, None, None, 100.0)
+        self.assertIsNone(small.step(T0 + timedelta(hours=1), False, 0.0, None, None, 100.05))
+        v.done_pending = [(row, None)]
+        run(p._send_done(v, T0 + timedelta(hours=2)))
+        self.assertTrue(phone(p)[0]["message"].startswith("Ladung fertig: 11,0 kWh"))
+
+    def test_pause_lets_the_message_rest(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.notify_done, v.done_pending = True, [(dict(self.ROW), 85.0)]
+        p.pause.start(T0, "1h")
+        run(p._act_once(T0 + timedelta(minutes=1)))
+        self.assertEqual(phone(p), [])
+        self.assertEqual(v.done_pending, [])
+
+    def test_texts(self):
+        self.assertEqual(done_text("de", "A", {"kwh": 5})[1], "Ladung fertig: 5,0 kWh")
+        self.assertEqual(done_text("en", "A", {"kwh": 18.44, "sun_pct": 62}, 85.4)[1], "Charge done: 18.4 kWh, 62 % sun, battery 85 %")
+        self.assertEqual(done_text("de", "A", {"kwh": 7.25}, 70)[1], "Ladung fertig: 7,2 kWh, Akku 70 %")
+        self.assertIsNone(done_text("de", "A", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

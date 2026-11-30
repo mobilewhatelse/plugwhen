@@ -16,6 +16,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from custom_components.plugwhen import coordinator as co  # noqa: E402
+from custom_components.plugwhen.pause import Pause  # noqa: E402
 
 
 def plugwhen(fail: bool = False) -> co.Plugwhen:
@@ -28,6 +29,7 @@ def plugwhen(fail: bool = False) -> co.Plugwhen:
         p.calls.append((domain, name, data))
     p.hass = SimpleNamespace(config=SimpleNamespace(language="de"), services=SimpleNamespace(async_call=call))
     p._sent, p._messages, p.saved = {}, {}, []
+    p._done_sent, p.pause, p.vehicles = {}, Pause(), {}   # 0.11.0: stored with the messages
     p._store = SimpleNamespace(async_delay_save=lambda f, d: p.saved.append(f()))
     return p
 

@@ -289,7 +289,7 @@ def _sensor(name: str, plug: FakePlug):
     s = cls.__new__(cls)
     s.plug = plug
     s.vehicle = types.SimpleNamespace(habit=th.habit(), potential=POT, notice=None, soc=50.0, soc_stale=False, safety=None,
-                                      direct_last=None, cfg={})
+                                      direct_last=None, cfg={}, boost=None)
     s.hass = types.SimpleNamespace(config=types.SimpleNamespace(language="de", currency="EUR"))
     return s
 

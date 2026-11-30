@@ -148,5 +148,37 @@ class FollowRuleTests(unittest.TestCase):
         self.assertIsNone(follow(b2.state(), tuple(a.attributes().values())))
 
 
+class TextTests(unittest.TestCase):
+    """Texts of the pause, of "Charge now" and of "Charge done" (case 14: with and without sun share and battery, DE and EN)."""
+
+    def test_pause_texts(self):
+        from messages import pause_text
+
+        self.assertIn("Pause bis 21:00", pause_text("de", "start", T0 + timedelta(hours=1)))
+        self.assertIn("Pause until 21:00", pause_text("en", "start", T0 + timedelta(hours=1)))
+        for kind in ("end", "cancel", "follow_end"):
+            self.assertTrue(pause_text("de", kind) and pause_text("en", kind))
+        self.assertIn("Wächter", pause_text("de", "follow_start", T0))
+
+    def test_boost_texts(self):
+        from messages import BOOST_TEXTS, boost_text
+
+        self.assertEqual(set(BOOST_TEXTS["de"]), set(BOOST_TEXTS["en"]))
+        self.assertIn("80 %", boost_text("de", "started", "Auto", 80.0))
+        self.assertIn("Im Modus Lernen schaltet Plugwhen nicht", boost_text("de", "learn", "Auto"))
+        self.assertIn("Pause läuft", boost_text("de", "pause", "Auto"))
+        self.assertIn("learn mode", boost_text("en", "learn", "Car"))
+
+    def test_done_texts(self):
+        from messages import done_text
+
+        self.assertEqual(done_text("de", "A", {"kwh": 18.4, "sun_pct": 62}, 85), ("Plugwhen · A", "Ladung fertig: 18,4 kWh, 62 % Sonne, Akku 85 %"))
+        self.assertEqual(done_text("de", "A", {"kwh": 18.4})[1], "Ladung fertig: 18,4 kWh")
+        self.assertEqual(done_text("en", "A", {"kwh": 18.4}, 85)[1], "Charge done: 18.4 kWh, battery 85 %")
+        self.assertEqual(done_text("en", "A", {"kwh": 3, "sun_pct": 100})[1], "Charge done: 3.0 kWh, 100 % sun")
+        for bad in (None, "x", {}, {"kwh": "?"}, {"kwh": 1, "sun_pct": "x"}):
+            self.assertIsNone(done_text("de", "A", bad))
+
+
 if __name__ == "__main__":
     unittest.main()

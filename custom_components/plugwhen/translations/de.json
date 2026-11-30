@@ -432,6 +432,12 @@
       },
       "weekly_day_6": {
         "name": "Wöchentlich voll laden am Sonntag"
+      },
+      "pause_coupled": {
+        "name": "Pause mit Wächter koppeln"
+      },
+      "notify_done": {
+        "name": "Meldung: Ladung fertig"
       }
     },
     "number": {
@@ -457,6 +463,17 @@
           "evcc": "Über evcc (Plan schreiben)",
           "direct": "Direkt (Plugwhen steuert die Wallbox)"
         }
+      },
+      "pause": {
+        "name": "Pause",
+        "state": {
+          "off": "Aus",
+          "1h": "1 Stunde",
+          "2h": "2 Stunden",
+          "4h": "4 Stunden",
+          "8h": "8 Stunden",
+          "24h": "24 Stunden"
+        }
       }
     },
     "text": {
@@ -470,6 +487,9 @@
       },
       "feedback_report": {
         "name": "Fehlerbericht senden"
+      },
+      "boost": {
+        "name": "Jetzt laden"
       }
     }
   },

@@ -524,7 +524,9 @@ class SwitchReadySensor(PlugwhenEntity, SensorEntity):
         caps = self.plug.wallbox_control(self.vehicle)
         return {"checks": r["checks"], "estimate": r["estimate"], "wallbox_control": caps.get("variant"),
                 "wallbox_entities": {k: v for k, v in caps.items() if k != "variant"}, "direct_last": self.vehicle.direct_last,
-                "safety_check": self.vehicle.safety, **self._chart(r["checks"])}
+                "safety_check": self.vehicle.safety,
+                "boost": self.vehicle.boost.isoformat() if self.vehicle.boost else None,   # 0.11.0: "Charge now" by the button
+                **self._chart(r["checks"])}
 
     def _chart(self, checks) -> dict[str, Any]:
         try:   # the checklist as progress bars (0.10.2, only shown)

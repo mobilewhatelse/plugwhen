@@ -1,5 +1,6 @@
 """Two buttons: 'Send feedback' sends the text with an overview of the setup (no names, entity ids or values); 'Send bug report'
-sends the text (may be empty) together with the bug report (fehlerbericht.py), and the notification then shows exactly what went."""
+sends the text (may be empty) together with the bug report (fehlerbericht.py), and the notification then shows exactly what went.
+Per car (0.11.0): 'Charge now' charges at full power until the target or the unplugging, then back to the plan."""
 
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import PlugwhenEntry, fehlerbericht as fb
-from .entity import PlugwhenMainEntity
+from .entity import PlugwhenEntity, PlugwhenMainEntity
+from .messages import boost_text
 
 TEXTS = {
     "de": ("Bitte zuerst etwas in das Feld Rückmeldung schreiben.", "Danke, die Rückmeldung ist angekommen.",
@@ -23,7 +25,10 @@ TEXTS = {
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
-    add([FeedbackButton(entry.runtime_data), ReportButton(entry.runtime_data)])
+    plug = entry.runtime_data
+    add([FeedbackButton(plug), ReportButton(plug)])
+    for sub_id, v in plug.vehicles.items():
+        add([BoostButton(plug, v)], config_subentry_id=sub_id)
 
 
 class FeedbackButton(PlugwhenMainEntity, ButtonEntity):
@@ -68,3 +73,18 @@ class ReportButton(PlugwhenMainEntity, ButtonEntity):
             p.feedback_text = ""
             async_dispatcher_send(self.hass, p.signal)
         async_create(self.hass, fb.anzeige(b, de, ok), title="Plugwhen", notification_id="plugwhen_feedback")
+
+
+class BoostButton(PlugwhenEntity, ButtonEntity):
+    """*Charge now* (0.11.0): only in the modes direct and evcc, not during a pause; the notification says what happened."""
+
+    _attr_icon = "mdi:lightning-bolt"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "boost")
+
+    async def async_press(self) -> None:
+        p, v = self.plug, self.vehicle
+        result = await p.async_boost(v)
+        async_create(self.hass, boost_text(self.hass.config.language, result, v.name, p.boost_target(v)), title="Plugwhen",
+                     notification_id=f"plugwhen_boost_{v.sub_id}")

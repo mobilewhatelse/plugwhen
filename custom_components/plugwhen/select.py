@@ -1,4 +1,5 @@
-"""Select per vehicle: the mode (off, learn, evcc, direct; the last choice is restored after a restart, default learn)."""
+"""Select per vehicle: the mode (off, learn, evcc, direct; the last choice is restored after a restart, default learn). Select of
+Plugwhen itself: a pause for some hours (0.11.0)."""
 
 from __future__ import annotations
 
@@ -9,13 +10,15 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import PlugwhenEntry
 from .const import DEFAULT_MODE, MODES
-from .entity import PlugwhenEntity
+from .entity import PlugwhenEntity, PlugwhenMainEntity
+from .pause import OPTIONS as PAUSE_OPTIONS
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
         add([ModeSelect(plug, v)], config_subentry_id=sub_id)
+    add([PauseSelect(plug)])
 
 
 class ModeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
@@ -63,3 +66,27 @@ class ModeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
         else:
             await self.plug.async_recompute(self.vehicle)
 
+
+
+class PauseSelect(PlugwhenMainEntity, SelectEntity):
+    """*Pause* (0.11.0): Plugwhen switches nothing and gives back what it set for some hours, then works as before by itself.
+    Not restored by the entity: the pause is kept in Plugwhen's store. The attributes are the interface of the link with the
+    quarter-hour peak guard (it reads them, Plugwhen reads the guard's)."""
+
+    _attr_options = list(PAUSE_OPTIONS)
+    _attr_icon = "mdi:pause-circle-outline"
+
+    def __init__(self, plug) -> None:
+        super().__init__(plug, "pause")
+
+    @property
+    def current_option(self) -> str:
+        return self.plug.pause.option
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {**self.plug.pause.attributes(), "pause_partner": self.plug.pause_partner()}
+
+    async def async_select_option(self, option: str) -> None:
+        await self.plug.async_set_pause(option)
+        self.async_write_ha_state()

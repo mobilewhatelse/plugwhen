@@ -154,3 +154,76 @@ def ahead_digest(language: str, items: list, name: str, pref_kw: float | None = 
     """One message for all heads-ups of the evening: the first title, the texts one below the other."""
     parts = [ahead_text(language, a, name, pref_kw, today=today) for a in items]
     return parts[0][0], chr(10).join(m for _t, m in parts)
+
+
+# 0.11.0: the pause, "Charge now" and "Charge done"
+PAUSE_TEXTS = {
+    "de": {
+        "start": "Pause bis {until}: Plugwhen schaltet nichts und gibt zurück, was es gesetzt hat. Die Wallbox lädt normal.",
+        "end": "Pause vorbei: Plugwhen plant und schaltet wieder wie vorher.",
+        "cancel": "Pause beendet: Plugwhen plant und schaltet wieder wie vorher.",
+        "follow_start": "Pause aus dem Wächter übernommen, bis {until}.",
+        "follow_end": "Pause im Wächter beendet: auch in Plugwhen beendet.",
+    },
+    "en": {
+        "start": "Pause until {until}: Plugwhen switches nothing and gives back what it set. The wallbox charges as usual.",
+        "end": "Pause over: Plugwhen plans and switches as before.",
+        "cancel": "Pause ended: Plugwhen plans and switches as before.",
+        "follow_start": "Pause taken over from the guard, until {until}.",
+        "follow_end": "Pause ended in the guard: ended in Plugwhen too.",
+    },
+}
+
+BOOST_TEXTS = {
+    "de": {
+        "started": "Jetzt laden: {name} lädt mit voller Leistung bis {target} % oder bis zum Abstecken, danach wieder nach Plan.",
+        "running": "Jetzt laden läuft schon: {name} lädt bis {target} % oder bis zum Abstecken.",
+        "pause": "Pause läuft: Plugwhen schaltet bis zum Ende der Pause nichts, auch nicht „Jetzt laden“.",
+        "learn": "Im Modus Lernen schaltet Plugwhen nicht. Für „Jetzt laden“ die Betriebsart „Direkt“ oder „Über evcc“ wählen.",
+        "off": "Plugwhen ist aus und schaltet nicht. Für „Jetzt laden“ die Betriebsart „Direkt“ oder „Über evcc“ wählen.",
+        "no_control": "Die Wallbox von {name} lässt sich nicht steuern: „Jetzt laden“ geht hier nicht.",
+        "full": "{name} hat das Ziel von {target} % schon erreicht.",
+    },
+    "en": {
+        "started": "Charge now: {name} charges at full power up to {target} % or until unplugged, then back to the plan.",
+        "running": "Charge now is running already: {name} charges up to {target} % or until unplugged.",
+        "pause": "A pause is running: Plugwhen switches nothing until it ends, not even “Charge now”.",
+        "learn": "In the learn mode Plugwhen does not switch. For “Charge now” choose the mode “Direct” or “Via evcc”.",
+        "off": "Plugwhen is off and does not switch. For “Charge now” choose the mode “Direct” or “Via evcc”.",
+        "no_control": "The wallbox of {name} cannot be controlled: “Charge now” does not work here.",
+        "full": "{name} has reached the target of {target} % already.",
+    },
+}
+
+
+def _lang(language: str | None) -> str:
+    return "de" if (language or "").lower().startswith("de") else "en"
+
+
+def pause_text(language: str | None, kind: str, until: datetime | None = None) -> str:
+    """The text of the pause: start, end, cancel (announced if entered here), follow_start, follow_end (only into the log)."""
+    return PAUSE_TEXTS[_lang(language)][kind].format(until=until.strftime("%H:%M") if until is not None else "?")
+
+
+def boost_text(language: str | None, result: str, name: str, target: float | None = None) -> str:
+    """The hint after pressing "Charge now" (result of Plugwhen.async_boost)."""
+    return BOOST_TEXTS[_lang(language)][result].format(name=name, target=f"{target:.0f}" if target is not None else "?")
+
+
+def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tuple[str, str] | None:
+    """(title, message) of "Charge done" from a row of the charging log: energy, the sun share only when measured, the battery only
+    when known. None for a broken row (no message, never an error)."""
+    try:
+        kwh = float(row["kwh"])
+        sun = row.get("sun_pct")
+        sun = round(float(sun)) if sun is not None else None
+        battery = round(float(soc)) if soc is not None else None
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    de = _lang(language) == "de"
+    parts = [(f"{kwh:.1f}".replace(".", ",") if de else f"{kwh:.1f}") + " kWh"]
+    if sun is not None:
+        parts.append(f"{sun} % " + ("Sonne" if de else "sun"))
+    if battery is not None:
+        parts.append(("Akku" if de else "battery") + f" {battery} %")
+    return f"Plugwhen · {name}", ("Ladung fertig: " if de else "Charge done: ") + ", ".join(parts)

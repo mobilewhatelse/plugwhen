@@ -1,5 +1,6 @@
 """Switches per vehicle (the last state is restored after a restart): learn the kilometres per weekday, warn (both default on),
-once a week full (default off)."""
+once a week full (default off), the message "charge done" (default off, 0.11.0). Of Plugwhen itself: share anonymous data,
+link the pause with the guard's (default on, 0.11.0)."""
 
 from __future__ import annotations
 
@@ -15,9 +16,9 @@ from .entity import PlugwhenEntity, PlugwhenMainEntity
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v)]
+        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
-    add([ShareSwitch(plug)])
+    add([ShareSwitch(plug), PauseCoupledSwitch(plug)])
 
 
 class LearnKmSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
@@ -213,3 +214,56 @@ class WeeklyFullSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
         self.vehicle.weekly_full = False
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
+
+
+class NotifyDoneSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
+    """*Message: charge done* (0.11.0): one message per finished charge through the car's notify services (default off)."""
+
+    _attr_icon = "mdi:battery-check-outline"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "notify_done")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.notify_done = last is not None and last.state == "on"   # default off
+
+    @property
+    def is_on(self) -> bool:
+        return self.vehicle.notify_done
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.vehicle.notify_done = True
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.vehicle.notify_done = False
+        self.async_write_ha_state()
+
+
+class PauseCoupledSwitch(PlugwhenMainEntity, SwitchEntity, RestoreEntity):
+    """*Link pause with the guard* (0.11.0, default on): with the quarter-hour peak guard installed, a pause in one is a pause in
+    the other (the one set last wins, only read, never written). Without the guard it does nothing."""
+
+    _attr_icon = "mdi:link-variant"
+
+    def __init__(self, plug) -> None:
+        super().__init__(plug, "pause_coupled")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.plug.pause_coupled = last is None or last.state != "off"   # default on
+
+    @property
+    def is_on(self) -> bool:
+        return self.plug.pause_coupled
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.plug.async_set_coupled(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.plug.async_set_coupled(False)
+        self.async_write_ha_state()
