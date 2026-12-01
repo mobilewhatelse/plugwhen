@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from . import PlugwhenEntry
 from . import ui_bausteine as ui
 from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
-                     chart_sun_windows)
+                     chart_sun_plan, chart_sun_windows)
 from .evcc_plan import evcc_plan
 from .heute import chart_checks, chart_next, chart_sun_share, today_view
 from .messages import ahead_text, evening_text
@@ -152,7 +152,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
 
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
                                         "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt",
-                                        "throttle_lead_min", "p_eff_kw", "throttle_reason"})
+                                        "throttle_lead_min", "p_eff_kw", "throttle_reason", "sun_plan", "sun_plan_chart", "sun_plan_alt"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -210,7 +210,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),
             # the dashboard views "today" and "week" (0.10.2): only shown, from the values above (heute.py)
-            **self._today(), **self._next(),
+            **self._today(), **self._next(), **self._sun_plan(),
         }
 
     def _next(self) -> dict[str, Any]:
@@ -233,6 +233,15 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             return {"next_chart": svg or None, "next_alt": alt or None}
         except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return {}
+
+    def _sun_plan(self) -> dict[str, Any]:
+        """0.11.0: the sun charging plan of the next days as a graphic (sonnenplan.py); None without a forecast: the card hides."""
+        plan = self.vehicle.sun_plan
+        try:
+            svg, alt = chart_sun_plan(plan, self.hass.config.language)
+        except Exception:  # noqa: BLE001 - a display must never break the plan sensor
+            svg, alt = None, ""
+        return {"sun_plan": plan if svg else None, "sun_plan_chart": svg, "sun_plan_alt": alt or None}
 
     def _today(self) -> dict[str, Any]:
         v = self.vehicle

@@ -584,6 +584,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         {"type": "grid", "cards": [
             {"type": "heading", "heading": head(t["wk_h"]), "icon": "mdi:calendar-week"},
             {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "week_chart", "week_alt")},
+            # 0.11.0: the sun charging plan, a graphic (no table, no message); empty without a solar forecast: then no card
+            {"type": "markdown", "show_empty": False, "content": _chart(plan_id, "sun_plan_chart", "sun_plan_alt")},
             {"type": "markdown", "content": hz_tpl},
             {"type": "markdown", "content": basis},
         ]},

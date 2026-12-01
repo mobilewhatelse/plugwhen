@@ -63,6 +63,7 @@ from .pause import Pause, follow
 from .vorhalt import throttle_lead
 from . import vollladen as vl
 from . import sicherheit
+from . import sonnenplan
 from . import unterwegs as uw
 from .shadow import Decision, ShadowLog, decide
 from .potential import Prices, calculate as calculate_potential, clean_grid
@@ -136,6 +137,7 @@ class Vehicle:
     efficiency_kind: str | None = None
     habit: dict | None = None                # when the car is charged (per weekday: day, night, in between)
     horizon: dict | None = None              # look-ahead over the next departures (deficits, pre-charging with the sun)
+    sun_plan: dict | None = None             # 0.11.0: sun charging plan of the next days (sonnenplan.py), only shown
     mode: str = DEFAULT_MODE                 # "off" or "learn" (nothing is switched in either)
     decision: Decision | None = None         # what would be switched now (learn mode)
     shadow: ShadowLog = field(default_factory=ShadowLog)
@@ -2693,6 +2695,7 @@ class Plugwhen:
             v.notice = None
             v.stall_since = None
             v.horizon = None
+            v.sun_plan = None
             v.load_used = v.availability_used = False
             v.throttle = None
             return
@@ -2703,6 +2706,7 @@ class Plugwhen:
         v.need_must = v.need   # the next trip alone (with the weekly full charge): what is promised and warned about
         self._look_ahead(v, now, avail, max_kw)
         v.horizon = self._horizon(v, now, avail, max_kw)
+        v.sun_plan = self._sun_plan(v, now, avail, max_kw)   # 0.11.0: only shown (dashboard), no message
         self._note_wallbox_start(v)   # only shown next to latest_start: the planning does not use it
         self._evening_before(v, now)
         plan_departure = v.departure or (vl.evening(v.weekly_day, now.tzinfo) if v.weekly_active and v.weekly_day else None)
@@ -3013,6 +3017,17 @@ class Plugwhen:
                 cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)), plug_share=self._plug_share(v, now))
         except Exception as err:  # noqa: BLE001 - a look-ahead that fails must never disturb the plan
             _LOGGER.debug("Plugwhen: look-ahead of %s failed: %s", v.name, err)
+            return None
+
+    def _sun_plan(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> dict[str, Any] | None:
+        """The sun charging plan of the next 3 to 7 days (sonnenplan.py): from the forecast, the trips, the learned plug-in times
+        and the look-ahead. Only shown; None when it fails (a display must never disturb the plan)."""
+        try:
+            capacity = float(v.cfg.get(V_CAPACITY) or 60.0)
+            return sonnenplan.sun_plan(now, avail, max_kw, self._trips(v, now, capacity), self._plug_share(v, now), v.horizon,
+                                       int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1))
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Plugwhen: sun plan of %s failed: %s", v.name, err)
             return None
 
     # ---------- the warning ----------

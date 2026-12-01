@@ -404,7 +404,7 @@ class WeekPreviewTests(unittest.TestCase):
                         for inner in c.get("cards", [c]):
                             self.assertNotIn("|---", json.dumps(inner), (lang, v["path"]))
         section = build_views([{"name": "Car", "ids": ids("car")}], "de")[1]["sections"][0]
-        self.assertEqual(len(section["cards"]), 4)   # heading, week chart, departures text, basis
+        self.assertEqual(len(section["cards"]), 5)   # heading, week chart, sun charging plan (0.11.0), departures text, basis
         self.assertEqual(len(self._card("de")), 1)
 
     def test_departures_text(self):
