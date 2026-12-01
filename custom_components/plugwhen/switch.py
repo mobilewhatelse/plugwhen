@@ -1,6 +1,6 @@
 """Switches per vehicle (the last state is restored after a restart): learn the kilometres per weekday, warn (both default on),
 once a week full (default off), the message "charge done" (default off, 0.11.0), the mixed mode of a next-trip wallbox
-(default on, 0.11.0). Of Plugwhen itself: share anonymous data,
+(default on, 0.11.0), the charging current to plan (default off, 0.11.0). Of Plugwhen itself: share anonymous data,
 link the pause with the guard's (default on, 0.11.0)."""
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ from .entity import PlugwhenEntity, PlugwhenMainEntity
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v)]
+        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v),
+             CurrentPlanSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
     add([ShareSwitch(plug), PauseCoupledSwitch(plug)])
 
@@ -271,6 +272,36 @@ class MixModeSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         self.vehicle.mix_mode = False
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+
+class CurrentPlanSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
+    """*Charging current to plan* (0.11.0, default off): only in the mode direct with a current setting on the wallbox. On: while
+    Plugwhen lets the wallbox charge from the grid itself, the current goes to the power planned for the quarter hour and back
+    afterwards (ladestrom.py). The guard keeps the last word: Plugwhen never raises what it lowered."""
+
+    _attr_icon = "mdi:current-ac"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "current_plan")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.current_plan = last is not None and last.state == "on"   # default off
+
+    @property
+    def is_on(self) -> bool:
+        return self.vehicle.current_plan
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.vehicle.current_plan = True
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.vehicle.current_plan = False
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 

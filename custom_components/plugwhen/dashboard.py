@@ -22,6 +22,7 @@ ENTITY_KEYS = {
     "weekly_full": "switch", "weekly_target": "number", "days_ahead": "number", "daily_cap": "number",
     "boost": "button", "notify_done": "switch",   # 0.11.0: "Charge now" and the message "charge done"
     "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
+    "current_plan": "switch",   # 0.11.0: charging current to the planned power (ladestrom.py)
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -137,7 +138,9 @@ TEXT = {
         rd_wb_mode="Moduswechsel (Netz in den geplanten Fenstern, sonst Sonnenmodus)", rd_wb_buttons="Start und Stopp in den geplanten Fenstern",
         rd_wb_none="keine (die Wallbox braucht einen Lademodus oder Start/Stopp in Home Assistant)",
         rd_cur="Ladestrom", rd_cur_found="gefunden", rd_cur_none="nicht gefunden", rd_cur_num="Zahl", rd_cur_sel="Auswahlliste",
-        rd_cur_to="bis", rd_cur_guard="wie beim Wächter", rd_cur_note="nur angezeigt, Plugwhen stellt den Ladestrom nicht",
+        rd_cur_to="bis", rd_cur_guard="wie beim Wächter", rd_cur_note="nur angezeigt, Plugwhen stellt den Ladestrom nur mit dem Schalter „Ladestrom zur Planung“",
+        rd_cur_on="Plugwhen stellt ihn im Netzfenster auf die geplante Leistung",
+        rd_cur_amb="mehrere gefunden, Plugwhen stellt keinen, bis der Wächter mit seiner Einstellung gekoppelt ist",
         rd_evcc_note="Dieses Auto ist mit evcc verknüpft: Dann steuert evcc (Betriebsart „Über evcc“). „Direkt“ gibt es nur für ein Auto ohne evcc-Verknüpfung.",
         tr_how="**So trägst du eine Fahrt ein:** im Kalender auf den Tag tippen, Titel mit Ziel und Kilometern („Linz 200 km“), "
                "Beginn = Abfahrtszeit. Ohne Kilometer zählt der **Ort** (über Waze, falls eingeschaltet), hin und zurück; „einfach“ im Titel = nur eine Richtung. "
@@ -159,7 +162,7 @@ TEXT = {
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
-        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb",
+        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", current_plan="Ladestrom zur Planung",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -280,7 +283,9 @@ TEXT = {
         rd_wb_mode="mode change (grid in the planned windows, else the sun mode)", rd_wb_buttons="start and stop in the planned windows",
         rd_wb_none="none (the wallbox needs a charging mode or start/stop in Home Assistant)",
         rd_cur="Charging current", rd_cur_found="found", rd_cur_none="not found", rd_cur_num="number", rd_cur_sel="list",
-        rd_cur_to="to", rd_cur_guard="as with the guard", rd_cur_note="only shown, Plugwhen does not set the current",
+        rd_cur_to="to", rd_cur_guard="as with the guard", rd_cur_note="only shown, Plugwhen sets the current only with the switch “Charging current to plan”",
+        rd_cur_on="Plugwhen sets it to the planned power in grid windows",
+        rd_cur_amb="several found, Plugwhen sets none until the guard is linked with its setting",
         rd_evcc_note="This car is linked to evcc: then evcc controls (mode “via evcc”). “Direct” is only for a car without an evcc link.",
         tr_how="**How to enter a trip:** tap the day in the calendar, title with destination and kilometres (\u201cLinz 200 km\u201d), "
                "start = departure time. Without kilometres the **location** counts (via Waze, if switched on), there and back; \u201cone way\u201d in the title = one direction. "
@@ -302,7 +307,7 @@ TEXT = {
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
-        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode",
+        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", current_plan="Charging current to plan",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -493,12 +498,13 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{{ row(checks, 'solar', '" + t["rd_solar"] + "', '" + t["rd_days"] + "') }}{% endif %}"
         "**" + t["rd_wb"] + ":** {{ {'trip': '" + t["rd_wb_trip"] + "', 'mode': '" + t["rd_wb_mode"] + "', 'buttons': '"
         + t["rd_wb_buttons"] + "'}.get(a.wallbox_control, '" + t["rd_wb_none"] + "') }}\n\n"
-        # V2 (0.11.0): the charging current setting found on the wallbox, only shown (nothing is written with it)
+        # V2 (0.11.0): the charging current setting found on the wallbox; H: set only with the switch "charging current to plan"
         "{% set we = a.get('wallbox_entities') or {} %}{% if a.get('wallbox_control') %}**" + t["rd_cur"] + ":** "
         "{% if we.get('current') %}" + t["rd_cur_found"] + " ({{ '" + t["rd_cur_num"] + "' if we.get('current_kind') == 'number' else '"
         + t["rd_cur_sel"] + "' }}{% if we.get('current_min') is not none and we.get('current_max') is not none %}, {{ we.get('current_min') }} "
         + t["rd_cur_to"] + " {{ we.get('current_max') }} A{% endif %}{% if we.get('current_source') == 'guard' %}, " + t["rd_cur_guard"]
-        + "{% endif %}) · _" + t["rd_cur_note"] + "_{% else %}" + t["rd_cur_none"] + "{% endif %}\n\n{% endif %}"
+        + "{% endif %}) · _{% if we.get('current_ambiguous') %}" + t["rd_cur_amb"] + "{% elif a.get('current_plan') %}" + t["rd_cur_on"]
+        + "{% else %}" + t["rd_cur_note"] + "{% endif %}_{% else %}" + t["rd_cur_none"] + "{% endif %}\n\n{% endif %}"
         + ("_" + t["rd_evcc_note"] + "_\n\n" if evcc else "")
         + "{% set cd = checks | selectattr('key', 'in', ['compare_days', 'departures']) | list | first %}"
         "{% set trip = a.wallbox_control == 'trip' %}"
@@ -667,6 +673,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             _setting(ids["notice_enabled"], t["notice"]),
             *([_setting(ids["notify_done"], t["notify_done"])] if ids.get("notify_done") else []),
             *([_setting(ids["mix_mode"], t["mix_mode"])] if ids.get("mix_mode") else []),
+            *([_setting(ids["current_plan"], t["current_plan"])] if ids.get("current_plan") else []),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
         ]},
         {"type": "grid", "cards": [

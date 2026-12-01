@@ -63,6 +63,7 @@ from .pause import Pause, follow
 from .vorhalt import throttle_lead
 from . import vollladen as vl
 from . import mischbetrieb as mb
+from . import ladestrom as la
 from . import sicherheit
 from . import sonnenplan
 from . import sonnenfrist as sf
@@ -184,6 +185,8 @@ class Vehicle:
     throttle: dict | None = None             # start lead for an expected throttling (vorhalt.py): lead_min, p_eff_kw, reason
     mix_mode: bool = True                    # 0.11.0: switch "mixed mode" (next-trip wallbox, mode direct; default on)
     mix: dict | None = None                  # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py), only shown: state, since, flip_at
+    current_plan: bool = False               # 0.11.0: switch "charging current to plan" (ladestrom.py, mode direct; default off)
+    amps: dict | None = None                 # 0.11.0: the current Plugwhen set (ladestrom.py), only shown: entity, written_a, orig_a
 
 
 def weekly_text(v: Vehicle, now: datetime) -> str | None:
@@ -1778,6 +1781,128 @@ class Plugwhen:
         async_dispatcher_send(self.hass, self.signal)
         await self._send_and_act(now)
 
+    def _amps_allowed(self, v: Vehicle, caps: dict[str, Any]) -> bool:
+        """May Plugwhen set the charging current at all (H 3 step 1)? The switch "charging current to plan" is on, the wallbox has
+        one sure current setting (one candidate, or the guard's) with a known maximum, the car is plugged in and the wallbox is
+        not shared (two cars would set the same current against each other)."""
+        if not v.current_plan or not caps.get("current") or caps.get("current_ambiguous") or caps.get("current_max") is None:
+            return False
+        if v.plugged is False:
+            return False
+        cars = getattr(self, "vehicles", None) or {}
+        return not (set(self.wallboxes(v)) & shared({x.sub_id: self.wallboxes(x) for x in cars.values()}))
+
+    def _amps_phases(self, v: Vehicle, caps: dict[str, Any], now: datetime) -> int:
+        """The phases the car charges on: the wallbox's phase sensor, else from the car's power and the wallbox's maximum."""
+        try:
+            eid = self._meter_ids(v, now).get("phases")
+            st = self.hass.states.get(eid) if eid else None
+            n = lp.phases_of(st.state) if st is not None and st.state not in _BAD else None
+        except Exception:  # noqa: BLE001 - only an estimate
+            n = None
+        return n or la.phases_guess(float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), caps.get("current_max"))
+
+    async def _amps_step(self, v: Vehicle, caps: dict[str, Any], now: datetime, active: bool) -> str | None:
+        """Set the charging current to the planned power (`active`: Plugwhen lets the wallbox charge from the grid itself now), or
+        give back what Plugwhen set (ladestrom.py, H). Only what Plugwhen set itself is given back, never guessed; a wallbox that
+        is not reachable keeps everything for later."""
+        rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
+        if not isinstance(rec, dict):
+            rec = None
+        if not active and rec is None:
+            v.amps = None
+            return None
+        mine = self._direct.setdefault(v.sub_id, {})
+        eid = (rec or {}).get("entity") or caps.get("current")   # given back to the entity it was written to
+        if not eid:
+            mine.pop(la.KEY, None)
+            v.amps = None
+            return None
+        st = self.hass.states.get(eid)
+        current = st.state if st is not None and st.state not in _BAD else None
+        plan = v.charge_plan or {}
+        a = None
+        if active and current is not None:
+            q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+            p_kw = (plan.get("quarters") or {}).get(q)
+            steps = None
+            if caps.get("current_kind") == "select":
+                opts = caps.get("current_options") or (st.attributes.get("options") if st is not None else None) or []
+                steps = [x for x in (la.amps_of(o) for o in opts) if x is not None]
+            a = la.amps_for(p_kw, self._amps_phases(v, caps, now), caps.get("current_min"), caps["current_max"], steps)
+        work = dict(rec or {})
+        action, value = la.decide(work, active=active, a=a, current=current, current_max=caps.get("current_max"), now=now,
+                                  window_until=mb.kind_until(plan, now) if active else None)
+        if action in ("restore", "drop") or (action is None and value == "nothing"):
+            if action == "restore":
+                await self._write_amps(v, eid, caps, st, value)
+            mine.pop(la.KEY, None)
+            v.amps = None
+            return f"{eid}={value}" if action == "restore" else None
+        if action is None:   # nothing to write: keep what changed in the memory (seen, hands off, the window's end)
+            if rec is not None:
+                mine[la.KEY] = work
+            v.amps = la.view(work if rec is not None else None, value, eid)
+            return None
+        if not await self._write_amps(v, eid, caps, st, value):
+            v.amps = la.view(rec, "no_entry", eid)
+            return None
+        work.update({"entity": eid, "set": value, "at": now.isoformat(), "seen": False})
+        work.setdefault("orig", la.amps_of(current))
+        mine[la.KEY] = work
+        v.amps = la.view(work, "set", eid)
+        return f"{eid}={value}"
+
+    def _amps_mode_ok(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any]) -> bool:
+        """H for a wallbox with a mode select: allowed, and the mode is not held by the user (Plugwhen switches it itself)."""
+        return self._amps_allowed(v, caps) and not (mine.get(caps.get("mode") or "", {}) or {}).get("user")
+
+    def _reachable(self, entity_id: str | None) -> bool:
+        st = self.hass.states.get(entity_id) if entity_id else None
+        return st is not None and st.state not in _BAD
+
+    async def _amps_around(self, v: Vehicle, caps: dict[str, Any], now: datetime, on: bool, switch, done: list[str],
+                           reachable: bool = True) -> Any:
+        """H 3 step 5: at a window's beginning the current first, then the mode or start (the car must not begin with 16 A); at
+        its end first the mode or stop, then the current back (no jump to full power in the last moment). `switch` makes the
+        coroutine of the mode or the buttons; its result is returned. A mode that is not reachable leaves the current alone."""
+        if on and reachable:
+            r = await self._amps_step(v, caps, now, True)
+            done += [r] if r else []
+        res = await switch()
+        done += [x for x in (res if isinstance(res, list) else [res]) if x]
+        if not on and reachable:
+            r = await self._amps_step(v, caps, now, False)
+            done += [r] if r else []
+        return res
+
+    async def _buttons(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, active: bool) -> list[str]:
+        """Variant buttons: start at the beginning of a grid quarter hour run, stop at its end."""
+        if active and not mine.get("started"):
+            await self._set_entity(caps["start"], None)
+            mine["started"] = now.isoformat()
+            return [caps["start"]]
+        if not active and mine.get("started"):
+            await self._set_entity(caps["stop"], None)
+            mine.pop("started", None)
+            return [caps["stop"]]
+        return []
+
+    async def _write_amps(self, v: Vehicle, eid: str, caps: dict[str, Any], st: Any, amps: Any) -> bool:
+        """Write `amps` to the current setting: a number as it is, a list as its entry ("10 A"). A list without that entry is an
+        error in the log, nothing is written (as the guard does: "no entry with 12 A")."""
+        if eid.split(".", 1)[0] in ("select", "input_select"):
+            opts = caps.get("current_options") or (st.attributes.get("options") if st is not None else None) or []
+            option = la.option_for(amps, opts)
+            if option is None:
+                self._diag_action(v, dt_util.now(), f"{eid}: kein Eintrag mit {amps} A, nichts gestellt")
+                _LOGGER.warning("Plugwhen: %s has no entry with %s A, nothing set", eid, amps)
+                return False
+            await self._set_entity(eid, option)
+            return True
+        await self._set_entity(eid, amps)
+        return True
+
     async def _direct_step(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """The mode decides who controls, and Plugwhen sets what belongs to it (only what it set itself is given back):
         direct - the wallbox's base mode is its sun mode (e.g. Eco), before a departure the next-trip mode or the grid mode (evcc must
@@ -1791,6 +1916,8 @@ class Plugwhen:
             charge_now = v.safety is not None or v.boost is not None   # the safety check or the button "Charge now"
             if charge_now and mode in ("direct", "evcc"):   # charge now until the target, the departure or the unplugging
                 switched = False
+                r = await self._amps_step(v, caps, now, False)   # first the full current back, or "charge now" charges with 6 A
+                done += [r] if r else []
                 if mode == "evcc":
                     if caps.get("mode") and caps.get("mode_grid"):
                         r = await self._own(v, caps["mode"], caps["mode_grid"], now, force=True)
@@ -1856,29 +1983,29 @@ class Plugwhen:
                     else:   # the switch "mixed mode" off (or a shared wallbox): next trip for the whole time, as before
                         mb.clear(mine_trip)
                         v.mix = {"state": "off"}
-                    r = await self._own(v, caps["mode"], wanted, now)
+                    # H: the current only in the mixed mode's grid state (Default); in Eco and next trip the original value
+                    # (next trip plans its start with it)
+                    amps_on = (mixing and wanted == caps.get("mode_grid") and (v.mix or {}).get("state") == "grid"
+                               and self._amps_mode_ok(v, caps, mine_trip))
+                    r = await self._amps_around(v, caps, now, amps_on, lambda: self._own(v, caps["mode"], wanted, now), done,
+                                                reachable=self._reachable(caps.get("mode")))
                     if r and mixing:
                         mine_trip["mix_switched"] = now.isoformat()   # the minimum time to the next switch counts from here
                         if v.mix:
                             v.mix["dwell_until"] = (now + mb.MIN_DWELL).isoformat()
-                    done += [r] if r else []
                 elif variant == "mode":
                     # the kind of the quarter hour now (V1): sun and grid next to each other are one window of the plan, and
                     # the window as a whole would switch to the grid mode in its sun hours already
                     grid = quarter_kind(v.charge_plan, now) == "grid"
-                    r = await self._own(v, caps["mode"], caps["mode_grid"] if grid else caps.get("mode_sun"), now)
-                    done += [r] if r else []
+                    wanted = caps["mode_grid"] if grid else caps.get("mode_sun")
+                    await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
+                                            lambda: self._own(v, caps["mode"], wanted, now), done,
+                                            reachable=self._reachable(caps.get("mode")))
                 elif variant == "buttons":
                     mine = self._direct.setdefault(v.sub_id, {})
                     active = quarter_kind(v.charge_plan, now) == "grid"
-                    if active and not mine.get("started"):
-                        await self._set_entity(caps["start"], None)
-                        mine["started"] = now.isoformat()
-                        done.append(caps["start"])
-                    elif not active and mine.get("started"):
-                        await self._set_entity(caps["stop"], None)
-                        mine.pop("started", None)
-                        done.append(caps["stop"])
+                    await self._amps_around(v, caps, now, active and self._amps_allowed(v, caps),
+                                            lambda: self._buttons(v, caps, mine, now, active), done)
                 # evcc's loadpoint is left alone: "off" in evcc means charging blocked, not "evcc keeps out". For 'direct' evcc must
                 # only read the wallbox (or not be there); a mode Plugwhen set earlier is given back.
                 r = await self._evcc_loadpoint_mode(v, None)
@@ -1889,6 +2016,8 @@ class Plugwhen:
                 if caps.get("mode") and caps.get("mode_grid"):   # evcc regulates: the wallbox charges when evcc lets it
                     r = await self._own(v, caps["mode"], caps["mode_grid"], now)
                     done += [r] if r else []
+                r = await self._amps_step(v, caps, now, False)   # H writes nothing with evcc; what it set before goes back
+                done += [r] if r else []
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
             else:   # off / learn (and a pause): give back everything Plugwhen set; the mixed mode starts afresh afterwards
@@ -1903,6 +2032,8 @@ class Plugwhen:
                         await self._set_entity(caps["stop"], None)
                         done.append(caps["stop"])
                     mine.pop("started", None)
+                r = await self._amps_step(v, caps, now, False)   # after the mode or stop: no jump to full power before it
+                done += [r] if r else []
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
         except Exception as err:  # noqa: BLE001 - a wallbox or evcc that does not answer must not stop the planner

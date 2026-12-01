@@ -390,6 +390,9 @@
           },
           "deadline": {
             "name": "Deadline"
+          },
+          "current": {
+            "name": "Charging current"
           }
         }
       },
@@ -489,6 +492,9 @@
       },
       "mix_mode": {
         "name": "Mixed mode"
+      },
+      "current_plan": {
+        "name": "Charging current to plan"
       }
     },
     "number": {

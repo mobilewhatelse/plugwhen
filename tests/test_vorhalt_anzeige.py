@@ -82,8 +82,9 @@ class TranslationTests(unittest.TestCase):
             t = json.loads((ROOT / name).read_text(encoding="utf-8"))
             attrs = t["entity"]["sensor"]["charge_plan"]["state_attributes"]
             with self.subTest(file=name):
-                # mix: the mixed mode (0.11.0, test_mischbetrieb_anzeige.py); deadline: the deadline rule (test_sonnenfrist.py)
-                self.assertEqual(set(attrs) - {"mix", "deadline"}, set(KEYS))
+                # mix: the mixed mode (0.11.0, test_mischbetrieb_anzeige.py); deadline: the deadline rule (test_sonnenfrist.py);
+                # current: the charging current to plan (test_ladestrom_anzeige.py)
+                self.assertEqual(set(attrs) - {"mix", "deadline", "current"}, set(KEYS))
                 self.assertTrue(all(attrs[k]["name"] for k in KEYS))
         de = json.loads((ROOT / "translations/de.json").read_text(encoding="utf-8"))
         self.assertEqual(de["entity"]["sensor"]["charge_plan"]["state_attributes"]["throttle_lead_min"]["name"], "Startvorhalt Drosselung")

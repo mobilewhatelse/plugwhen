@@ -1,0 +1,346 @@
+"""Coordinator: the charging current to the planned power (Sonnenausbau H, docs: KONZEPT_SONNENAUSBAU_E_H, H 3 to H 6).
+
+In the mode direct, with the switch "charging current to plan" on (default off): while Plugwhen itself lets the wallbox charge
+from the grid (variant trip in the mixed mode's grid state, mode in a grid quarter hour, buttons after start) the current goes to
+the planned power - before the mode or start at the window's beginning, after the mode or stop at its end. Plugwhen never raises
+what someone else (the guard) lowered, keeps its hands off until the window ends after a change from outside, and gives back only
+its own value. evcc, learn, off and a pause write nothing (a pause gives back).
+
+Runs in the Home Assistant image (imports homeassistant), found by tests/install/run_coordinator_tests.py.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from coord_mischbetrieb_test import (CAPS_BUTTONS, CAPS_MODE, CAPS_TRIP, DEP, ENERGY, FRI, MODE, START, STOP, TIME,  # noqa: E402
+                                     Q, at, car, plugwhen, run, spring, trip_states)
+from custom_components.plugwhen import coordinator as co  # noqa: E402
+
+AMPS = "number.wb_max_ladestrom"
+SEL = "select.wb_ladestrom"
+NUM = {"current": AMPS, "current_kind": "number", "current_min": 6, "current_max": 16, "current_step": 1,
+       "current_source": "guard", "current_ambiguous": False}
+LIST = {"current": SEL, "current_kind": "select", "current_min": 6, "current_max": 16, "current_step": None,
+        "current_options": ["6 A", "8 A", "10 A", "13 A", "16 A"], "current_source": "device", "current_ambiguous": False}
+
+
+def grid_plan(kw: dict | None = None) -> dict:
+    """Sun 10:00-12:00 (6 kW) and grid 12:00-13:00 (7.4 kW = 10 A on three phases) next to each other."""
+    kinds = {**{at(10) + i * Q: "sun" for i in range(8)}, **{at(12) + i * Q: "grid" for i in range(4)}}
+    quarters = {t: 6.0 if k == "sun" else 7.4 for t, k in kinds.items()}
+    quarters.update(kw or {})
+    return {"status": "planned", "quarter_kinds": kinds, "quarters": quarters,
+            "windows": [{"start": at(10), "end": at(13), "energy_kwh": 19.4, "available_kwh": 12.0, "peak_kw": 7.4}]}
+
+
+def plug(states: dict, caps: dict, current: dict = NUM, on: bool = True, plan: dict | None = None, mode: str = "direct"):
+    p = plugwhen(states, {**caps, **current})
+    p._meter_ids = lambda v, now=None: {}
+    v = car(mode, plan=plan if plan is not None else grid_plan())
+    v.current_plan = on
+    return p, v
+
+
+def drive(p, v, start: datetime, end: datetime, step: timedelta = timedelta(minutes=5), keys=(AMPS, SEL, MODE, START, STOP), each=None):
+    """Run the step every `step` minutes; the writes as (time, entity, value), only of `keys`."""
+    out, t = [], start
+    while t < end:
+        if each:
+            each(t)
+        n = len(p.written)
+        run(p._direct_step(v, t))
+        out += [(t.strftime("%H:%M"), e, x) for e, x in p.written[n:] if e in keys]
+        t += step
+    return out
+
+
+def amps(seq) -> list:
+    return [(t, x) for t, e, x in seq if e in (AMPS, SEL)]
+
+
+class ModeTests(unittest.TestCase):
+    """Variant mode: the grid quarter hours at the planned power; first the current, then the mode; at the end the other way."""
+
+    def test_the_window(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        seq = drive(p, v, at(11), at(13, 30))
+        self.assertEqual(seq, [("12:00", AMPS, 10), ("12:00", MODE, "Default"), ("13:00", MODE, "Eco"), ("13:00", AMPS, 16)])
+        self.assertNotIn("amps", p._direct["sub"])
+        self.assertIsNone(v.amps)
+
+    def test_the_attribute_while_it_runs(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 10))
+        self.assertEqual(v.amps, {"entity": AMPS, "written_a": 10, "orig_a": 16, "window_until": at(13).isoformat(), "why": "same"})
+
+    def test_the_switch_off_writes_nothing(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, on=False)
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [])
+        self.assertEqual(p.states[MODE], "Eco")
+
+    def test_a_list_of_ampere(self):
+        p, v = plug({MODE: "Eco", SEL: "16 A"}, CAPS_MODE, LIST)
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [("12:00", "10 A"), ("13:00", "16 A")])
+
+    def test_one_phase_by_the_sensor(self):
+        p, v = plug({MODE: "Eco", AMPS: "16", "sensor.wb_phases": "1"}, CAPS_MODE)
+        p._meter_ids = lambda v, now=None: {"phases": "sensor.wb_phases"}
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [])   # 7.4 kW on one phase: the full current, nothing lowered
+
+    def test_a_new_value_waits_five_minutes(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, plan=grid_plan({at(12, 15): 4.0, at(12, 30): 9.0}))
+        seq = drive(p, v, at(12), at(13, 5))
+        self.assertEqual(amps(seq), [("12:00", 10), ("12:15", 6), ("12:30", 13), ("12:45", 10), ("13:00", 16)])
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        run(p._direct_step(v, at(12)))
+        v.charge_plan["quarters"][at(12)] = 4.0                          # the plan of the next run wants less
+        self.assertEqual(amps(drive(p, v, at(12, 3), at(12, 4))), [])     # three minutes after the write: not yet
+        self.assertEqual(amps(drive(p, v, at(12, 5), at(12, 6))), [("12:05", 6)])
+
+
+class ButtonsTests(unittest.TestCase):
+    def test_current_before_start_and_back_after_stop(self):
+        p, v = plug({START: "unknown", STOP: "unknown", AMPS: "16"}, CAPS_BUTTONS)
+        seq = drive(p, v, at(11), at(13, 30))
+        self.assertEqual(seq, [("12:00", AMPS, 10), ("12:00", START, None), ("13:00", STOP, None), ("13:00", AMPS, 16)])
+
+    def test_without_a_current_setting_as_before(self):
+        p, v = plug({START: "unknown", STOP: "unknown"}, CAPS_BUTTONS, current={})
+        self.assertEqual(drive(p, v, at(11), at(13, 30)), [("12:00", START, None), ("13:00", STOP, None)])
+
+
+class TripTests(unittest.TestCase):
+    """Variant trip: only in the grid quarter hours of the mixed mode (Default); in Eco and next trip the original value."""
+
+    def test_the_spring_day(self):
+        p, v = plug({**trip_states(), AMPS: "16"}, CAPS_TRIP, plan=spring())
+        seq = drive(p, v, at(9), DEP, keys=(AMPS, MODE))
+        self.assertEqual(seq, [("09:00", MODE, "NextTrip"), ("10:15", MODE, "Eco"), ("15:00", MODE, "NextTrip"),
+                               ("02:15", AMPS, 8), ("02:15", MODE, "Default"),          # 6 kW on three phases: 8 A
+                               ("02:30", MODE, "NextTrip"), ("02:30", AMPS, 16)])        # next trip plans with the full current
+        self.assertEqual([x for e, x in p.written if e == ENERGY], [29.3])               # E unchanged
+        self.assertEqual([x for e, x in p.written if e == TIME], [])
+
+    def test_the_mixed_mode_off_writes_nothing(self):
+        p, v = plug({**trip_states(), AMPS: "16"}, CAPS_TRIP, plan=spring())
+        v.mix_mode = False
+        self.assertEqual(amps(drive(p, v, at(9), DEP)), [])
+
+
+class GuardTests(unittest.TestCase):
+    """H 3 step 6 and H 4 cases 7 and 8: the guard has the last word."""
+
+    def test_lowered_before_the_window(self):
+        p, v = plug({MODE: "Eco", AMPS: "12"}, CAPS_MODE)                # the guard holds the wallbox at 12 A
+        self.assertEqual(amps(drive(p, v, at(11), at(12, 30))), [])       # not lowered below the guard, its original stays its own
+        self.assertEqual(v.amps["why"], "below_max")
+        self.assertEqual(amps(drive(p, v, at(12, 30), at(13, 30))), [])
+        self.assertIsNone(v.amps)
+
+    def test_lowered_in_the_window(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+
+        def guard(t):
+            if t == at(12, 10):
+                p.states[AMPS] = "8"
+            if t == at(12, 40):
+                p.states[AMPS] = "10"                                    # it gives back up to its original (Plugwhen's 10)
+        seq = drive(p, v, at(12), at(13, 30), each=guard, keys=(AMPS,))
+        self.assertEqual(amps(seq), [("12:00", 10), ("13:00", 16)])       # nothing in between, back only while it is 10 again
+
+    def test_still_lowered_at_the_end_stays(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        seq = drive(p, v, at(12), at(13, 30), each=lambda t: p.states.update({AMPS: "8"}) if t == at(12, 50) else None)
+        self.assertEqual(amps(seq), [("12:00", 10)])                     # H 4 case 8: the guard gives back to 10 itself
+        self.assertNotIn("amps", p._direct["sub"])
+
+    def test_raised_from_outside_keeps_hands_off(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, plan=grid_plan({at(12, 30): 4.0}))
+        seq = drive(p, v, at(12), at(13, 30), each=lambda t: p.states.update({AMPS: "16"}) if t == at(12, 20) else None)
+        self.assertEqual(amps(seq), [("12:00", 10)])                     # the user set 16 A: not lowered again, nothing given back
+
+
+class EdgeTests(unittest.TestCase):
+    """Pause, restart, "charge now", evcc, unplugging, a wallbox that is not reachable, a shared wallbox."""
+
+    def test_pause_gives_back(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        n = len(p.written)
+        run(p._direct_step(v, at(12, 20), hold=True))
+        self.assertEqual(p.written[n:], [(MODE, "Eco"), (AMPS, 16)])
+        self.assertNotIn("amps", p._direct["sub"])
+
+    def test_learn_and_off_give_back(self):
+        for mode in ("learn", "off"):
+            p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+            drive(p, v, at(12), at(12, 20))
+            v.mode = mode
+            n = len(p.written)
+            run(p._direct_step(v, at(12, 20)))
+            self.assertEqual(p.written[n:], [(MODE, "Eco"), (AMPS, 16)], mode)
+
+    def test_restart_with_the_record(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        q, w = plug(dict(p.states), CAPS_MODE)
+        q._direct = json.loads(json.dumps(p._direct))                  # what the store keeps
+        self.assertEqual(amps(drive(q, w, at(12, 20), at(13, 10))), [("13:00", 16)])
+
+    def test_restart_without_the_record_never_guesses(self):
+        p, v = plug({MODE: "Default", AMPS: "10"}, CAPS_MODE)
+        p._direct = {"sub": {MODE: {"set": "Default", "orig": "Eco", "at": at(11, 55).isoformat(), "seen": True}}}
+        seq = drive(p, v, at(12, 20), at(13, 10))
+        self.assertEqual(seq, [("13:00", MODE, "Eco")])                 # the mode back, the current is not touched
+        self.assertEqual(p.states[AMPS], "10")
+
+    def test_charge_now_gives_the_current_back_first(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        v.boost = at(12, 20)
+        n = len(p.written)
+        run(p._direct_step(v, at(12, 20)))
+        self.assertEqual(p.written[n:], [(AMPS, 16)])                    # Default is on already: full power at once
+        run(p._direct_step(v, at(12, 25)))
+        self.assertEqual(p.written[n + 1:], [])
+
+    def test_evcc_writes_nothing(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, mode="evcc")
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [])
+        p, v = plug({**trip_states(), AMPS: "16"}, CAPS_TRIP, plan=spring(), mode="evcc")
+        self.assertEqual(amps(drive(p, v, at(1, 0, FRI), at(3, 0, FRI))), [])
+
+    def test_switching_to_evcc_gives_back(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        v.mode = "evcc"
+        self.assertEqual(amps(drive(p, v, at(12, 20), at(12, 25))), [("12:20", 16)])
+
+    def test_unplugged_gives_back(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        v.plugged = False
+        self.assertEqual(amps(drive(p, v, at(12, 20), at(12, 40))), [("12:20", 16)])
+
+    def test_not_reachable_at_the_end(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 50))
+        p.states[AMPS] = "unavailable"
+        self.assertEqual(amps(drive(p, v, at(12, 50), at(13, 10))), [])
+        self.assertEqual(p._direct["sub"]["amps"]["set"], 10)            # nothing forgotten
+        p.states[AMPS] = "10"
+        self.assertEqual(amps(drive(p, v, at(13, 10), at(13, 15))), [("13:10", 16)])
+
+    def test_a_shared_wallbox_writes_nothing(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        w = co.Vehicle("sub2", "Zweitauto", {co.V_WALLBOX_ENERGY: "sensor.wb_energy"})
+        v.cfg[co.V_WALLBOX_ENERGY] = "sensor.wb_energy"
+        p.vehicles = {"sub": v, "sub2": w}
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [])
+
+    def test_an_ambiguous_setting_writes_nothing(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, {**NUM, "current_source": "device", "current_ambiguous": True})
+        self.assertEqual(amps(drive(p, v, at(11), at(13, 30))), [])
+
+    def test_an_error_of_the_current_stops_nothing_else(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        saved = p._set_entity
+
+        async def failing(eid, value):
+            if eid == AMPS:
+                raise RuntimeError("no answer")
+            await saved(eid, value)
+        p._set_entity = failing
+        drive(p, v, at(12), at(12, 5))
+        self.assertTrue(v.direct_last and v.direct_last.get("error"))   # reported like any error of the wallbox
+        self.assertNotIn("amps", p._direct["sub"])
+
+
+class WattpilotTests(unittest.TestCase):
+    """The user's Wattpilot (Hauptsitzung 01.12.): number.wattpilot_91078174_max_ladestrom is found through the detection, the
+    guard's entity wins; without the guard two numbers in A are ambiguous and nothing is written."""
+
+    WB = "number.wattpilot_91078174_max_ladestrom"
+
+    def setUp(self):
+        from homeassistant.helpers import entity_registry as er
+
+        self.er = er
+        self._saved = (er.async_get, er.async_entries_for_device)
+        ents = [SimpleNamespace(entity_id=e, domain=e.split(".")[0], device_id="dev")
+                for e in ("select.wattpilot_91078174_lademodus", "time.wattpilot_91078174_nachste_abfahrtszeit",
+                          "number.wattpilot_91078174_nachste_fahrt_laden", self.WB, "number.wattpilot_91078174_ampere_limit",
+                          "select.wattpilot_91078174_phasenumschaltung", "sensor.wattpilot_91078174_energie")]
+        reg = SimpleNamespace(async_get=lambda eid: next((e for e in ents if e.entity_id == eid), None))
+        er.async_get = lambda hass: reg
+        er.async_entries_for_device = lambda r, device: ents if device == "dev" else []
+        self.attrs = {
+            "select.wattpilot_91078174_lademodus": {"options": ["Default", "Eco", "Next Trip"]},
+            "select.wattpilot_91078174_phasenumschaltung": {"options": ["Auto", "1 Phase", "3 Phasen"]},
+            "number.wattpilot_91078174_nachste_fahrt_laden": {"unit_of_measurement": "kWh"},
+            self.WB: {"unit_of_measurement": "A", "min": 6.0, "max": 16.0, "step": 1.0},
+            "number.wattpilot_91078174_ampere_limit": {"unit_of_measurement": "A", "min": 0.0, "max": 32.0, "step": 1.0},
+        }
+
+    def tearDown(self):
+        self.er.async_get, self.er.async_entries_for_device = self._saved
+
+    def caps(self, guard=None):
+        p = plugwhen({e: "x" for e in self.attrs})
+        p.hass.states = SimpleNamespace(get=lambda e: SimpleNamespace(state="x", attributes=self.attrs.get(e, {})))
+        p.wallbox_control = co.Plugwhen.wallbox_control.__get__(p)
+        p.wallbox_now = lambda v: "sensor.wattpilot_91078174_energie"
+        if guard is not None:
+            p.entry = SimpleNamespace(options={co.O_WAECHTER: "w1"})
+            p.hass.config_entries = SimpleNamespace(async_get_entry=lambda eid: guard if eid == "w1" else None)
+        v = car()
+        v.current_plan = True
+        caps = p.wallbox_control(v)
+        return caps, p._amps_allowed(v, caps)
+
+    def test_with_the_guard(self):
+        guard = SimpleNamespace(options={}, subentries={
+            "s1": SimpleNamespace(data={"name": "Wattpilot", "current_entity": self.WB, "min_current": 6, "max_current": 16})})
+        caps, ok = self.caps(guard)
+        self.assertEqual((caps["current"], caps["current_min"], caps["current_max"], caps["current_ambiguous"]), (self.WB, 6, 16, False))
+        self.assertTrue(ok)
+
+    def test_without_the_guard_ambiguous(self):
+        caps, ok = self.caps()
+        self.assertTrue(caps["current_ambiguous"])
+        self.assertFalse(ok)
+
+
+class SwitchTests(unittest.TestCase):
+    def test_default_off_and_restored(self):
+        import asyncio
+
+        from coord_mischbetrieb_test import MixSwitchTests
+        from custom_components.plugwhen import switch as sw_mod
+
+        saved = sw_mod.MixModeSwitch
+        try:   # the same harness as the switch "mixed mode", with the class of this switch
+            sw_mod.MixModeSwitch = sw_mod.CurrentPlanSwitch
+            t = MixSwitchTests()
+            self.assertFalse(t.switch(None)[1].current_plan)
+            self.assertTrue(t.switch(SimpleNamespace(state="on"))[1].current_plan)
+            sw, v = t.switch(SimpleNamespace(state="off"))
+            self.assertFalse(v.current_plan)
+            self.assertEqual(sw.unique_id, "sub_current_plan")
+            asyncio.run(sw.async_turn_on())
+            self.assertTrue(sw.is_on and v.current_plan)
+        finally:
+            sw_mod.MixModeSwitch = saved
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

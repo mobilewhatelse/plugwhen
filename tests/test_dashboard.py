@@ -400,6 +400,22 @@ class ReadyCardTests(unittest.TestCase):
         self.assertNotIn("Ladestrom", self._render("de", {"checks": self.MODE, "wallbox_control": None}))   # no wallbox: no line
         self.assertNotIn("Ladestrom", self._render("de", {"checks": self.MODE}))   # an older state
 
+    def test_the_charging_current_with_the_switch(self):
+        """H (0.11.0): with the switch "charging current to plan" on, the line says Plugwhen sets it in grid windows."""
+        cur = {"mode": "select.wb", "current": "number.wattpilot_91078174_max_ladestrom", "current_kind": "number",
+               "current_min": 6, "current_max": 16, "current_step": 1, "current_source": "guard", "current_ambiguous": False}
+        text = self._render("de", {"checks": self.TRIP, "wallbox_control": "trip", "wallbox_entities": cur})
+        self.assertIn("nur mit dem Schalter „Ladestrom zur Planung“", text)
+        text = self._render("de", {"checks": self.TRIP, "wallbox_control": "trip", "wallbox_entities": cur, "current_plan": True})
+        self.assertIn("Plugwhen stellt ihn im Netzfenster auf die geplante Leistung", text)
+        self.assertNotIn("nur angezeigt", text)
+        text = self._render("en", {"checks": self.TRIP, "wallbox_control": "trip", "wallbox_entities": cur, "current_plan": True})
+        self.assertIn("Plugwhen sets it to the planned power in grid windows", text)
+        amb = {**cur, "current_source": "device", "current_ambiguous": True}
+        text = self._render("de", {"checks": self.TRIP, "wallbox_control": "trip", "wallbox_entities": amb, "current_plan": True})
+        self.assertIn("mehrere gefunden", text)
+        self.assertNotIn("Plugwhen stellt ihn im Netzfenster", text)
+
 
 class WeekPreviewTests(unittest.TestCase):
     """The text next to the look-ahead chart (0.10.2: the week preview table is gone, its columns are chips in the week chart)."""

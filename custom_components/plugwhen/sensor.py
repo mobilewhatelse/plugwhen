@@ -156,7 +156,7 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
                                         "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt",
                                         "throttle_lead_min", "p_eff_kw", "throttle_reason", "throttle_source", "sun_plan", "sun_plan_chart", "sun_plan_alt",
-                                        "mix", "deadline"})
+                                        "mix", "deadline", "current"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -214,6 +214,9 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "throttle_source": (v.throttle or {}).get("source"),
             # 0.11.0, mixed mode of a next-trip wallbox (mischbetrieb.py): sun, grid, net (next trip), base or off; only shown
             "mix": v.mix,
+            # 0.11.0, charging current to the planned power (ladestrom.py): entity, written_a, orig_a, window_until, why; None
+            # while Plugwhen holds no current (only shown)
+            "current": v.amps,
             # 0.11.0, deadline (sonnenfrist.py): the departure the grid comes as late as possible for and its latest start;
             # None when no deadline rule applies to this plan (only shown)
             "deadline": p.get("deadline"),
@@ -548,6 +551,8 @@ class SwitchReadySensor(PlugwhenEntity, SensorEntity):
         caps = self.plug.wallbox_control(self.vehicle)
         return {"checks": r["checks"], "estimate": r["estimate"], "wallbox_control": caps.get("variant"),
                 "wallbox_entities": {k: v for k, v in caps.items() if k != "variant"}, "direct_last": self.vehicle.direct_last,
+                # 0.11.0: the switch "charging current to plan" (ladestrom.py), for the line "charging current" of the card
+                "current_plan": bool(getattr(self.vehicle, "current_plan", False)),
                 "safety_check": self.vehicle.safety,
                 "boost": self.vehicle.boost.isoformat() if self.vehicle.boost else None,   # 0.11.0: "Charge now" by the button
                 **self._chart(r["checks"])}

@@ -390,6 +390,9 @@
           },
           "deadline": {
             "name": "Frist"
+          },
+          "current": {
+            "name": "Ladestrom"
           }
         }
       },
@@ -489,6 +492,9 @@
       },
       "mix_mode": {
         "name": "Mischbetrieb"
+      },
+      "current_plan": {
+        "name": "Ladestrom zur Planung"
       }
     },
     "number": {
