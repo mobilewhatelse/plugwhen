@@ -79,7 +79,7 @@ def flip_at(dep_w: datetime | None, energy_kwh: float | None, max_kw: float, exp
 
 
 def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, mode_trip: Any, now: datetime,
-                flip: datetime | None, kind: str | None, status: str | None) -> tuple[str, str]:
+                flip: datetime | None, kind: str | None, status: str | None, bonus: bool = False) -> tuple[str, str]:
     """(state, why) - the first decision that applies wins (E 3; pause, "charge now" and a short gap of the state of charge come
     before it in the coordinator):
 
@@ -89,6 +89,8 @@ def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, 
     5. the latest start is reached (or the plan cannot make it): net;
     6. a grid quarter hour of a planned plan: grid;
     7. a sun quarter hour: sun;
+    7b. the sun bonus of the weekly full charge (G, `bonus`: a ticked day before its deadline, real sun now): sun, also where the
+        plan needs no quarter hour - only sun, it never enters the energy for next trip;
     8. otherwise (between the windows, nothing planned): base, next trip."""
     if not trip_due:
         return "off", "no_trip"
@@ -104,6 +106,8 @@ def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, 
         return "grid", "grid"
     if kind == "sun" and status == "planned":
         return "sun", "sun"
+    if bonus:
+        return "sun", "bonus"
     return "base", "gap"
 
 

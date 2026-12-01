@@ -5,6 +5,10 @@ sun of the days before it is used first, the grid part only in the last hours.
 
 * The weekend (F, fixed days Saturday and Sunday): the deadline is the first known departure after Sunday 24:00 (Monday, or the
   day it really is after a holiday). A plan to an earlier departure (a trip on the weekend) is planned as always: trips first.
+* The weekly full charge (G): the deadline is the first known departure after the LAST ticked day of the week (Saturday and
+  Sunday: Monday), without one the evening of that day. Only the plan to it gets the full target; the sun of every ticked day
+  before it may fill in (the bonus, only sun), the grid comes as late as for the weekend. Where both deadlines fall on the
+  same departure they are the same (the earlier latest grid start wins).
 
 The plan is made in two stages (`two_stage`): first as always; if it goes to the deadline and takes energy from the grid, a
 second time with `grid_from` = deadline - grid energy / preferred power - 1 hour, before which only the sun may be planned. If
@@ -14,7 +18,7 @@ has no state of its own (a restart computes it again).
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 WEEKEND = (5, 6)                         # Saturday and Sunday (decision of 01.12.2026: fixed days)
@@ -22,11 +26,18 @@ HORIZON = timedelta(days=7)              # a deadline further away than this is 
 TOLERANCE = timedelta(hours=3)           # the plan's departure counts as the deadline this close to it (vollladen.HOLD_SLACK_H)
 RESERVE = timedelta(hours=1)             # the grid part starts this much earlier than it would need at the preferred power
 LONG_WEEKEND_DAYS = 2                    # the weekend may go on into Monday and Tuesday (holidays) while the car stays home
-MIN_GRID_KWH = 0.05                     # less grid than this: nothing to move
+MIN_GRID_KWH = 0.05                      # less grid than this: nothing to move
+MIN_BONUS_KWH = 4.0                      # the sun bonus of the full charge only with at least this much usable sun today
+MIN_SUN_KW = 1.0                         # a quarter hour with real sun (horizon.MIN_SUN_KW)
+EVENING_H = 20                           # without a departure: full by this hour of the last day (vollladen.EVENING_H)
+DONE_MARGIN = 1.0                        # full counts this many percent below the target (vollladen.DONE_MARGIN)
 
 
 def _utc(t: datetime) -> datetime:
     return t.astimezone(timezone.utc) if t.tzinfo is not None else t
+
+
+as_utc = _utc
 
 
 def _in_zone(t_utc: datetime, like: datetime) -> datetime:
@@ -76,6 +87,47 @@ def grid_from(deadline: datetime | None, grid_kwh: float | None, pref_kw: float,
         return None
     t = _utc(deadline) - timedelta(hours=float(grid_kwh) / float(pref_kw)) - RESERVE
     return now if t <= _utc(now) else _in_zone(t, deadline)
+
+
+def full_deadline(now: datetime, days, departures) -> tuple[datetime, date] | None:
+    """The deadline of the weekly full charge (G): (deadline, last day). The last day is the last ticked weekday (0=Monday) from
+    today on in this week (Monday to Sunday); the deadline is the first known departure after its 24:00 (within `HORIZON`),
+    without one the evening of the last day (`EVENING_H`, as the full charge without a departure). None when no ticked day is
+    left this week."""
+    today = now.date()
+    ticked = set(days or ())
+    ahead = [today + timedelta(days=k) for k in range(7 - today.weekday()) if (today + timedelta(days=k)).weekday() in ticked]
+    if not ahead:
+        return None
+    last = ahead[-1]
+    border = _midnight(last + timedelta(days=1), now)
+    nxt = next((d for d in sorted((d for d in departures if d is not None), key=_utc) if _utc(d) > _utc(border)), None)
+    if nxt is not None and _utc(nxt) - _utc(border) <= HORIZON:
+        return nxt, last
+    return datetime(last.year, last.month, last.day, EVENING_H, 0, tzinfo=now.tzinfo), last
+
+
+def full_trip_index(departures: list[datetime], deadline: datetime | None) -> int | None:
+    """Which of the coming departures gets the range of the full target: the first that is the deadline (within `TOLERANCE`)."""
+    if deadline is None:
+        return None
+    return next((i for i, d in enumerate(departures) if applies(d, deadline)), None)
+
+
+def bonus(*, now: datetime, deadline: datetime | None, days, sun_kw_now: float | None, usable_kwh: float, habit: bool,
+          soc: float | None, target: float) -> bool:
+    """The sun bonus of the weekly full charge (G 3 step 4): on a ticked day before the deadline the wallbox stays in its sun mode
+    in every quarter hour with real sun (`MIN_SUN_KW`), also where the plan needs none - only sun, up to the target of the full
+    charge (also above the limit for several days, decision of 01.12.2026). Only with a learned plug-in habit and when the sun
+    the car can use today from now on (`usable_kwh`, weighted with the habit and the trust in the forecast) is at least
+    `MIN_BONUS_KWH`."""
+    if deadline is None or not habit or soc is None or _utc(now) >= _utc(deadline):
+        return False
+    if now.weekday() not in set(days or ()):
+        return False
+    if sun_kw_now is None or sun_kw_now < MIN_SUN_KW or usable_kwh < MIN_BONUS_KWH:
+        return False
+    return soc < target - DONE_MARGIN
 
 
 def two_stage(first: dict[str, Any], plan_for: Callable[..., dict[str, Any]], kwh: float, *, now: datetime,

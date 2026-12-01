@@ -76,6 +76,26 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(decide(flip=None, kind="sun")[0], "sun")
 
 
+class BonusDecisionTests(unittest.TestCase):
+    """G 3 step 4: the sun bonus of the weekly full charge keeps the sun mode where the plan needs no quarter hour."""
+
+    def test_the_bonus_is_sun_in_a_gap(self):
+        self.assertEqual(decide(bonus=True), ("sun", "bonus"))
+        self.assertEqual(decide(bonus=False), ("base", "gap"))
+        self.assertEqual(decide(), ("base", "gap"))
+
+    def test_the_safety_net_and_the_grid_come_first(self):
+        self.assertEqual(decide(bonus=True, now=at(4, 0, day=16))[0], "net")       # the latest start passed
+        self.assertEqual(decide(bonus=True, mix_net=True)[0], "net")               # one way
+        self.assertEqual(decide(bonus=True, status="infeasible")[0], "net")
+        self.assertEqual(decide(bonus=True, kind="grid"), ("grid", "grid"))
+        self.assertEqual(decide(bonus=True, kind="sun"), ("sun", "sun"))
+        self.assertEqual(decide(bonus=True, trip_due=False)[0], "off")             # no trip in 24 h: Eco anyway
+
+    def test_the_bonus_also_without_a_plan_quarter(self):
+        self.assertEqual(decide(bonus=True, status="not_needed"), ("sun", "bonus"))
+
+
 class FlipTests(unittest.TestCase):
     def test_the_spring_example(self):
         # E 3: departure Fri 07:00, 29.3 kWh, 11 kW: 07:00 - 2 h 39.8 min - 20 min (the concept rounds it to 03:59)

@@ -226,6 +226,124 @@ class TwoStageTests(unittest.TestCase):
             self.assertIsNone(gf)
 
 
+WEEKEND_DAYS = frozenset({5, 6})
+
+
+class FullDeadlineTests(unittest.TestCase):
+    """G 6 test 1: the deadline of the weekly full charge is the first departure after the LAST ticked day."""
+
+    def test_saturday_and_sunday_give_monday(self):
+        self.assertEqual(sf.full_deadline(FRI, WEEKEND_DAYS, [MON7, TUE7]), (MON7, SUN.date()))
+
+    def test_a_trip_on_saturday_is_not_the_deadline(self):
+        self.assertEqual(sf.full_deadline(FRI, WEEKEND_DAYS, [at(SAT, 12), MON7])[0], MON7)
+
+    def test_one_day_is_the_special_case(self):
+        mon = at(MON7, 6) - timedelta(days=7)   # the Monday before
+        deps = [mon + timedelta(days=k, hours=1) for k in range(5)]   # Mon..Fri 07:00
+        self.assertEqual(sf.full_deadline(mon, frozenset({2}), deps), (deps[3], deps[2].date()))   # Wednesday -> Thursday 07:00
+
+    def test_holiday_monday(self):
+        self.assertEqual(sf.full_deadline(at(SUN, 10), WEEKEND_DAYS, [TUE7])[0], TUE7)
+
+    def test_without_a_departure_the_evening_of_the_last_day(self):
+        self.assertEqual(sf.full_deadline(FRI, WEEKEND_DAYS, []), (at(SUN, 20), SUN.date()))
+        self.assertEqual(sf.full_deadline(FRI, WEEKEND_DAYS, [at(SAT, 12)]), (at(SUN, 20), SUN.date()))
+
+    def test_saturday_missed_on_sunday_only_sunday_counts(self):
+        self.assertEqual(sf.full_deadline(at(SUN, 9), WEEKEND_DAYS, [MON7]), (MON7, SUN.date()))
+
+    def test_no_ticked_day_left_this_week(self):
+        tue = at(TUE7, 9)
+        self.assertIsNone(sf.full_deadline(tue, frozenset({0}), [TUE7 + timedelta(days=1)]))
+        self.assertIsNone(sf.full_deadline(FRI, frozenset(), [MON7]))
+
+    def test_the_change_of_the_clock(self):
+        vie = ZoneInfo("Europe/Vienna")
+        for sat in (datetime(2027, 3, 27, 12, 0, tzinfo=vie), datetime(2027, 10, 30, 12, 0, tzinfo=vie)):
+            mon = (sat + timedelta(days=2)).replace(hour=7)
+            dl, last = sf.full_deadline(sat, WEEKEND_DAYS, [mon])
+            self.assertEqual(dl, mon)
+            self.assertEqual(last, (sat + timedelta(days=1)).date())
+            ev, _ = sf.full_deadline(sat, WEEKEND_DAYS, [])
+            self.assertEqual((ev.day, ev.hour, ev.utcoffset()), ((sat + timedelta(days=1)).day, 20, (sat + timedelta(days=1)).utcoffset()))
+
+
+class FullTripTests(unittest.TestCase):
+    """G 6 test 2: the range of the full target only for the deadline's departure (not the first one on the chosen day)."""
+
+    def test_only_the_deadline(self):
+        deps = [at(SAT, 12), at(SUN, 14), MON7, TUE7]
+        self.assertEqual(sf.full_trip_index(deps, MON7), 2)
+        self.assertEqual(sf.full_trip_index(deps, MON7 + timedelta(hours=2)), 2)   # within the tolerance
+        self.assertIsNone(sf.full_trip_index(deps, None))
+        self.assertIsNone(sf.full_trip_index([at(SAT, 12)], MON7))
+
+
+class FullChargeNumbersTests(unittest.TestCase):
+    """G 3, the example (Sa and So ticked, target 100 %, 66 kWh, efficiency 0.9): Friday 18:00 40 %, a trip Saturday 12:00,
+    back 15:00, departure Monday 07:00. The plan to the trip has no 100 %; the plan to the deadline has it and a late grid start."""
+
+    def test_the_trip_first_then_the_deadline(self):
+        dl, _ = sf.full_deadline(FRI, WEEKEND_DAYS, [at(SAT, 12), MON7])
+        self.assertEqual(dl, MON7)
+        trip = at(SAT, 12)
+        self.assertFalse(sf.applies(trip, dl))   # the plan to the trip: its normal target (here 8 kWh), no deadline
+        first = make_plan(FRI, trip, 8.0, 11.0, 1.4, available_kw={}, pref_kw=4.0, early=True)
+        p, gf, why = sf.two_stage(first, lambda k, g=None: self.fail("no second plan"), 8.0, now=FRI, plan_departure=trip,
+                                  deadline=dl, pref_kw=4.0)
+        self.assertIs(p, first)
+        self.assertEqual(why, "other_departure")
+        # back at 15:00 with 45 %: to 100 % 40.3 kWh; sun Saturday afternoon 10 kWh, Sunday 18.3 kWh: 12 kWh from the grid
+        back = at(SAT, 15)
+        need = round(55 / 100 * 66 / 0.9, 2)
+        avail = {**sun(SAT, 10.0, kw=4.0, start_h=15), **sun(SUN, need - 10.0 - 12.0, kw=5.0, start_h=10)}
+        pf = plan_for(back, MON7, avail)
+        first = pf(need)
+        self.assertAlmostEqual(first["grid_kwh"], 12.0, delta=0.05)
+        p, gf, why = sf.two_stage(first, pf, need, now=back, plan_departure=MON7, deadline=dl, pref_kw=4.0)
+        self.assertEqual((gf.weekday(), gf.hour, gf.minute), (0, 3, 0))   # Mo 07:00 - 12/4 h - 1 h = 03:00
+        self.assertEqual(p["status"], "planned")
+        self.assertTrue(all(q >= gf for q, k in p["quarter_kinds"].items() if k == "grid"))
+        self.assertAlmostEqual(p["available_kwh"], need - 12.0, delta=0.05)
+
+
+class BonusTests(unittest.TestCase):
+    """G 6 test 5: the sun bonus (only sun, on a ticked day before the deadline, with a learned habit and enough usable sun)."""
+
+    def ok(self, **kw):
+        args = dict(now=at(SAT, 11), deadline=MON7, days=WEEKEND_DAYS, sun_kw_now=3.0, usable_kwh=5.0, habit=True, soc=60.0,
+                    target=100.0)
+        args.update(kw)
+        return sf.bonus(**args)
+
+    def test_on(self):
+        self.assertTrue(self.ok())
+
+    def test_too_little_usable_sun(self):
+        self.assertFalse(self.ok(usable_kwh=sf.MIN_BONUS_KWH - 0.1))
+        self.assertTrue(self.ok(usable_kwh=sf.MIN_BONUS_KWH))
+
+    def test_no_habit_no_bonus(self):
+        self.assertFalse(self.ok(habit=False))
+
+    def test_weak_sun_now(self):
+        self.assertFalse(self.ok(sun_kw_now=0.9))
+
+    def test_not_a_ticked_day_or_past_the_deadline_or_no_deadline(self):
+        self.assertFalse(self.ok(now=FRI.replace(hour=12)))
+        self.assertFalse(self.ok(now=MON7 + timedelta(hours=1)))
+        self.assertFalse(self.ok(deadline=None))
+
+    def test_full_already(self):
+        self.assertFalse(self.ok(soc=99.2))
+        self.assertTrue(self.ok(soc=98.5))
+
+    def test_above_the_limit_for_several_days(self):
+        # decision 6 of 01.12.2026: the sun-only part may go above the limit for several days (here 80 %), up to the target
+        self.assertTrue(self.ok(soc=85.0))
+
+
 class AttributeTests(unittest.TestCase):
     """The attribute `deadline` of the plan sensor: named in both languages, kept out of the recorder."""
 
@@ -234,6 +352,7 @@ class AttributeTests(unittest.TestCase):
     def test_named_and_not_recorded(self):
         import json
 
+        sys.path.append(str(Path(__file__).resolve().parent))
         from test_unrecorded import unrecorded
         self.assertIn("deadline", unrecorded("sensor.py", "ChargePlanSensor"))
         self.assertIn('"deadline": p.get("deadline")', (self.ROOT / "sensor.py").read_text(encoding="utf-8"))
