@@ -713,7 +713,7 @@ MESSAGE_COLOURS = {"safety": RED, "warn": ORANGE, "remind": SUN, "ahead": BLUE, 
 MESSAGES_SHOWN = 10
 MSG_W = ui.BREITE                                              # as wide as every graphic of the dashboard: the same scale on a phone
 MSG_X_TIME, MSG_X_MARK, MSG_X_TEXT = 4, 84, 106                # time (left edge), centre of the marker, start of the text
-MSG_SIZE, MSG_LINE, MSG_CHARS, MSG_LINES = ui.S_TEXT + 1, 20, 37, 3   # text 15 like the titles of the timeline; line height; characters per line; lines before it is cut
+MSG_SIZE, MSG_LINE, MSG_CHARS, MSG_LINES = ui.S_TEXT + 1, 20, 37, 5   # text 15 like the titles of the timeline; line height; characters per line; lines before it is cut
 _SYMBOL_INK = "#0f172a"                                        # dark strokes on every dot colour (contrast above 4.5 on all eight)
 # the symbols, drawn around (0, 0) inside a dot of radius 12; paths only, no emoji or font
 _SYMBOLS = {

@@ -122,7 +122,7 @@ class ChartTests(unittest.TestCase):
         self.assertLess(svg.index("Meldung 0"), svg.index("Meldung 1<"))   # the order of the list: newest first
         self.assertEqual(len(alt.split("; ")), 10)
 
-    def test_text_wraps_on_up_to_three_lines_and_is_cut_after_that(self):
+    def test_text_wraps_on_up_to_five_lines_and_is_cut_after_that(self):
         medium = "Wort " * 17                        # 84 characters: three lines of 37, nothing cut
         svg, _ = charts.chart_messages([entry(5, medium, "ahead")], "de", NOW)
         self.assertEqual(count(svg, "tx"), 3)
@@ -130,7 +130,7 @@ class ChartTests(unittest.TestCase):
         long = "Wort " * 80
         svg, alt = charts.chart_messages([entry(5, long, "ahead")], "de", NOW)
         self.assertIn("…", svg)
-        self.assertEqual(count(svg, "tx"), 3)
+        self.assertEqual(count(svg, "tx"), 5)   # up to five lines (a long safety message must not be cut at the important part)
         for line in re.findall(r"class='tx'[^>]*>([^<]*)<", svg):
             self.assertLessEqual(len(line), 37)
         self.assertIn(long.strip()[:200], alt)           # the alternative keeps the whole text
