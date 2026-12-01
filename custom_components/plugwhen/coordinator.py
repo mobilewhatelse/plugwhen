@@ -1933,6 +1933,54 @@ class Plugwhen:
             return False
         return bool(caps.get("current")) and caps.get("current_min") is not None and caps.get("current_max") is not None
 
+    def _charge_kw(self, v: Vehicle, caps: dict[str, Any] | None, now: datetime) -> float:
+        """The power the latest start and the safety check count with (review 01.12.2026, fund 1): the car's power, less when the
+        current on the wallbox is clearly below its maximum and not Plugwhen's own value of a running window (left lower by the
+        guard, by hand, or a give-back that still waits). Only in the mode direct; anything unknown: the car's power."""
+        full = float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))
+        if v.mode != "direct":
+            return full
+        try:
+            caps = caps if caps is not None else self.wallbox_control(v)
+            eid = caps.get("current")
+            if not eid or caps.get("current_ambiguous") or caps.get("current_max") is None:
+                return full
+            rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
+            if isinstance(rec, dict) and rec.get("set") is not None and not rec.get("pending"):
+                return full   # Plugwhen's own value: given back before next trip and at the window's end
+            st = self.hass.states.get(eid)
+            if st is None or st.state in _BAD:
+                return full
+            return la.capped_kw(full, st.state, caps["current_max"], self._amps_phases(v, caps, now))
+        except Exception:  # noqa: BLE001 - only makes the latest start earlier
+            return full
+
+    def _min_current_on(self, v: Vehicle, caps: dict[str, Any]) -> bool:
+        """Review 01.12.2026, fund 2: is the minimum current really on the wallbox ("sun plus minimum current")? Plugwhen wrote it
+        itself (the state may follow a moment later, a command that never shows up counts as from outside), or the wallbox shows
+        the minimum or less. Otherwise (below the maximum nothing is written, "below_max") the grid mode would charge with that
+        current from the grid."""
+        low = caps.get("current_min")
+        if low is None:
+            return False
+        rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
+        if isinstance(rec, dict) and not rec.get("foreign") and not rec.get("pending") and la.same(rec.get("set"), low):
+            return True
+        st = self.hass.states.get(caps.get("current") or "")
+        cur = la.amps_of(st.state) if st is not None and st.state not in _BAD else None
+        return cur is not None and float(cur) <= float(low) + 1e-6
+
+    def _sun_min_pick(self, v: Vehicle, caps: dict[str, Any], sun_min: bool, with_min: Any, plain: Any) -> Any:
+        """The setting for "sun plus minimum current" once the current was written (`_amps_around` writes it first): `with_min`
+        while the minimum is on the wallbox, else `plain` (the sun mode, stop or off - as "only sun")."""
+        if not sun_min:
+            return plain
+        if self._min_current_on(v, caps):
+            return with_min
+        if v.mix:
+            v.mix.pop("sun_min", None)
+        return plain
+
     def _amps_mode_ok(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any]) -> bool:
         """H for a wallbox with a mode select: allowed, and the mode is not held by the user (Plugwhen switches it itself)."""
         held = caps.get("mode") if caps.get("variant") in ("trip", "mode") else caps.get("switch")   # the switch too (L6)
@@ -2072,6 +2120,7 @@ class Plugwhen:
                         v.mix = {"state": "off"}
                     # L11 (J): "sun plus minimum current" - a sun quarter hour in Default with the minimum current instead of Eco
                     sun_min = mixing and bool(caps.get("mode_grid")) and self._sun_min(v, caps, mine_trip, (v.mix or {}).get("state"))
+                    plain = wanted
                     if sun_min:
                         wanted = caps["mode_grid"]
                         v.mix = {**(v.mix or {}), "sun_min": True}
@@ -2079,9 +2128,10 @@ class Plugwhen:
                     # (next trip plans its start with it)
                     amps_on = sun_min or (mixing and wanted == caps.get("mode_grid") and (v.mix or {}).get("state") == "grid"
                                           and self._amps_mode_ok(v, caps, mine_trip))
-                    r = await self._amps_around(v, caps, now, amps_on, lambda: self._own(v, caps["mode"], wanted, now), done,
-                                                reachable=self._reachable(caps.get("mode")),
-                                                amps=caps.get("current_min") if sun_min else None)
+                    r = await self._amps_around(
+                        v, caps, now, amps_on,
+                        lambda: self._own(v, caps["mode"], self._sun_min_pick(v, caps, sun_min, wanted, plain), now), done,
+                        reachable=self._reachable(caps.get("mode")), amps=caps.get("current_min") if sun_min else None)
                     if r and mixing:
                         self._kernel_switched(v, mine_trip, now)
                 elif variant in ("mode", "buttons", "switch"):
@@ -2097,7 +2147,7 @@ class Plugwhen:
                         mb.clear(mine_trip)
                         grid = quarter_kind(v.charge_plan, now) == "grid"
                         state = "grid" if grid else "base"
-                    target = mb.exec_target(variant, state, caps)
+                    target = plain = mb.exec_target(variant, state, caps)
                     # L11 (J): "sun plus minimum current" - the grid mode, start or on with the minimum current in a sun
                     # quarter hour (mode) or between the windows (start/stop, switch: no sun mode of their own)
                     sun_min = kernel and mb.kernel_due(want, by, now, v.charge_plan) and self._sun_min(v, caps, mine_trip, state)
@@ -2105,17 +2155,20 @@ class Plugwhen:
                         target = mb.exec_target(variant, "grid", caps)
                         v.mix = {**(v.mix or {}), "sun_min": True}
                     low = caps.get("current_min") if sun_min else None
+
+                    def pick() -> Any:   # review fund 2: the grid mode only while the minimum is really on the wallbox
+                        return self._sun_min_pick(v, caps, sun_min, target, plain)
                     if variant == "mode":
                         r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
-                                                    lambda: self._own(v, caps["mode"], target, now), done,
+                                                    lambda: self._own(v, caps["mode"], pick(), now), done,
                                                     reachable=self._reachable(caps.get("mode")), amps=low)
                     elif variant == "switch":   # L5/L6: on in grid and the safety net, else off; the current as for start/stop
                         r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
-                                                    lambda: self._own(v, caps["switch"], "on" if target else "off", now), done,
+                                                    lambda: self._own(v, caps["switch"], "on" if pick() else "off", now), done,
                                                     reachable=self._reachable(caps.get("switch")), amps=low)
                     else:
                         r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_allowed(v, caps)),
-                                                    lambda: self._buttons(v, caps, mine_trip, now, bool(target)), done, amps=low)
+                                                    lambda: self._buttons(v, caps, mine_trip, now, bool(pick())), done, amps=low)
                     if r and kernel:
                         self._kernel_switched(v, mine_trip, now)
                 # evcc's loadpoint is left alone: "off" in evcc means charging blocked, not "evcc keeps out". For 'direct' evcc must
@@ -2222,7 +2275,7 @@ class Plugwhen:
         alarm = sicherheit.check(
             now, v.promise, v.need.target_soc if v.need else None, v.soc, plugged=v.plugged, charging=v.charging,
             stalled_min=stalled, capacity_kwh=float(v.cfg.get(V_CAPACITY) or 60.0),
-            efficiency=self.efficiency_of(v), max_kw=float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
+            efficiency=self.efficiency_of(v), max_kw=self._charge_kw(v, None, now),   # review fund 1: the current that is set
             can_speed_up=self._speed_up_possible(v),
             trip=self._wallbox_decides_now(v), net_at=net_at, net_kwh=net_kwh)
         if alarm is None:

@@ -31,6 +31,7 @@ FULL_MARGIN_A = 1                   # this close to the maximum counts as the ma
 MIN_GAP = timedelta(minutes=5)      # one run between two writes
 GRACE = timedelta(seconds=120)      # a written value may take this long to show up (as OWN_GRACE_S of the coordinator)
 KEY = "amps"
+PENDING_MAX = timedelta(hours=6)    # a give-back waits this long for the guard to let go (review 01.12.2026, fund 1)
 
 _AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A?\s*$", re.IGNORECASE)
 
@@ -79,6 +80,15 @@ def amps_for(p_kw: float | None, n: int, current_min: float | None, current_max:
     return _int(a)
 
 
+def capped_kw(max_kw: float, current: Any, current_max: Any, phases: int) -> float:
+    """The power the wallbox can charge with at the current that is set now: the car's power `max_kw`, or less when the current
+    is clearly below the wallbox's maximum (e.g. left lower by the guard or by hand; review 01.12.2026, fund 1). Unknown: `max_kw`."""
+    cur, top = amps_of(current), amps_of(current_max)
+    if cur is None or top is None or float(cur) >= float(top) - FULL_MARGIN_A:
+        return float(max_kw)
+    return min(float(max_kw), round(float(cur) * VOLT * max(1, int(phases)) / 1000.0, 2))
+
+
 def hold_rule(a: Any, current: Any, written: Any, orig: Any = None) -> Any:
     """What to write for the wanted current `a` (H 3 step 6 a), None = nothing. Below what Plugwhen wrote: someone lowered it,
     nothing. The same as written: `a` (its own value may go up again, never above the original). Above: only lower. Nothing
@@ -120,7 +130,24 @@ def decide(rec: dict[str, Any], *, active: bool, a: Any, current: Any, current_m
         orig = rec.get("orig")
         if same(cur, written) and orig is not None and not same(orig, cur):
             return "restore", _int(float(amps_of(orig)))
-        return "drop", None          # changed from outside (it stays as it is), or the original already
+        if amps_of(written) is not None and cur < float(amps_of(written)) - 1e-6 and (orig is None or not same(orig, cur)):
+            # review 01.12.2026, fund 1: lower than Plugwhen's value - the guard still throttles and took Plugwhen's value as its
+            # original; it gives back to that value, then Plugwhen gives back its own original (at most PENDING_MAX later)
+            since = _parse(rec.get("pending"))
+            if since is None:
+                rec["pending"] = now.isoformat()
+            elif now - since >= PENDING_MAX:
+                return "drop", None
+            return None, "restore_pending"
+        return "drop", None          # raised from outside (it stays as it is), or the original already
+    if rec.get("pending") and written is not None:
+        if cur > float(amps_of(written)) + 1e-6:
+            return "drop", None      # raised from outside meanwhile: it stays as it is
+        if cur < float(amps_of(written)) - 1e-6:
+            return None, "foreign"   # still the guard's: hands off, the give-back stays pending
+        for k in ("pending", "foreign"):
+            rec.pop(k, None)         # the guard gave back to Plugwhen's value: its own again, a new window
+        rec["seen"] = True
     if window_until is not None:
         held = _parse(rec.get("until"))
         if held is None or window_until > held:

@@ -174,11 +174,55 @@ class GuardTests(unittest.TestCase):
         seq = drive(p, v, at(12), at(13, 30), each=guard, keys=(AMPS,))
         self.assertEqual(amps(seq), [("12:00", 10), ("13:00", 16)])       # nothing in between, back only while it is 10 again
 
-    def test_still_lowered_at_the_end_stays(self):
+    def test_still_lowered_at_the_end_is_given_back_after_the_guard(self):
+        # review 01.12.2026, fund 1: the guard lowers to 8 A at 12:50 and takes Plugwhen's 10 A as its original. Before, the memory
+        # was dropped at 13:00 and the guard's give-back left 10 A for good (6.9 kW in every mode, the latest start with 11 kW)
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
-        seq = drive(p, v, at(12), at(13, 30), each=lambda t: p.states.update({AMPS: "8"}) if t == at(12, 50) else None)
-        self.assertEqual(amps(seq), [("12:00", 10)])                     # H 4 case 8: the guard gives back to 10 itself
+
+        def guard(t):
+            if t == at(12, 50):
+                p.states[AMPS] = "8"
+            if t == at(13, 20):
+                p.states[AMPS] = "10"                                    # the guard gives back to its original (Plugwhen's 10)
+        seq = drive(p, v, at(12), at(14), each=guard)
+        self.assertEqual(amps(seq), [("12:00", 10), ("13:20", 16)])
         self.assertNotIn("amps", p._direct["sub"])
+
+    def test_raised_by_hand_while_the_give_back_waits(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        seq = drive(p, v, at(12), at(14), each=lambda t: p.states.update({AMPS: {at(12, 50): "8", at(13, 20): "13"}[t]})
+                    if t in (at(12, 50), at(13, 20)) else None)
+        self.assertEqual(amps(seq), [("12:00", 10)])                     # 13 A by hand: theirs, nothing given back
+        self.assertNotIn("amps", p._direct["sub"])
+
+    def test_a_lower_current_moves_the_latest_start(self):
+        # fund 1, second part: 10 A left on the wallbox (not Plugwhen's): 6.9 kW, not 11 kW. 29.3 kWh: 4.25 h + 20 min before 07:00
+        p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, plan=spring())
+        run(p._direct_step(v, at(1, 0, FRI)))
+        flip = datetime.fromisoformat(v.mix["flip_at"])
+        self.assertTrue(at(2, 24, FRI) <= flip <= at(2, 26, FRI), flip)
+        q, w = plug({**trip_states(), AMPS: "16"}, CAPS_TRIP, plan=spring())
+        run(q._direct_step(w, at(1, 0, FRI)))
+        self.assertEqual(datetime.fromisoformat(w.mix["flip_at"]).strftime("%H:%M"), "04:00")   # the full current as before
+
+    def test_the_safety_check_with_the_lower_current(self):
+        from custom_components.plugwhen import sicherheit
+
+        seen = {}
+        saved = sicherheit.check
+        sicherheit.check = lambda *a, **kw: seen.update(kw) or None
+        try:
+            p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, plan=spring())
+            p.can_charge_now = lambda v: True
+            p._speed_up_possible = lambda v: True
+            v.promise = SimpleNamespace(departure=DEP, target=80.0)
+            run(p._safety_step(v, at(4, 0, FRI)))
+            self.assertAlmostEqual(seen["max_kw"], 6.9)
+            p.states[AMPS] = "16"
+            run(p._safety_step(v, at(4, 5, FRI)))
+            self.assertEqual(seen["max_kw"], 11.0)
+        finally:
+            sicherheit.check = saved
 
     def test_raised_from_outside_keeps_hands_off(self):
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, plan=grid_plan({at(12, 30): 4.0}))
@@ -397,6 +441,32 @@ class SunMinTests(unittest.TestCase):
             v.sun_kw_now = 3.0 if t < at(10, 30) else 0.5
         seq = drive(p, v, at(9, 45), at(10, 40), each=cloud)
         self.assertEqual(seq, [("09:45", AMPS, 6), ("09:45", START, None), ("10:30", STOP, None), ("10:30", AMPS, 16)])
+
+    def test_a_current_that_cannot_be_lowered_stays_in_the_sun_mode(self):
+        # review 01.12.2026, fund 2: the wallbox stands at 13 A (by hand, or left by the guard). Below the maximum Plugwhen writes
+        # nothing ("below_max"), so the minimum is not on the wallbox. Before, Default with 13 A (~9 kW, ~7.5 kW from the grid)
+        p, v = self.sunny({MODE: "Eco", AMPS: "13"}, CAPS_MODE)
+        self.assertEqual(drive(p, v, at(9, 45), at(11, 30)), [])
+        self.assertNotEqual(v.mix.get("sun_min"), True)
+        p, v = self.sunny({**trip_states(), AMPS: "13"}, CAPS_TRIP, plan=spring())
+        self.assertEqual(drive(p, v, at(9), at(11), keys=(AMPS, MODE)), [("09:00", MODE, "NextTrip"), ("10:15", MODE, "Eco")])
+        p, v = self.sunny({START: "unknown", STOP: "unknown", AMPS: "13"}, CAPS_BUTTONS)
+        self.assertEqual(drive(p, v, at(9, 45), at(10, 30)), [])
+
+    def test_the_minimum_counts_once_it_is_written(self):
+        p, v = self.sunny({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        saved = p._set_entity
+
+        async def slow(eid, value):                                    # the command goes out, the state follows later
+            p.written.append((eid, value))
+            if eid != AMPS and value is not None:
+                p.states[eid] = str(value)
+        p._set_entity = slow
+        seq = drive(p, v, at(10), at(10, 5))
+        self.assertEqual(seq, [("10:00", AMPS, 6), ("10:00", MODE, "Default")])   # written by Plugwhen itself: trusted
+        p._set_entity = saved
+        seq = drive(p, v, at(10, 5), at(10, 10))                       # never shown (GRACE): someone else's - back to Eco
+        self.assertEqual(seq, [("10:05", MODE, "Eco")])
 
     def test_without_a_current_setting_nothing(self):
         p, v = self.sunny({START: "unknown", STOP: "unknown"}, CAPS_BUTTONS, current={})

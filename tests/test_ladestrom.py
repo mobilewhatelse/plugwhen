@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from ladestrom import (GRACE, MIN_GAP, amps_for, amps_of, decide, hold_rule, option_for, phases_guess,  # noqa: E402
-                       view)
+from ladestrom import (GRACE, MIN_GAP, PENDING_MAX, amps_for, amps_of, capped_kw, decide, hold_rule, option_for,  # noqa: E402
+                       phases_guess, view)
 
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2026, 12, 3, 2, 15, tzinfo=TZ)
@@ -141,9 +141,45 @@ class DecideTests(unittest.TestCase):
     def test_given_back_only_while_it_is_its_own_value(self):
         rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
         self.assertEqual(self.step(dict(rec), active=False, current=10), ("restore", 16))
-        self.assertEqual(self.step(dict(rec), active=False, current=8), ("drop", None))      # the guard lowered: it stays
+        self.assertEqual(self.step(dict(rec), active=False, current=8), (None, "restore_pending"))   # the guard lowered: later
+        self.assertEqual(self.step(dict(rec), active=False, current=13), ("drop", None))     # raised from outside: it stays
         self.assertEqual(self.step(dict(rec, foreign=True), active=False, current=10), ("restore", 16))
         self.assertEqual(self.step({}, active=False, current=10), (None, "nothing"))           # nothing of Plugwhen's: never guessed
+
+    def test_still_lowered_at_the_end_is_given_back_once_the_guard_lets_go(self):
+        # review 01.12.2026, fund 1: the guard lowers 10 -> 7 and takes Plugwhen's 10 as its original. At the window's end the
+        # value is 7: before, the memory was dropped and the 10 stayed for good (6.9 kW instead of 11 kW, 5.9 kWh missing)
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "foreign": True}
+        self.assertEqual(self.step(rec, active=False, current=7, now=END), (None, "restore_pending"))
+        self.assertEqual(rec["pending"], END.isoformat())
+        self.assertEqual(self.step(rec, active=False, current=8, now=END + timedelta(minutes=10)), (None, "restore_pending"))
+        self.assertEqual(rec["pending"], END.isoformat())                 # the time it began, not moved
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=15)), ("restore", 16))
+
+    def test_a_pending_give_back_ends(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "pending": END.isoformat()}
+        self.assertEqual(self.step(dict(rec), active=False, current=13), ("drop", None))       # someone raised it: theirs
+        self.assertEqual(self.step(dict(rec), active=False, current=7, now=END + PENDING_MAX), ("drop", None))   # not forever
+        self.assertEqual(self.step(dict(rec), active=False, current=None), (None, "unreachable"))
+
+    def test_a_pending_give_back_in_the_next_window(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "foreign": True, "pending": END.isoformat()}
+        later = END + timedelta(hours=1)
+        self.assertEqual(self.step(dict(rec), a=6, current=7, now=later), (None, "foreign"))     # still the guard's
+        work = dict(rec)
+        self.assertEqual(self.step(work, a=6, current=10, now=later), ("set", 6))                # Plugwhen's value again
+        self.assertNotIn("pending", work)
+        self.assertFalse(work.get("foreign"))
+        self.assertEqual(self.step(dict(rec), a=6, current=13, now=later), ("drop", None))
+
+    def test_the_power_at_a_lower_current(self):
+        # fund 1, second part: the latest start and the safety check with the current that is really set
+        self.assertAlmostEqual(capped_kw(11.0, 10, 16, 3), 6.9)
+        self.assertEqual(capped_kw(11.0, 16, 16, 3), 11.0)
+        self.assertEqual(capped_kw(11.0, 15, 16, 3), 11.0)                # close to the maximum counts as full
+        self.assertEqual(capped_kw(11.0, None, 16, 3), 11.0)
+        self.assertEqual(capped_kw(11.0, 10, None, 3), 11.0)
+        self.assertAlmostEqual(capped_kw(3.7, 10, 16, 1), 2.3)
 
     def test_a_wallbox_that_is_not_reachable(self):
         rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
