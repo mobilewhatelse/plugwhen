@@ -55,6 +55,20 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    der kommt, während das Auto angesteckt ist, wird immer genutzt, mit oder ohne Plan: Der Sonnenmodus der Wallbox bleibt zuständig,
    Plugwhen begrenzt ihn nie. Passt die Ladung für mehrere Tage nicht mehr vor die Abfahrt, wird sie auf das gekürzt, was passt; die
    nächste Fahrt geht immer vor.
+   **Sonne zählt nur, wenn das Auto sie nutzen kann (0.11.0):** nur solange das Auto zu Hause steht (nicht auf einer Fahrt) und zu
+   diesem Wochentag und dieser Stunde üblicherweise angesteckt ist. Bis etwa zwei Wochen Steckzeiten mitgeschrieben sind (14 Tage),
+   zählt gar keine Sonne: Geplant wird, als gäbe es keine (Attribut `sun_basis` der Vorschau: `none`; mit gelernter Gewohnheit
+   `plug_times`). Sonne, die trotzdem kommt, nutzt der Sonnenmodus der Wallbox weiterhin.
+   **Nur eine Fahrt vor dem Auto (0.11.0):** Steht *Für so viele Tage auf einmal laden* über 1 und liegt in diesen Tagen nur eine Fahrt,
+   füllt eine Ladung, die ohnehin beginnt (Akku unter dem Bedarf dieser Fahrt), jetzt bis zur *Grenze für mehrere Tage* auf, abzüglich
+   der Sonne, die das Auto bis zu dieser Abfahrt nutzen kann (wie oben). Die nächste Fahrt bleibt Pflicht; ohne Fahrt wird nichts
+   aufgefüllt; das Auffüllen endet kurz vor der Grenze oder beim Abstecken, wie bei mehreren Fahrten. Keine neue Einstellung.
+   **Sonnenladeplan (0.11.0):** Die Ansicht *Woche* zeigt eine Grafik für die nächsten 3 bis 7 Tage (so viele wie *Tage auf einmal*,
+   mindestens 3): je Tag die nutzbare Sonne (eingeplant und ungenutzt), den Rest aus dem Netz und den Akkustand zur Abfahrt; ein
+   oranges „!“ markiert einen Tag mit viel Sonne, die das Auto nicht erreicht, darunter der Grund (Auto meist weg, zu Hause aber dann
+   meist nicht angesteckt, oder noch keine Ansteckzeiten gelernt). Nur Anzeige, keine Meldung, keine Tabelle; ohne Solarprognose gibt
+   es keine Karte. Der Ladeplan-Sensor trägt ihn als `sun_plan`, `sun_plan_chart` und `sun_plan_alt` (nicht im Recorder). Dashboard
+   neu erstellen.
 2. **Zuerst die Sonne:** Solange das Auto zu Hause steht, wird zuerst der erwartete Sonnenüberschuss genutzt. Er kommt aus der **Solarprognose des
    Energie-Dashboards** (jede dort eingerichtete: Forecast.Solar, Solcast, Open-Meteo …) minus einem Abzug für Haus und Hausakku (Standard 0,5 kW).
    Die Last-Prognose des Wächters wird dafür bewusst nicht abgezogen: Sie ist Netzbezug, tagsüber steckt die Sonne schon darin.

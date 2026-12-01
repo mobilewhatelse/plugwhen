@@ -50,6 +50,19 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    what can be planned is counted. The next trip is always charged in time. Solar power that comes while the car is plugged in is
    always used, with or without a plan: the wallbox's sun mode stays in charge, Plugwhen never limits it. If the charge for
    several days no longer fits before the departure it is cut to what fits; the next trip always comes first.
+   **The sun counts only when the car can use it (0.11.0):** only while the car is at home (not on a trip) and usually plugged in
+   at that weekday and hour. Until about two weeks of plug-in times are recorded (14 days) no sun is counted at all: the plan is
+   made as if there were none (attribute `sun_basis` of the look-ahead: `none`; with a learned habit `plug_times`). Sun that comes
+   anyway is still used by the wallbox's sun mode.
+   **One trip ahead (0.11.0):** with *Charge for this many days at once* above 1 and only one trip in those days, a charge that
+   starts anyway (the battery below what that trip needs) now fills up to the *limit for several days*, less the sun the car can
+   use until that departure (as above). The next trip stays a must; without any trip nothing is filled; the fill ends near the
+   limit or when the car is unplugged, as with several trips. No new setting.
+   **Sun charging plan (0.11.0):** the view *Week* shows a graphic for the next 3 to 7 days (as many as *days at once*, at least 3):
+   per day the usable sun (planned and not used), the rest from the grid and the state of charge at the departure; an orange "!"
+   marks a day with much sun that does not reach the car, with the reason below (car mostly away, at home but usually not plugged
+   in, or no plug-in times learned yet). Only shown, no message, no table; without a solar forecast there is no card. The plan
+   sensor carries it as `sun_plan`, `sun_plan_chart` and `sun_plan_alt` (not in the recorder). Create the dashboard again.
 2. **Sun first:** while the car is at home, the expected solar surplus is used first. It comes from the **solar forecast of the
    Energy dashboard** (any forecast set up there: Forecast.Solar, Solcast, Open-Meteo ...) minus a deduction for the house and a
    home battery (default 0.5 kW). An *availability* sensor (for example an energy community or a tariff signal, attributes
