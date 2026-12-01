@@ -61,8 +61,9 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    the grid on a day the car is away by day; sun that comes anyway is still used by the wallbox's sun mode. A failure in the habit
    never stops the plan (then as without a habit). A wallbox with start/stop only plans grid only, as before.
    **One trip ahead (0.11.0):** with *Charge for this many days at once* above 1 and only one trip in those days, a charge that
-   starts anyway (the battery below what that trip needs) now fills up to the *limit for several days*, less the sun the car can
-   use until that departure (as above). The next trip stays a must; without any trip nothing is filled; the fill ends near the
+   starts anyway (the battery below what that trip needs) now fills up to the *limit for several days*. The sun until that
+   departure is no longer taken off: the plan to that departure charges it first anyway (before, it counted twice and the car came
+   short by about the sun). The next trip stays a must; without any trip nothing is filled; the fill ends near the
    limit or when the car is unplugged, as with several trips. No new setting.
    **Sun charging plan (0.11.0):** the view *Week* shows a graphic for the next 3 to 7 days (as many as *days at once*, at least 3):
    per day the usable sun (planned and not used), the rest from the grid and the state of charge at the departure; an orange "!"
@@ -127,7 +128,10 @@ mode *Direct* the wallbox then charges in its grid mode with its minimum current
 (good for cars that break off a charge at every pause; under a cloud it takes grid power): at a next-trip or mode-change wallbox in
 the planned sun quarter hours (Default instead of Eco), at *Start/stop only* and a switch (no solar mode of their own) with sun
 between the windows while something is to be charged. Not where the forecast now is below 1 kW, not when you hold the wallbox's mode
-yourself, not at a wallbox two cars use. The switch *Charging current to plan* is not needed for it; the current goes back afterwards.
+yourself, not at a wallbox two cars use. The switch *Charging current to plan* is not needed for it (the choice is the consent:
+Plugwhen sets the current also with that switch off); the current goes back afterwards. Plugwhen switches to the grid mode (or start,
+on) only when the minimum current is really on the wallbox; with another value below the maximum there (by hand or by the guard)
+Plugwhen writes nothing and stays in the solar mode as with *Only sun* - otherwise the wallbox would charge from the grid with it.
 With evcc Plugwhen only gives a hint in *Plan for evcc* (set the loadpoint to Min+PV, or back to PV); it never changes the loadpoint.
 
 **Costs in € (from 0.11.0).** In the connections (*Configure*) you can enter *Energy price per kWh* and *Feed-in tariff per kWh*.
@@ -148,7 +152,10 @@ the wallbox plans its start with the full current. The current is planned kW · 
 end the mode or stop first, then the current back. The guard keeps the last word: Plugwhen does not start when the current is below
 the maximum already (the guard holds it), never raises what someone else lowered, and after a change from outside keeps its hands
 off until the window ends. It gives back only its own value (at the end, with a pause, *Learn*, *Off*, *Via evcc*, unplugging and
-*Charge now*, which first gives the full current back); a value the guard lowered stays and the guard gives it back itself. *Ready to
+*Charge now*, which first gives the full current back). If the current is still lower then because the guard throttles, Plugwhen
+waits (up to 6 hours): the guard gives back to Plugwhen's value, which it took as its original, and then Plugwhen restores its own
+original. If someone raises the current meanwhile, their value stays. A current clearly below the maximum that is not Plugwhen's
+running value makes the latest start and the safety check count with its power instead of the full charging power. *Ready to
 switch?* shows what Plugwhen found and whether it sets it; with several current settings and no linked guard it sets none. The
 attribute `current` of the charge plan shows the entity, the value written, the original and the window's end. Not yet checked at a
 real wallbox: whether the phases switch automatically at low currents (the power is then lower than planned; the next run plans the
@@ -452,8 +459,11 @@ what it can do (the card *Ready to switch?* shows it):
   waits at least 10 minutes after the last one (from grid back to solar 30 minutes), a running grid window ends at its end or as soon
   as the energy planned for it is in (wallbox counter, else the state of charge), and right after every quarter-hour border
   Plugwhen runs once more. From the latest start (the energy at the full power of the wallbox before the real departure, less 20
-  minutes) or when the plan cannot make it any more, the wallbox charges from the grid (grid mode, or start) until the target or the
-  departure, and does not go back to the solar mode in between (safety net). Unlike next trip this safety net needs Home Assistant
+  minutes) or when the plan cannot make it any more, the wallbox charges from the grid (grid mode, or start) and does not go back to
+  the solar mode in between (safety net). It is computed for the energy of the next departure, not the whole wish of charging for
+  several days, and with the start lead when the guard will throttle (as for next trip). Once that energy is in (the need, else the
+  wallbox counter) the safety net ends and the plan's windows count again. Without a state of charge (unknown or stale) there is no
+  safety net, as in 0.10.2. Unlike next trip this safety net needs Home Assistant
   running: without a departure mode in the wallbox nothing keeps going on its own. Only at a wallbox one car uses; two cars at one
   wallbox switch by the quarter hour as before.
 
@@ -522,7 +532,9 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    the latest start on: 20 minutes before the time the energy needs at full power before the departure the wallbox was given (with the
    start lead), or before the start the wallbox is expected at by itself (learned), whichever is earlier. Time and energy are written at
    once as before (2.), so the safety net is ready. Once the next-trip mode was switched on for a departure (the latest start, a plan that
-   cannot make it, or the wallbox charges in next trip by itself), it stays until that departure or the unplugging; once the departure has
+   cannot make it, or the wallbox charges in next trip by itself), it stays until that departure or the unplugging. A charge with
+   the sun's surplus in Plugwhen's base setting (a gap between sun windows) does not count: the mixed mode goes on and the start lead
+   keeps being updated (unless the latest start is less than an hour away); once the departure has
    passed and the car is still plugged in, Plugwhen plans quarter hour by quarter hour again. A change between solar,
    grid and base waits 10 minutes after Plugwhen's last switch (clouds; from grid back to solar 30 minutes), and a running window ends
    at its end, but a grid quarter hour ends a sun window at once, and a grid window ends as soon as the energy planned for it is in
@@ -545,7 +557,9 @@ link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the ca
 switches nothing and gives back what it set itself; with evcc set up it also gives back its plan and loadpoint mode, and evcc charges by
 its own settings. The mode stays, the plan is only shown, reminders rest. At the end Plugwhen goes on as before by itself; *off* ends it
 earlier. With the quarter-hour peak guard installed and *Link pause with Guard* on, the guard pauses at the same time (and the other way
-round).
+round). If the pause reaches over the latest start of a departure that still needs energy, you get one message with the departure and
+the missing energy (also for a pause taken over from the guard): during the pause Plugwhen also gives next trip back and checks
+nothing, so end it earlier if the car is to be charged by then.
 
 **What does Charge now do?** The button per car charges at once at full power up to the target (at least the everyday limit, or the
 plan's higher target) or until the car is unplugged, then Plugwhen goes back to the plan. It works in the modes *Direct* and *Via evcc*;

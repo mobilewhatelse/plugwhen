@@ -67,8 +67,9 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    Wallbox weiterhin. Ein Fehler bei der Gewohnheit stoppt den Plan nie (dann wie ohne Gewohnheit). Eine Wallbox nur mit Start/Stopp plant
    wie bisher nur Netz.
    **Nur eine Fahrt vor dem Auto (0.11.0):** Steht *Für so viele Tage auf einmal laden* über 1 und liegt in diesen Tagen nur eine Fahrt,
-   füllt eine Ladung, die ohnehin beginnt (Akku unter dem Bedarf dieser Fahrt), jetzt bis zur *Grenze für mehrere Tage* auf, abzüglich
-   der Sonne, die das Auto bis zu dieser Abfahrt nutzen kann (wie oben). Die nächste Fahrt bleibt Pflicht; ohne Fahrt wird nichts
+   füllt eine Ladung, die ohnehin beginnt (Akku unter dem Bedarf dieser Fahrt), jetzt bis zur *Grenze für mehrere Tage* auf. Die Sonne
+   bis zu dieser Abfahrt zieht Plugwhen davon nicht mehr ab: Der Plan zu dieser Abfahrt lädt sie ohnehin zuerst (vorher zählte sie
+   doppelt, und das Auto kam um die Sonne zu kurz an). Die nächste Fahrt bleibt Pflicht; ohne Fahrt wird nichts
    aufgefüllt; das Auffüllen endet kurz vor der Grenze oder beim Abstecken, wie bei mehreren Fahrten. Keine neue Einstellung.
    **Sonnenladeplan (0.11.0):** Die Ansicht *Woche* zeigt eine Grafik für die nächsten 3 bis 7 Tage (so viele wie *Tage auf einmal*,
    mindestens 3): je Tag die nutzbare Sonne (eingeplant und ungenutzt), den Rest aus dem Netz und den Akkustand zur Abfahrt; ein
@@ -137,7 +138,10 @@ Autos, die bei jeder Pause die Ladung abbrechen; unter einer Wolke nimmt sie Net
 Moduswechsel in den geplanten Sonnenviertelstunden (Default statt Eco), bei *nur Start/Stopp* und einem Schalter (ohne eigenen
 Sonnenmodus) bei Sonne zwischen den Fenstern, solange etwas zu laden ist. Nicht, wo die Prognose gerade unter 1 kW liegt, nicht,
 wenn du den Modus der Wallbox selbst hältst, nicht an einer Wallbox für zwei Autos. Den Schalter *Ladestrom zur Planung* brauchst du
-dafür nicht; der Strom geht danach zurück. Bei evcc gibt Plugwhen nur einen Hinweis in *Plan für evcc* (Ladepunkt auf Min+PV stellen
+dafür nicht (die Auswahl ist die Zustimmung, Plugwhen stellt den Strom dann auch bei ausgeschaltetem Schalter); der Strom geht danach
+zurück. In den Netzmodus (oder Start, Ein) schaltet Plugwhen dabei nur, wenn der Mindeststrom wirklich an der Wallbox steht; steht dort
+ein anderer Wert unter dem Maximum (von Hand oder vom Wächter), schreibt Plugwhen nichts und bleibt wie bei *Nur Sonne* im
+Sonnenmodus, sonst würde die Wallbox mit diesem Strom aus dem Netz laden. Bei evcc gibt Plugwhen nur einen Hinweis in *Plan für evcc* (Ladepunkt auf Min+PV stellen
 oder zurück auf PV); den Ladepunkt ändert es nie.
 
 **Kosten in € (ab 0.11.0).** In den Verbindungen (*Konfigurieren*) kannst du *Strompreis je kWh* und *Einspeisevergütung je kWh*
@@ -158,8 +162,11 @@ Maximum der Wallbox. Eine Auswahlliste („6 A“, „8 A“ …) bekommt ihren 
 zuerst den Strom, dann Modus oder Start; am Ende zuerst Modus oder Stopp, dann den Strom zurück. Der Wächter hat das letzte Wort:
 Plugwhen beginnt nicht, wenn der Strom schon unter dem Maximum liegt (der Wächter hält ihn), hebt nie an, was ein anderer gesenkt hat,
 und lässt nach einer Änderung von außen bis zum Fensterende die Finger davon. Zurückgegeben wird nur der eigene Wert (am Ende, bei
-Pause, *Lernen*, *Aus*, *Über evcc*, Abstecken und *Jetzt laden*, das zuerst den vollen Strom zurückgibt); einen Wert, den der Wächter
-gesenkt hat, lässt Plugwhen stehen, den gibt der Wächter selbst zurück. „Bereit zum Schalten?“ zeigt, was Plugwhen gefunden hat und ob
+Pause, *Lernen*, *Aus*, *Über evcc*, Abstecken und *Jetzt laden*, das zuerst den vollen Strom zurückgibt). Steht der Strom dann noch
+tiefer, weil der Wächter gerade drosselt, wartet Plugwhen (bis zu 6 Stunden): Der Wächter gibt auf Plugwhens Wert zurück, den er sich
+als Original gemerkt hat, und danach stellt Plugwhen sein eigenes Original wieder her. Hebt jemand den Strom in der Zeit an, bleibt
+dessen Wert. Steht ein Strom deutlich unter dem Maximum, der nicht Plugwhens laufender Wert ist, rechnen spätester Start und
+Sicherheitsprüfung mit der Leistung dieses Stroms statt mit der vollen Ladeleistung. „Bereit zum Schalten?“ zeigt, was Plugwhen gefunden hat und ob
 es ihn stellt; findet es mehrere Strom-Einstellungen und ist kein Wächter gekoppelt, stellt es keine. Das Attribut `current` am
 Ladeplan zeigt Entität, geschriebenen Wert, Original und Fensterende. An einer echten Wallbox noch nicht geprüft: ob sie bei kleinen
 Strömen von selbst auf eine Phase umschaltet (dann ist die Leistung kleiner als geplant; der nächste Lauf plant den Rest neu) und wie
@@ -281,8 +288,11 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   Wechsel wartet mindestens 10 Minuten nach dem letzten (von Netz zurück auf Sonne 30 Minuten), ein laufendes Netz-Fenster endet an
   seinem Ende oder sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst Ladestand), und gleich nach jeder
   Viertelstundengrenze läuft Plugwhen einmal mehr. Ab dem spätesten Start (die Energie mit voller Leistung der Wallbox vor der echten
-  Abfahrt, weniger 20 Minuten) oder wenn der Plan es nicht mehr schafft, lädt die Wallbox aus dem Netz (Netzmodus oder Start) bis zum
-  Ziel oder zur Abfahrt und geht dazwischen nicht zurück in den Sonnenmodus (Sicherheitsnetz). Anders als beim Abfahrtsmodus braucht
+  Abfahrt, weniger 20 Minuten) oder wenn der Plan es nicht mehr schafft, lädt die Wallbox aus dem Netz (Netzmodus oder Start) und geht
+  dazwischen nicht zurück in den Sonnenmodus (Sicherheitsnetz). Gerechnet wird mit der Energie für die nächste Abfahrt, nicht mit dem
+  ganzen Wunsch beim Laden für mehrere Tage, und mit dem Startvorhalt, wenn der Wächter drosseln wird (wie beim Abfahrtsmodus). Ist
+  diese Energie geladen (Bedarf, sonst Zähler der Wallbox), endet das Sicherheitsnetz, und es gelten wieder die Fenster des Plans. Ohne
+  Ladestand (unbekannt oder veraltet) gibt es kein Sicherheitsnetz, wie in 0.10.2. Anders als beim Abfahrtsmodus braucht
   dieses Sicherheitsnetz ein laufendes Home Assistant: Ohne Abfahrtsmodus in der Wallbox läuft nichts von selbst weiter. Nur an einer
   Wallbox, die ein Auto nutzt; zwei Autos an einer Wallbox schalten wie bisher je Viertelstunde.
 
@@ -354,7 +364,9 @@ fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfa
    Startvorhalt) braucht, oder vor dem Start, mit dem die Wallbox von selbst gerechnet wird (gelernt), je nachdem, was früher ist. Uhrzeit
    und Energie werden wie bisher sofort geschrieben (2.), damit das Sicherheitsnetz bereitsteht. Wurde der Abfahrtsmodus für eine Abfahrt
    einmal eingeschaltet (spätester Start, ein Plan, der es nicht schafft, oder die Wallbox lädt von selbst im Abfahrtsmodus), bleibt er bis
-   zu dieser Abfahrt oder zum Abstecken; ist die Abfahrt vorbei und das Auto noch angesteckt, plant Plugwhen wieder Viertelstunde für
+   zu dieser Abfahrt oder zum Abstecken. Lädt die Wallbox in Plugwhens Grundstellung (einer Lücke zwischen Sonnenfenstern) bei Sonne mit
+   ihrem Überschuss, zählt das nicht: Der Mischbetrieb geht weiter, der Startvorhalt wird weiter nachgeführt (außer weniger als eine
+   Stunde vor dem spätesten Start); ist die Abfahrt vorbei und das Auto noch angesteckt, plant Plugwhen wieder Viertelstunde für
    Viertelstunde. Ein Wechsel zwischen Sonne, Netz und Grundstellung wartet 10 Minuten nach Plugwhens letzter Umschaltung
    (Wolken; von Netz zurück auf Sonne 30 Minuten), ein laufendes Fenster endet an seinem Ende; eine Netz-Viertelstunde beendet ein
    Sonnenfenster aber sofort, und ein Netzfenster endet, sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst
@@ -623,7 +635,9 @@ Entitäts-IDs, Adressen und Uhrzeiten sind entfernt. Danach zeigt eine Benachric
 schaltet dann nichts und gibt zurück, was es selbst gesetzt hat; ist evcc eingerichtet, gibt es auch seinen Plan und Ladepunkt-Modus
 zurück, und evcc lädt nach seinen eigenen Einstellungen. Die Betriebsart bleibt, der Plan wird nur angezeigt, Erinnerungen ruhen. Am Ende
 geht es von selbst wie vorher weiter; *Aus* beendet die Pause früher. Ist der Viertelstunden-Wächter installiert und *Pause mit Wächter
-koppeln* an, pausiert der Wächter gleichzeitig (und umgekehrt).
+koppeln* an, pausiert der Wächter gleichzeitig (und umgekehrt). Reicht die Pause über den spätesten Ladestart einer Abfahrt, die noch
+Energie braucht, bekommst du einmal eine Meldung mit Abfahrt und fehlender Energie (auch bei einer Pause aus dem Wächter): In der Pause
+gibt Plugwhen auch den Abfahrtsmodus zurück und prüft nichts, beende sie also früher, wenn das Auto bis dahin geladen sein soll.
 
 **Was macht Jetzt laden?** Der Knopf je Auto lädt sofort mit voller Leistung bis zum Ziel (mindestens die Grenze für mehrere Tage oder
 das höhere Ziel des Plans) oder bis du absteckst, danach plant Plugwhen wieder wie vorher. Das geht in den Betriebsarten *Direkt* und
