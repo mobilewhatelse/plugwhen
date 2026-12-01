@@ -293,8 +293,9 @@ class SeveralDaysTest(unittest.TestCase):
                 for d in days for h in range(12, 15) for m in (0, 15, 30, 45)}
 
     def test_sun_covers_part_of_the_charging(self):
+        always = {(wd, h): 1.0 for wd in range(7) for h in range(24)}   # 0.11.0: the sun counts only with a learned habit
         r = horizon_plan(self.SUN, 0.51 * self.CAP, self.CAP, self.CONS, self.trips(), self.sunny(range(1, 7)), 11.0,
-                         efficiency=self.EFF, days=3, cap_soc=85.0)
+                         efficiency=self.EFF, days=3, cap_soc=85.0, plug_share=always)
         days = r["days"]
         # Tue and Wed: the sun the real plan leaves to the sun charges at home, source sun, no grid, no "latest start"
         for d in days[1:3]:

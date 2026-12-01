@@ -184,14 +184,25 @@ class SunHabitTests(unittest.TestCase):
     def test_the_learned_plug_in_hours_decide_which_sun_counts(self):
         nothing_learned = car(30.0)
         self.assertEqual(nothing_learned.plug_log.share_by_hour(MON_EVENING), None)
-        with_sun = self.target(nothing_learned)                  # no habit yet: the time at home counts
+        no_habit = self.target(nothing_learned)                  # 0.11.0: no habit yet, no sun counted (careful)
+        self.assertEqual((nothing_learned.ahead["sun_kwh"], nothing_learned.ahead["sun_basis"]), (0.0, "none"))
         evenings_only = car(30.0)
         for d in range(29, 0, -1):                               # four weeks: plugged in 18:00 to 07:00, never by day
             evenings_only.plug_log.change(True, MON_EVENING - timedelta(days=d, hours=1))
             evenings_only.plug_log.change(False, MON_EVENING - timedelta(days=d) + timedelta(hours=12))
-        self.assertGreater(self.target(evenings_only), with_sun)   # the midday sun would not reach this car: charged from the grid
+        self.assertEqual(self.target(evenings_only), no_habit)   # the midday sun would not reach this car: charged from the grid
         self.assertEqual(evenings_only.ahead["sun_kwh"], 0.0)
         self.assertEqual(evenings_only.ahead["sun_basis"], "plug_times")
+        always = car(30.0)
+        always.plug_log.change(True, MON_EVENING - timedelta(days=29))   # four weeks plugged in, day and night
+        self.assertLess(self.target(always), no_habit)           # this car gets the midday sun: less from the grid
+        self.assertGreater(always.ahead["sun_kwh"], 0.0)
+
+    def test_fewer_than_fourteen_days_of_plug_in_times_count_as_no_habit(self):
+        v = car(30.0)
+        v.plug_log.change(True, MON_EVENING - timedelta(days=13))          # plugged in all the time, but only 13 days recorded
+        self.target(v)
+        self.assertEqual((v.ahead["sun_kwh"], v.ahead["sun_basis"]), (0.0, "none"))
 
     def test_the_habit_is_computed_once_an_hour(self):
         v = car(30.0)

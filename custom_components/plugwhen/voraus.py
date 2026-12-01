@@ -12,12 +12,15 @@ Two targets:
   trip or the weekly full charge, still counts). Charging goes up to here.
 
 Charging **starts** only when the battery is below must, and then **fills** to comfort. Without that a car that is always plugged
-in would again top up a few kWh every night.
+in would again top up a few kWh every night. With only **one trip** in the next `days` days (0.11.0) a charge that starts anyway
+fills up to the limit for several days, less the usable sun until that departure: the days after it are not known yet, and the
+car is charged from the grid in any case. No trip at all: no fill.
 
 **With a solar plant the sun comes first:** what the forecast says the sun can deliver while the car stands at home between the
 coming trips - and is usually plugged in then, as learned from the plug-in times - is left to the sun; only the rest of the
-comfort part is taken from the grid. Only what can be planned is counted. Must is always charged in time. Without a forecast
-nothing is left out. Sun that comes while the car is plugged in is always used, plan or not: the wallbox's sun mode stays in
+comfort part is taken from the grid. Only what can be planned is counted: without a learned habit (fewer than 14 days of
+plug-in times, plugs.SHARE_MIN_DAYS) no sun is counted at all (0.11.0, `sun_basis` "none") - careful until enough is learned.
+Must is always charged in time. Without a forecast nothing is left out. Sun that comes while the car is plugged in is always used, plan or not: the wallbox's sun mode stays in
 charge and Plugwhen never limits it.
 """
 
@@ -50,7 +53,8 @@ class Ahead:
     must_soc: float
     comfort_soc: float       # before the sun is taken off
     sun_kwh: float           # wallbox energy left to the sun in the coming home windows
-    sun_basis: str | None          # "plug_times" (hours the car is usually plugged in) or "home" (no habit learned yet)
+    sun_basis: str | None          # "plug_times" (hours the car is usually plugged in), "none" (no habit learned yet: no sun
+                                   # counted, 0.11.0; before it was "home") or None (no forecast)
     trips: int               # trips counted for comfort
     days: int
 
@@ -81,6 +85,24 @@ def comfort_km(ahead: list[Trip]) -> float:
     return max(comfort_points(ahead), default=0.0)
 
 
+def sun_between_kwh(home_from: datetime, until: datetime, sun_kw: dict[datetime, float] | None, max_kw: float,
+                    plug_share: dict[tuple[int, int], float] | None) -> float:
+    """Wallbox energy the forecast sun can be planned to deliver between `home_from` (the car at home) and `until`, weighted with
+    how often the car is plugged in at that weekday and hour. Without a learned habit (None) nothing (0.11.0)."""
+    if not sun_kw or plug_share is None or until <= home_from:
+        return 0.0
+    total = 0.0
+    t = home_from.replace(minute=(home_from.minute // 15) * 15, second=0, microsecond=0)
+    while t < until:
+        end = t + QUARTER
+        frac = (min(end, until) - max(t, home_from)).total_seconds() / 900.0
+        kw = min(max_kw, max(0.0, sun_kw.get(t, 0.0)))
+        if frac > 0 and kw >= MIN_SUN_KW:
+            total += kw * QUARTER_H * frac * plug_share.get((t.weekday(), t.hour), 0.0)
+        t = end
+    return total
+
+
 def sun_windows_kwh(now: datetime, ahead: list[Trip], sun_kw: dict[datetime, float] | None, max_kw: float,
                     plug_share: dict[tuple[int, int], float] | None = None) -> list[float]:
     """Wallbox energy the forecast sun can be planned to deliver in each home window between these trips (window k lies between
@@ -88,27 +110,13 @@ def sun_windows_kwh(now: datetime, ahead: list[Trip], sun_kw: dict[datetime, flo
 
     * the car stands at home (between a trip's return and the next departure), and
     * it is usually plugged in at that weekday and hour (`plug_share`, learned from the recorded plug-in times: a car that
-      comes home at three and is plugged in at six gets no sun between three and six). Without a learned habit (None) the
-      time at home counts.
+      comes home at three and is plugged in at six gets no sun between three and six). Without a learned habit (None) no
+      sun counts (0.11.0; before, the time at home counted - and a car that is never plugged in by day was planned with sun).
 
     The sun before the first departure is not counted here: the plan to that departure uses it itself. Sun that comes while
     the car happens to be plugged in is used anyway (the wallbox's sun mode), it is just not counted on in advance."""
-    out: list[float] = []
-    for prev, nxt in zip(ahead, ahead[1:]):
-        total = 0.0
-        if sun_kw:
-            home_from = max(now, prev.departure + timedelta(hours=away_hours(float(prev.km_typical or 0.0))))
-            t = home_from.replace(minute=(home_from.minute // 15) * 15, second=0, microsecond=0)
-            while t < nxt.departure:
-                end = t + QUARTER
-                frac = (min(end, nxt.departure) - max(t, home_from)).total_seconds() / 900.0
-                kw = min(max_kw, max(0.0, sun_kw.get(t, 0.0)))
-                if frac > 0 and kw >= MIN_SUN_KW:
-                    share = 1.0 if plug_share is None else plug_share.get((t.weekday(), t.hour), 0.0)
-                    total += kw * QUARTER_H * frac * share
-                t = end
-        out.append(total)
-    return out
+    return [sun_between_kwh(max(now, prev.departure + timedelta(hours=away_hours(float(prev.km_typical or 0.0)))), nxt.departure,
+                            sun_kw, max_kw, plug_share) for prev, nxt in zip(ahead, ahead[1:])]
 
 
 def sun_later_kwh(now: datetime, ahead: list[Trip], sun_kw: dict[datetime, float] | None, max_kw: float,
@@ -136,20 +144,27 @@ def look_ahead(now: datetime, trips: list[Trip], first: datetime | None, soc: fl
     `held_soc` = the target of the fill that is running (None = none). The result is never below `must_soc`."""
     days = max(1, min(MAX_DAYS, int(days)))
     ahead = trips_ahead(trips, first, days) if first is not None else []
-    if days <= 1 or len(ahead) < 2 or capacity_kwh <= 0 or consumption <= 0:
+    if days <= 1 or not ahead or capacity_kwh <= 0 or consumption <= 0:
         return Ahead(round(must_soc, 1), False, round(must_soc, 1), round(must_soc, 1), 0.0, None, len(ahead), days)
     limit = max(cap_soc, must_soc)
-    points = [km * consumption / capacity_kwh * 100.0 for km in comfort_points(ahead)]
-    comfort = max(must_soc, min(limit, max(points)))
-    # the sun helps a trip only if it comes before that trip: for every trip its own need minus the sun of the home windows
-    # before it, and the largest of these counts (sun after the long trip in the middle does not make that trip shorter)
-    windows = [w * SUN_TRUST for w in sun_windows_kwh(now, ahead, sun_kw, max_kw, plug_share)]
     per_kwh = max(0.1, efficiency) / capacity_kwh * 100.0
-    with_sun = max(must_soc, min(limit, max(pt - sum(windows[:k]) * per_kwh for k, pt in enumerate(points))))
-    sun = sum(windows)
+    if len(ahead) == 1:
+        # one trip only (0.11.0): a charge from the grid that starts anyway goes up to the limit for several days, less the sun
+        # the car can use until that departure (at home now, usually plugged in then; none without a learned habit)
+        comfort = limit
+        sun = sun_between_kwh(now, ahead[0].departure, sun_kw, max_kw, plug_share) * SUN_TRUST
+        with_sun = max(must_soc, limit - sun * per_kwh)
+    else:
+        points = [km * consumption / capacity_kwh * 100.0 for km in comfort_points(ahead)]
+        comfort = max(must_soc, min(limit, max(points)))
+        # the sun helps a trip only if it comes before that trip: for every trip its own need minus the sun of the home windows
+        # before it, and the largest of these counts (sun after the long trip in the middle does not make that trip shorter)
+        windows = [w * SUN_TRUST for w in sun_windows_kwh(now, ahead, sun_kw, max_kw, plug_share)]
+        with_sun = max(must_soc, min(limit, max(pt - sum(windows[:k]) * per_kwh for k, pt in enumerate(points))))
+        sun = sum(windows)
     if filling and held_soc is not None and abs(with_sun - held_soc) < HOLD_BAND:
         with_sun = max(must_soc, held_soc)   # the running fill keeps its target
     target, filling = decide(soc, must_soc, with_sun, filling, plugged)
     target = max(target, must_soc)
     return Ahead(round(target, 1), filling, round(must_soc, 1), round(comfort, 1), round(sun, 1),
-                 ("plug_times" if plug_share is not None else "home") if sun_kw else None, len(ahead), days)
+                 ("plug_times" if plug_share is not None else "none") if sun_kw else None, len(ahead), days)
