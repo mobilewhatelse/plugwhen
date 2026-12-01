@@ -175,10 +175,27 @@ class DirectLeadTests(unittest.TestCase):
         self.assertEqual(times(p), [])
 
 
-def guard_states(paused: bool = False, predictive: str = "on", mode: str = "active", reserve_now: float = 0.0):
+RISK = (datetime(2026, 12, 1, 4, 30, tzinfo=TZ), datetime(2026, 12, 1, 4, 45, tzinfo=TZ))
+
+
+def reserve_plan(first: datetime = T0, n: int = 96, target: float = 9.5) -> list[dict]:
+    """As the guard writes it (branch reserve-plan): 96 quarter hours from now, the reserve only in the risk quarter hours."""
+    return [{"start": (first + k * Q).isoformat(), "reserve_kw": 3.0 if first + k * Q in RISK else 0.0, "target_kw": target}
+            for k in range(n)]
+
+
+def guard_states(paused: bool = False, predictive: str = "on", mode: str = "active", reserve_now: float = 0.0,
+                 plan: list | None = None, plan_at: datetime | None = None, status_extra: dict | None = None):
+    """The guard's entities; `plan` set: a guard with the reserve plan (status attributes predictive, paused, reserve_plan,
+    reserve_plan_computed_at), else an older guard without them."""
     states = {"sensor.w_status": "ok", "switch.w_predictive": predictive, "sensor.w_peak": "11.3", "select.w_pause": "off",
               MODE: "Eco", TIME: "07:00:00", ENERGY: "0.0"}
-    attrs = {"sensor.w_status": {"mode": mode, "forecast_reserve_kw": reserve_now, "target_kw": 9.5},
+    status = {"mode": mode, "forecast_reserve_kw": reserve_now, "target_kw": 9.5}
+    if plan is not None:
+        status.update(predictive=predictive == "on", paused=paused, reserve_plan=plan,
+                      reserve_plan_computed_at=(plan_at or T0 - timedelta(minutes=5)).isoformat())
+    status.update(status_extra or {})
+    attrs = {"sensor.w_status": status,
              "sensor.w_peak": {"target_kw": 9.5, "windows": [WINDOW]},
              "select.w_pause": {"pause_until": (T0 + timedelta(hours=2)).isoformat() if paused else None,
                                 "pause_set_at": T0.isoformat(), "pause_source": "hand"}}
@@ -220,6 +237,28 @@ class GuardViewTests(Registry):
         states, attrs = guard_states()
         self.assertIsNone(plugwhen(states, attrs, options={})._guard_view(T0))
         self.assertIsNone(plugwhen(states, attrs, guard_entry=False)._guard_view(T0))
+
+    def test_the_reserve_plan_is_read_from_the_status(self):
+        plan = reserve_plan()
+        states, attrs = guard_states(plan=plan)
+        g = plugwhen(states, attrs)._guard_view(T0)
+        self.assertEqual(g["reserve_plan"], plan)
+        self.assertEqual(g["reserve_plan_computed_at"], (T0 - timedelta(minutes=5)).isoformat())
+
+    def test_an_older_guard_has_no_plan(self):
+        states, attrs = guard_states()
+        g = plugwhen(states, attrs)._guard_view(T0)
+        self.assertIsNone(g["reserve_plan"])
+        self.assertIsNone(g["reserve_plan_computed_at"])
+
+    def test_pause_and_switch_from_the_status_attributes_too(self):
+        # the guard's own pause attribute counts even when its pause select is not readable; the switch from the status
+        # when the switch entity is missing
+        states, attrs = guard_states(plan=[], status_extra={"paused": True})
+        self.assertTrue(plugwhen(states, attrs)._guard_view(T0)["paused"])
+        states, attrs = guard_states(plan=reserve_plan(), status_extra={"predictive": False})
+        del states["switch.w_predictive"]
+        self.assertFalse(plugwhen(states, attrs)._guard_view(T0)["predictive"])
 
 
 class ThrottleStepTests(Registry):
@@ -269,6 +308,43 @@ class ThrottleStepTests(Registry):
         p, v = plugwhen(states, attrs), car()
         p._guard_view = lambda now: 1 / 0
         self.assertEqual(self.step(p, v)["lead_min"], 0)
+
+    def test_the_plan_is_used(self):
+        states, attrs = guard_states(plan=reserve_plan())
+        p, v = plugwhen(states, attrs), car()
+        th = self.step(p, v)
+        self.assertEqual((th["reason"], th["source"]), ("throttle", "plan"))
+        self.assertGreaterEqual(th["lead_min"], 40)
+        run(p._direct_step(v, T0))
+        self.assertEqual(times(p), [(DEP - timedelta(minutes=th["lead_min"])).strftime("%H:%M:00")])
+
+    def test_fall_back_to_the_estimate(self):
+        # an older guard (no plan) or a plan older than an hour: the estimate from the risk windows, as before
+        states, attrs = guard_states()
+        est = self.step(plugwhen(states, attrs), car())
+        self.assertEqual((est["reason"], est["source"]), ("throttle", "estimate"))
+        states, attrs = guard_states(plan=[], plan_at=T0 - timedelta(minutes=61))
+        self.assertEqual(self.step(plugwhen(states, attrs), car()), est)
+
+    def test_a_pause_of_the_guard_sets_the_lead_to_0(self):
+        p_states, attrs = guard_states(plan=reserve_plan())
+        p, v = plugwhen(p_states, attrs), car()
+        self.assertGreater(self.step(p, v)["lead_min"], 0)
+        run(p._direct_step(v, T0))
+        # the guard is paused: its status says so and its plan is empty (its pause select not looked at)
+        attrs["sensor.w_status"].update(paused=True, reserve_plan=[])
+        th = self.step(p, v, T0 + timedelta(minutes=5))
+        self.assertEqual((th["lead_min"], th["reason"], th["source"]), (0, "paused", "plan"))
+        run(p._direct_step(v, T0 + timedelta(minutes=5)))
+        self.assertEqual(times(p)[-1], "06:00:00")                      # the real departure again
+        attrs["sensor.w_status"].update(paused=False)                     # empty plan without a pause: no throttling expected
+        th = self.step(p, v, T0 + timedelta(minutes=10))
+        self.assertEqual((th["lead_min"], th["reason"], th["source"]), (0, "none", "plan"))
+
+    def test_source_without_the_guard(self):
+        states, attrs = guard_states(plan=reserve_plan())
+        self.assertIsNone(self.step(plugwhen(states, attrs, options={}), car())["source"])
+        self.assertIsNone(self.step(plugwhen(states, attrs), car("evcc"))["source"])
 
 
 if __name__ == "__main__":

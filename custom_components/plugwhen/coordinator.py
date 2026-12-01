@@ -1622,18 +1622,24 @@ class Plugwhen:
             return None if st is None or st.state in _BAD else st
 
         status, switch, peak, pause = state("sensor", "status"), state("switch", "predictive"), state("sensor", "forecast_peak"), state("select", "pause")
+        st = dict(status.attributes) if status else {}
         until = dt_util.parse_datetime(str((pause.attributes if pause else {}).get("pause_until") or ""))
         try:
-            reserve_now = float((status.attributes if status else {}).get("forecast_reserve_kw") or 0.0)
+            reserve_now = float(st.get("forecast_reserve_kw") or 0.0)
         except (TypeError, ValueError):
             reserve_now = 0.0
+        predictive = switch.state == "on" if switch else st.get("predictive") if isinstance(st.get("predictive"), bool) else None
         return {
             "linked": True,
-            "mode": (status.attributes if status else {}).get("mode"),
-            "predictive": switch.state == "on" if switch else None,
-            "paused": until is not None and now < until,
+            "mode": st.get("mode"),
+            "predictive": predictive,
+            # its pause select, or (a newer guard) the status attribute paused
+            "paused": (until is not None and now < until) or st.get("paused") is True,
             "windows": (peak.attributes if peak else {}).get("windows") or [],
             "reserve_now_kw": reserve_now,
+            # a newer guard (branch reserve-plan) writes its reserve per quarter hour itself; None for an older one
+            "reserve_plan": st.get("reserve_plan"),
+            "reserve_plan_computed_at": st.get("reserve_plan_computed_at"),
         }
 
     def _throttle_step(self, v: Vehicle, now: datetime, load: list[dict[str, Any]] | None, target_kw: float | None,
@@ -1641,7 +1647,7 @@ class Plugwhen:
         """The start lead for an expected throttling (vorhalt.py), only for a next-trip wallbox in the mode direct: the guard
         holds the wallbox lower than the power it plans its start with. Only shown on the dashboard and used in `_direct_step`;
         an error leaves the lead at 0 and never stops the plan."""
-        v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "not_used"}
+        v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "not_used", "source": None}
         try:
             if v.mode != "direct" or self.wallbox_control(v).get("variant") != "trip":
                 return
@@ -1657,7 +1663,7 @@ class Plugwhen:
                 float(want) * eff, by, now, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), eff, guard=self._guard_view(now),
                 load=load, target_kw=target_kw, windows=(v.charge_plan or {}).get("windows"), others=others)
         except Exception as err:  # noqa: BLE001 - an estimate must never stop the planner
-            v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "error"}
+            v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "error", "source": None}
             _LOGGER.debug("Plugwhen: start lead of %s not computed: %s", v.name, err)
 
     async def _direct_step(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
