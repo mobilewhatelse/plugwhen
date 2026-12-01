@@ -105,6 +105,19 @@ Eco und die Grundstellung Next Trip, Netz in Default erst in der Nacht). evcc be
 rechnet seinen Netzanteil je Tag weiter ohne die Frist und kann am Samstag „Netz“ zeigen, obwohl der Plan es auf die Nacht zum Montag
 gelegt hat.
 
+**Volladen mit Frist und Sonnenbonus (ab 0.11.0).** Das wöchentliche Volladen hat jetzt eine Frist: die erste bekannte Abfahrt nach
+dem letzten angetippten Tag (Beispiel Sa und So angetippt: Montag 07:00), ohne Abfahrt 20 Uhr an diesem Tag. Bis dahin gilt das Ziel
+beim Volladen, auch über einen Neustart; eine frühere Abfahrt (etwa Sonntag) behält es, erst eine spätere gibt es auf. Der Plan zur
+Frist wird wie beim Wochenende zweimal gerechnet: der Netzanteil frühestens *Frist − Netzenergie / bevorzugte Leistung − 1 Stunde*,
+davor nur Sonne; kommt der späte Plan nicht ans Ziel, bleibt der normale. Fallen Wochenende und Volladen auf dieselbe Abfahrt, zählt
+das Volladen. Im Mischbetrieb gibt es dazu den Sonnenbonus: an einem angetippten Tag vor der Frist schaltet Plugwhen auch in nicht
+eingeplanten Sonnen-Viertelstunden auf den Sonnenmodus (z. B. Eco), wenn eine Ladegewohnheit gelernt ist, heute mindestens 4 kWh
+nutzbare Sonne kommen, gerade mindestens 1 kW Sonne da ist und der Akku noch unter dem Ziel liegt. Der Bonus zählt nie zum Bedarf und
+nie zur Next-Trip-Energie, er nimmt nur, was die Sonne ohnehin bringt. Keine neue Einstellung. Die Karte *Einstellungen* zeigt
+„Volladen bis Montag 07:00: zuerst mit der Sonne der angekreuzten Tage, das Netz so spät wie möglich.“, das Attribut `deadline` am
+Schalter *Einmal pro Woche voll laden* und am Ladeplan (Art `weekly_full`) zeigt die Frist, der Fehlerbericht „bis Mo (Sa, So)“. Die
+bekannte Abweichung des Sonnenladeplans (oben) gilt hier genauso.
+
 **Sicherheitsprüfung vor jeder Abfahrt (ab 0.9.2).** Ab drei Stunden vor jeder Abfahrt prüft Plugwhen jeden Tag, ob das Auto das
 zugesagte Ziel noch erreicht. Ist das geplante Ziel gesunken, lädt die Wallbox nicht, obwohl sie laut Plan laden sollte, oder wird die
 Zeit knapp, schaltet Plugwhen in den Betriebsarten *direkt* und *evcc* auf „Jetzt laden“ und schickt eine Nachricht mit dem Grund an

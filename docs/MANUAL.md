@@ -99,6 +99,19 @@ the charge plan shows the deadline and the latest grid start (`grid_from`). Know
 still computes its grid part per day without the deadline and may show "grid" on Saturday although the plan moved it into the night to
 Monday.
 
+**Full charge with a deadline and a sun bonus (from 0.11.0).** The weekly full charge now has a deadline: the first known departure
+after the last ticked day (example Sa and Su ticked: Monday 07:00), without a departure 8 pm that day. Until then the full target
+counts, also across a restart; an earlier departure (say Sunday) keeps it, only a later one drops it. The plan to the deadline is
+computed twice as for the weekend: the grid part at the earliest at *deadline − grid energy / preferred power − 1 hour*, before that
+only the sun; if the late plan cannot reach the target, the normal one stays. When the weekend and the full charge fall on the same
+departure, the full charge counts. In the mixed mode there is also the sun bonus: on a ticked day before the deadline Plugwhen also
+switches to the solar mode (for example Eco) in sun quarter hours the plan did not use, when a charging habit is learned, at least
+4 kWh of usable sun come today, at least 1 kW of sun is there right now and the battery is still below the target. The bonus never
+counts as need and never as next-trip energy; it only takes what the sun brings anyway. No new setting. The card *Settings* shows
+"Full charge by Monday 07:00: the sun of the ticked days first, the grid as late as possible.", the attribute `deadline` of the switch
+*Once a week full* and of the charge plan (kind `weekly_full`) shows the deadline, the bug report "bis Mo (Sa, So)". The known
+difference of the sun charging plan (above) applies here too.
+
 **Safety check before every departure (from 0.9.2).** From three hours before every departure Plugwhen checks every day whether
 the car still reaches the promised target. If the planned target fell, the wallbox does not charge although the plan says so, or
 time is getting short, Plugwhen switches to "charge now" in the modes *direct* and *evcc* and sends a message with the reason to
