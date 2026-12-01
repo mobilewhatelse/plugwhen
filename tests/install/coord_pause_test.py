@@ -253,6 +253,31 @@ class PauseTests(Patched):
         self.assertEqual(len(called), 3)
         self.assertEqual(v.mode, "direct")
 
+    def test_a_pause_over_the_latest_start_is_told(self):
+        # review 01.12.2026, fund 4: the pause gives next trip back and the safety check rests. Departure 05:00, 20 kWh at 11 kW:
+        # the latest start 03:11 lies in the pause until 04:00 - told once, also for a pause taken over from the guard
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.departure = T0 + timedelta(hours=9)
+        v.need_must = Need(km=100, kwh=18, target_soc=70.0, charge_kwh=20.0, reachable=True, source="learned")
+        run(p.async_set_pause("8h"))
+        drain(p)
+        warn = [d for d in phone(p) if "20,0 kWh" in d["message"]]
+        self.assertEqual(len(warn), 1)
+        self.assertIn("05:00", warn[0]["message"])
+        self.assertTrue(any(dom == "persistent_notification" for dom, _n, _d in p.hass.services.calls))
+        run(p._act_once(T0 + timedelta(minutes=30)))
+        self.assertEqual(len([d for d in phone(p) if "20,0 kWh" in d["message"]]), 1)   # once per pause
+
+    def test_a_short_pause_is_not_told(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.departure = T0 + timedelta(hours=9)
+        v.need_must = Need(km=100, kwh=18, target_soc=70.0, charge_kwh=20.0, reachable=True, source="learned")
+        run(p.async_set_pause("2h"))
+        drain(p)
+        self.assertEqual([d for d in phone(p) if "kWh" in d["message"]], [])
+
     def test_restart_in_the_middle_goes_on(self):
         p = plugwhen({MODE: "Eco"})
         car(p)

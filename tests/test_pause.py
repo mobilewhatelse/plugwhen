@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from pause import OPTIONS, Pause, follow, until_for  # noqa: E402
+from pause import OPTIONS, Pause, departure_at_risk, follow, until_for  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2027, 1, 4, 20, 0, tzinfo=TZ)
@@ -90,6 +90,26 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(p.option, "off")
 
 
+class DepartureAtRiskTests(unittest.TestCase):
+    """Review 01.12.2026, fund 4: a pause that reaches over the latest start of a departure with a need is told (the pause gives
+    next trip back, the safety check rests). 20:00 + 10 h, departure 07:00, 20 kWh at 11 kW: the latest start 05:11 is in it."""
+
+    def test_the_example(self):
+        dep = T0 + timedelta(hours=11)
+        self.assertTrue(departure_at_risk(T0, T0 + timedelta(hours=10), dep, 20.0, 11.0))
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, 20.0, 11.0))   # over before the latest start
+        self.assertTrue(departure_at_risk(T0, T0 + timedelta(hours=9), dep - timedelta(hours=1), 20.0, 11.0))
+
+    def test_nothing_to_tell(self):
+        dep = T0 + timedelta(hours=11)
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, 0.5, 11.0))     # nothing to charge
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), None, 20.0, 11.0))
+        self.assertFalse(departure_at_risk(T0, None, dep, 20.0, 11.0))
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), T0 - timedelta(minutes=1), 20.0, 11.0))   # past
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, 20.0, 0.0))
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, None, 11.0))
+
+
 class FollowRuleTests(unittest.TestCase):
     """follow(own, partner) -> (until, set_at, source) | None, the same cases in both integrations."""
 
@@ -159,6 +179,17 @@ class TextTests(unittest.TestCase):
         for kind in ("end", "cancel", "follow_end"):
             self.assertTrue(pause_text("de", kind) and pause_text("en", kind))
         self.assertIn("Wächter", pause_text("de", "follow_start", T0))
+
+    def test_departure_text(self):
+        from messages import pause_text
+
+        de = pause_text("de", "departure", T0 + timedelta(hours=8), name="Auto", dep=T0 + timedelta(hours=11), kwh=20.0)
+        self.assertIn("Auto", de)
+        self.assertIn("07:00", de)
+        self.assertIn("20,0 kWh", de)
+        self.assertIn("04:00", de)
+        en = pause_text("en", "departure", T0 + timedelta(hours=8), name="Car", dep=T0 + timedelta(hours=11), kwh=20.0)
+        self.assertIn("20.0 kWh", en)
 
     def test_boost_texts(self):
         from messages import BOOST_TEXTS, boost_text

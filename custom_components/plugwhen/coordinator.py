@@ -59,7 +59,7 @@ from .startwerte import charge_efficiency
 from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_ready, covered_by_plan, presence_holds, reserve_only, worth_sending, check_trip_routes, dedupe_key, remember_sent, reminder_key, should_check,
                      trip_route_key)
 from .plan import make_plan
-from .pause import Pause, follow
+from .pause import Pause, departure_at_risk, follow
 from .vorhalt import throttle_lead
 from . import vollladen as vl
 from . import mischbetrieb as mb
@@ -430,6 +430,7 @@ class Plugwhen:
             before = (v.evcc_write, v.direct_last)
             if paused:   # 0.11.0: nothing is switched, what Plugwhen set is given back (evcc too), messages rest
                 v.done_pending.clear()
+                await self._pause_warn(v, now)
                 await self._write_evcc(v, now, hold=True)
                 await self._direct_step(v, now, hold=True)
             else:
@@ -491,6 +492,34 @@ class Plugwhen:
         now = dt_util.now()
         if await self._follow_partner(now):
             self.entry.async_create_background_task(self.hass, self._send_and_act(now), f"{DOMAIN} act after the link")
+
+    async def _pause_warn(self, v: Vehicle, now: datetime) -> None:
+        """Review 01.12.2026, fund 4: a pause that reaches over the latest start of the coming departure is told once (also a pause
+        taken over from the guard): during it next trip is given back and the safety check rests. Never stops the pause."""
+        try:
+            until = self.pause.until
+            need = v.need_must if v.need_must is not None else v.need
+            kwh = need.charge_kwh if need is not None and v.soc is not None else None
+            if v.mode not in ("direct", "evcc") or v.plugged is False or not departure_at_risk(
+                    now, until, v.departure, kwh, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))):
+                return
+            key = f"pause-{until.isoformat()}-{v.departure.isoformat()[:16]}"
+            sent = self._sent.setdefault(v.sub_id, [])
+            if key in sent:
+                return
+            title = f"Plugwhen · {v.name}"
+            message = pause_text(self._lang(), "departure", dt_util.as_local(until), name=v.name,
+                                 dep=dt_util.as_local(v.departure), kwh=kwh)
+            self._diag_action(v, now, f"Pause ueber den spaetesten Ladestart: {kwh} kWh bis {v.departure.isoformat()}")
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": title, "message": message, "notification_id": f"{DOMAIN}_pause_{v.sub_id}"}, blocking=False)
+            services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x] if v.notice_enabled else []
+            if not (services and await self._deliver(v, services, title, message, key)):
+                remember_sent(sent, key, SENT_KEEP)
+                self._remember_message(v, message)
+                self._store.async_delay_save(self._store_data, 10)
+        except Exception as err:  # noqa: BLE001 - a message must never stop the pause
+            _LOGGER.warning("Plugwhen: pause warning for %s not sent: %s", v.name, err)
 
     async def _announce(self, text: str, tell: bool) -> None:
         """A line in the log and, with `tell` (the pause was entered here), the same text through the notify services of the cars

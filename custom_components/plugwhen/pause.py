@@ -23,6 +23,18 @@ def until_for(now: datetime, option: str) -> datetime | None:
     return now + timedelta(hours=hours) if hours else None
 
 
+def departure_at_risk(now: datetime, until: datetime | None, departure: datetime | None, need_kwh: float | None,
+                      max_kw: float | None, min_kwh: float = 1.0) -> bool:
+    """Does a pause until `until` reach over the latest start of the coming departure (review 01.12.2026, fund 4)? During the
+    pause Plugwhen gives next trip back and the safety check rests, so the car may charge too little: then the user is told. The
+    latest start: `need_kwh` at the full power `max_kw` before the departure."""
+    if until is None or departure is None or not need_kwh or float(need_kwh) < min_kwh or not max_kw or float(max_kw) <= 0:
+        return False
+    if departure <= now:
+        return False
+    return departure - timedelta(hours=float(need_kwh) / float(max_kw)) <= until
+
+
 def _parse(value: Any) -> datetime | None:
     """A time from the store or a partner's attribute: a datetime or an ISO text with a time zone, else None."""
     if isinstance(value, datetime):

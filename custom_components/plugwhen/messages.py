@@ -164,6 +164,9 @@ PAUSE_TEXTS = {
         "cancel": "Pause beendet: Plugwhen plant und schaltet wieder wie vorher.",
         "follow_start": "Pause aus dem Wächter übernommen, bis {until}.",
         "follow_end": "Pause im Wächter beendet: auch in Plugwhen beendet.",
+        "departure": "Achtung: {name} fährt um {dep} ab und braucht noch {kwh} kWh. Die Pause bis {until} reicht über den "
+                     "spätesten Ladestart, in der Pause schaltet Plugwhen nichts und prüft nichts. Beende die Pause früher, "
+                     "wenn das Auto bis zur Abfahrt geladen sein soll.",
     },
     "en": {
         "start": "Pause until {until}: Plugwhen switches nothing and gives back what it set. The wallbox charges as usual.",
@@ -171,6 +174,9 @@ PAUSE_TEXTS = {
         "cancel": "Pause ended: Plugwhen plans and switches as before.",
         "follow_start": "Pause taken over from the guard, until {until}.",
         "follow_end": "Pause ended in the guard: ended in Plugwhen too.",
+        "departure": "Note: {name} leaves at {dep} and still needs {kwh} kWh. The pause until {until} reaches over the latest "
+                     "start of charging; during the pause Plugwhen switches nothing and checks nothing. End the pause earlier "
+                     "if the car is to be charged by the departure.",
     },
 }
 
@@ -200,9 +206,14 @@ def _lang(language: str | None) -> str:
     return "de" if (language or "").lower().startswith("de") else "en"
 
 
-def pause_text(language: str | None, kind: str, until: datetime | None = None) -> str:
-    """The text of the pause: start, end, cancel (announced if entered here), follow_start, follow_end (only into the log)."""
-    return PAUSE_TEXTS[_lang(language)][kind].format(until=until.strftime("%H:%M") if until is not None else "?")
+def pause_text(language: str | None, kind: str, until: datetime | None = None, *, name: str = "", dep: datetime | None = None,
+               kwh: float | None = None) -> str:
+    """The text of the pause: start, end, cancel (announced if entered here), follow_start, follow_end (only into the log);
+    departure - the pause reaches over the latest start of a departure (review 01.12.2026, fund 4; always told)."""
+    lang = _lang(language)
+    amount = "?" if kwh is None else (f"{float(kwh):.1f}".replace(".", ",") if lang == "de" else f"{float(kwh):.1f}")
+    return PAUSE_TEXTS[lang][kind].format(until=until.strftime("%H:%M") if until is not None else "?", name=name,
+                                          dep=dep.strftime("%H:%M") if dep is not None else "?", kwh=amount)
 
 
 def boost_text(language: str | None, result: str, name: str, target: float | None = None) -> str:
