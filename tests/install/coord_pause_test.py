@@ -587,7 +587,7 @@ class DoneTests(Patched):
         run(p._send_done(v, T0))
         msgs = phone(p)
         self.assertEqual(len(msgs), 1)
-        self.assertEqual(msgs[0]["message"], "Ladung fertig: 18,4 kWh, 62 % Sonne, Akku 85 %")
+        self.assertEqual(msgs[0]["message"], "Ladung fertig: 18,4 kWh, 62 % Sonne, Auto-Akku 85 %")
         self.assertEqual(p._store_data()["done"], {"sub": [f"done:{T0.isoformat()}"]})
         self.assertEqual(p._sent, {})   # apart from the warnings
 
@@ -636,8 +636,8 @@ class DoneTests(Patched):
 
     def test_texts(self):
         self.assertEqual(done_text("de", "A", {"kwh": 5})[1], "Ladung fertig: 5,0 kWh")
-        self.assertEqual(done_text("en", "A", {"kwh": 18.44, "sun_pct": 62}, 85.4)[1], "Charge done: 18.4 kWh, 62 % sun, battery 85 %")
-        self.assertEqual(done_text("de", "A", {"kwh": 7.25}, 70)[1], "Ladung fertig: 7,2 kWh, Akku 70 %")
+        self.assertEqual(done_text("en", "A", {"kwh": 18.44, "sun_pct": 62}, 85.4)[1], "Charge done: 18.4 kWh, 62 % sun, car battery 85 %")
+        self.assertEqual(done_text("de", "A", {"kwh": 7.25}, 70)[1], "Ladung fertig: 7,2 kWh, Auto-Akku 70 %")
         self.assertIsNone(done_text("de", "A", None))
 
 

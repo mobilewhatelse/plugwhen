@@ -236,7 +236,7 @@ def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tup
     if sun is not None:
         parts.append(f"{sun} % " + ("Sonne" if de else "sun"))
     if battery is not None:
-        parts.append(("Akku" if de else "battery") + f" {battery} %")
+        parts.append(("Auto-Akku" if de else "car battery") + f" {battery} %")
     return f"Plugwhen · {name}", ("Ladung fertig: " if de else "Charge done: ") + ", ".join(parts)
 
 

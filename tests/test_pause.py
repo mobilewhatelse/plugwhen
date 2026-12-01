@@ -210,9 +210,9 @@ class TextTests(unittest.TestCase):
     def test_done_texts(self):
         from messages import done_text
 
-        self.assertEqual(done_text("de", "A", {"kwh": 18.4, "sun_pct": 62}, 85), ("Plugwhen · A", "Ladung fertig: 18,4 kWh, 62 % Sonne, Akku 85 %"))
+        self.assertEqual(done_text("de", "A", {"kwh": 18.4, "sun_pct": 62}, 85), ("Plugwhen · A", "Ladung fertig: 18,4 kWh, 62 % Sonne, Auto-Akku 85 %"))
         self.assertEqual(done_text("de", "A", {"kwh": 18.4})[1], "Ladung fertig: 18,4 kWh")
-        self.assertEqual(done_text("en", "A", {"kwh": 18.4}, 85)[1], "Charge done: 18.4 kWh, battery 85 %")
+        self.assertEqual(done_text("en", "A", {"kwh": 18.4}, 85)[1], "Charge done: 18.4 kWh, car battery 85 %")
         self.assertEqual(done_text("en", "A", {"kwh": 3, "sun_pct": 100})[1], "Charge done: 3.0 kWh, 100 % sun")
         for bad in (None, "x", {}, {"kwh": "?"}, {"kwh": 1, "sun_pct": "x"}):
             self.assertIsNone(done_text("de", "A", bad))

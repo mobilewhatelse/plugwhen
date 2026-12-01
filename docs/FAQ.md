@@ -234,7 +234,7 @@ The button per car charges at once at full power up to the target (at least the 
 Only in *Direct* and *Via evcc* (evcc mode `now`); in *Learn* and *Off* only a hint; during a pause it does nothing but say so. The guard still limits the peak.
 
 **When do I get the message *Charge done*?**
-Switch *Message: charge done* per car (default off): one message per finished charge through the car's notify services, for example "Charge done: 18.4 kWh, 62 % sun, battery 85 %" (sun
+Switch *Message: charge done* per car (default off): one message per finished charge through the car's notify services, for example "Charge done: 18.4 kWh, 62 % sun, car battery 85 %" (sun
 share only when measured, battery only when known). Nothing without notify services; during a pause it is dropped.
 
 **How are the costs computed?**
