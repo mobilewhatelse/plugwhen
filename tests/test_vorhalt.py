@@ -13,8 +13,8 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from vorhalt import (CAP_H, MIN_AHEAD, guard_reserve, lead_time, mean_power, needs_grid, quarter_power,  # noqa: E402
-                     throttle_lead)
+from vorhalt import (CAP_H, MIN_AHEAD, PLAN_MAX_AGE, guard_plan, guard_reserve, lead_time, mean_power,  # noqa: E402
+                     needs_grid, quarter_power, throttle_lead)
 
 TZ = timezone(timedelta(hours=1))
 DEP = datetime(2026, 12, 1, 6, 0, tzinfo=TZ)
@@ -166,7 +166,8 @@ class ThrottleLeadTests(unittest.TestCase):
         self.assertEqual(r["reason"], "throttle")
 
     def test_guard_paused_no_lead(self):
-        self.assertEqual(self.lead(guard={**GUARD, "paused": True}), {"lead_min": 0, "p_eff_kw": None, "reason": "paused"})
+        self.assertEqual(self.lead(guard={**GUARD, "paused": True}),
+                         {"lead_min": 0, "p_eff_kw": None, "reason": "paused", "source": "estimate"})
 
     def test_link_off_no_lead(self):
         self.assertEqual(self.lead(guard={**GUARD, "linked": False})["lead_min"], 0)
@@ -188,6 +189,111 @@ class ThrottleLeadTests(unittest.TestCase):
 
     def test_no_energy_no_lead(self):
         self.assertEqual(throttle_lead(0.0, DEP, NOW, 11.0, EFF, guard=GUARD, load=LOAD, target_kw=9.5, windows=GRID)["lead_min"], 0)
+
+
+# the guard's own reserve plan (viertelstunden_waechter, branch reserve-plan): 96 quarter hours from the current one, the reserve
+# only in the risk quarter hours. 01.12.: risk window 04:30 with a spike of 11.3 kW over a typical 0.3 kW - 3.0 kW (the cap) in
+# 04:30 and 04:45, the guard's target 9.5 kW.
+RISK = (datetime(2026, 12, 1, 4, 30, tzinfo=TZ), datetime(2026, 12, 1, 4, 45, tzinfo=TZ))
+
+
+def reserve_plan(first: datetime = NOW, n: int = 96, target: float = 9.5, risk=RISK) -> list[dict]:
+    return [{"start": (first + k * Q).isoformat(), "reserve_kw": 3.0 if first + k * Q in risk else 0.0, "target_kw": target}
+            for k in range(n)]
+
+
+ESTIMATE = {**GUARD, "windows": [{"start": RISK[0].isoformat(), "end": (RISK[1] + Q).isoformat(), "high_kw": 11.3,
+                                  "typical_kw": 0.3}]}
+PLANNED = {**ESTIMATE, "reserve_plan": reserve_plan(), "reserve_plan_computed_at": (NOW - timedelta(minutes=5)).isoformat()}
+
+
+class ReservePlanTests(unittest.TestCase):
+    def lead(self, guard, **kw):
+        args = {"guard": guard, "load": LOAD, "target_kw": 9.5, "windows": GRID}
+        args.update(kw)
+        return throttle_lead(ENERGY, DEP, NOW, 11.0, EFF, **args)
+
+    def test_case_of_01_12_plan_and_estimate_of_the_same_size(self):
+        plan, est = self.lead(PLANNED), self.lead(ESTIMATE)
+        self.assertEqual((plan["reason"], plan["source"]), ("throttle", "plan"))
+        self.assertEqual((est["reason"], est["source"]), ("throttle", "estimate"))
+        self.assertGreaterEqual(plan["lead_min"], 40)
+        self.assertLessEqual(abs(plan["lead_min"] - est["lead_min"]), 10)
+        self.assertLessEqual(abs(plan["p_eff_kw"] - est["p_eff_kw"]), 0.5)
+
+    def test_power_from_the_plan_reserve_only_in_the_risk_quarters(self):
+        reserve, targets = guard_plan(PLANNED, NOW, DEP)
+        self.assertEqual(reserve, {RISK[0]: 3.0, RISK[1]: 3.0})
+        p = quarter_power(NOW, DEP, 11.0, load=LOAD, target_kw=None, reserve=reserve, targets=targets)
+        self.assertEqual(p[datetime(2026, 12, 1, 3, 0, tzinfo=TZ)], 8.5)    # 9.5 - house 1.0, no reserve before the risk
+        self.assertEqual(p[RISK[0]], 5.5)                                   # 9.5 - 1.0 - 3.0
+        self.assertEqual(p[datetime(2026, 12, 1, 5, 0, tzinfo=TZ)], 8.5)
+
+    def test_the_target_comes_from_the_plan_not_from_plugwhen(self):
+        guard = {**PLANNED, "reserve_plan": reserve_plan(target=7.5, risk=())}
+        _, targets = guard_plan(guard, NOW, DEP)
+        p = quarter_power(NOW, DEP, 11.0, load=LOAD, target_kw=9.5, reserve={}, targets=targets)
+        self.assertEqual(p[NOW + Q], 6.5)
+        r = self.lead(guard, target_kw=None)                                # even without a target of Plugwhen
+        self.assertEqual((r["reason"], r["source"]), ("throttle", "plan"))
+        self.assertLess(r["p_eff_kw"], 7.0)
+
+    def test_empty_plan_no_throttling_expected(self):
+        r = self.lead({**PLANNED, "reserve_plan": []})
+        self.assertEqual(r, {"lead_min": 0, "p_eff_kw": None, "reason": "none", "source": "plan"})
+
+    def test_stale_plan_falls_back_to_the_estimate(self):
+        self.assertEqual(PLAN_MAX_AGE, timedelta(hours=1))
+        est = self.lead(ESTIMATE)
+        for at in ((NOW - timedelta(minutes=61)).isoformat(), None, "kaputt", "2026-11-30T21:00:00"):   # old, missing, no zone
+            with self.subTest(at=at):
+                guard = {**PLANNED, "reserve_plan_computed_at": at, "reserve_plan": []}
+                self.assertIsNone(guard_plan(guard, NOW, DEP))
+                self.assertEqual(self.lead(guard), est)
+        guard = {**PLANNED, "reserve_plan_computed_at": (NOW - timedelta(minutes=59)).isoformat()}
+        self.assertEqual(self.lead(guard)["source"], "plan")
+
+    def test_missing_attribute_falls_back_to_the_estimate(self):
+        for guard in (ESTIMATE, {**PLANNED, "reserve_plan": None}, {**PLANNED, "reserve_plan": "x"}):
+            with self.subTest(plan=guard.get("reserve_plan")):
+                self.assertIsNone(guard_plan(guard, NOW, DEP))
+                self.assertEqual(self.lead(guard), self.lead(ESTIMATE))
+        broken = {**PLANNED, "reserve_plan": [{"start": "x"}, {"reserve_kw": 1.0}]}   # nothing usable in it: as missing
+        self.assertEqual(self.lead(broken)["source"], "estimate")
+
+    def test_gap_before_and_after_the_plan_last_known_target_without_reserve(self):
+        # the plan begins an hour later and holds 8 quarter hours only: not the estimate, the target known from the plan
+        first = NOW + timedelta(hours=1)
+        guard = {**PLANNED, "reserve_plan": reserve_plan(first, 8, target=7.5, risk=(first + Q,))}
+        reserve, targets = guard_plan(guard, NOW, DEP)
+        self.assertEqual(reserve, {first + Q: 3.0})
+        self.assertEqual((targets[NOW], targets[first + 2 * Q], targets[DEP - Q]), (7.5, 7.5, 7.5))
+        guard["reserve_plan"][3]["target_kw"] = 8.0
+        _, targets = guard_plan(guard, NOW, DEP)
+        self.assertEqual((targets[first + 3 * Q], targets[first + 4 * Q], targets[DEP - Q]), (8.0, 7.5, 7.5))
+        guard["reserve_plan"][-1]["target_kw"] = 9.0
+        _, targets = guard_plan(guard, NOW, DEP)
+        self.assertEqual(targets[DEP - Q], 9.0)                           # after the plan: its last target
+
+    def test_quarters_of_the_plan_before_now_are_not_used(self):
+        first = NOW - timedelta(minutes=30)
+        guard = {**PLANNED, "reserve_plan": reserve_plan(first, risk=(first, NOW))}
+        reserve, _ = guard_plan(guard, NOW + timedelta(minutes=7), DEP)
+        self.assertEqual(reserve, {NOW: 3.0})
+
+    def test_conditions_first_with_a_plan_too(self):
+        for kw, why in (({"paused": True}, "paused"), ({"predictive": False}, "predictive_off"), ({"mode": "observe"}, "guard_off")):
+            with self.subTest(why=why):
+                r = self.lead({**PLANNED, **kw})
+                self.assertEqual((r["lead_min"], r["reason"], r["source"]), (0, why, "plan"))
+
+    def test_source(self):
+        self.assertIsNone(self.lead(None)["source"])
+        self.assertIsNone(self.lead({**PLANNED, "linked": False})["source"])
+        self.assertIsNone(self.lead(PLANNED, windows=SUN)["source"])
+        self.assertEqual(self.lead(PLANNED)["source"], "plan")
+        self.assertEqual(self.lead(GUARD)["source"], "estimate")
+        self.assertEqual(self.lead(ESTIMATE, load=None)["source"], "estimate")
 
 
 if __name__ == "__main__":

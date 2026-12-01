@@ -27,6 +27,9 @@ DEFAULT_HOUSE_KW = 1.0               # house load of a quarter hour the forecast
 # (viertelstunden_waechter forecast.reserve_kw: RESERVE_CAP_KW, RESERVE_MIN_KW)
 GUARD_RESERVE_CAP_KW = 3.0
 GUARD_RESERVE_MIN_KW = 0.5
+# a newer guard writes its reserve plan itself (status attributes reserve_plan, reserve_plan_computed_at); an older one than this
+# is not used (the estimate above again)
+PLAN_MAX_AGE = timedelta(hours=1)
 
 
 def _floor(t: datetime) -> datetime:
@@ -159,10 +162,67 @@ def guard_reserve(guard: dict[str, Any] | None, now: datetime, until: datetime) 
     return out, None
 
 
+def guard_plan(guard: dict[str, Any] | None, now: datetime, until: datetime
+               ) -> tuple[dict[datetime, float], dict[datetime, float]] | None:
+    """The guard's own reserve plan as (reserve, target) per quarter hour from now until `until`, or None: no plan (an older
+    guard, nothing usable in it) or one computed more than `PLAN_MAX_AGE` ago - then the estimate (`guard_reserve`) is used.
+
+    `guard["reserve_plan"]` = [{start, reserve_kw, target_kw}] (empty while the guard does not throttle ahead: no throttling
+    expected, both results empty). A quarter hour the plan does not hold (before its first or after its last entry, a gap)
+    takes the last target known from the plan (before the first: the first) and no reserve - never the estimate silently."""
+    plan = (guard or {}).get("reserve_plan")
+    if not isinstance(plan, list):
+        return None
+    at = _time((guard or {}).get("reserve_plan_computed_at"))
+    if at is None or now - at > PLAN_MAX_AGE:
+        return None
+    entries: list[tuple[datetime, float, float]] = []
+    for e in plan:
+        try:
+            start = _time(e.get("start"))
+            entry = (_floor(start), max(0.0, float(e.get("reserve_kw") or 0.0)), float(e["target_kw"])) if start else None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            entry = None
+        if entry is not None:
+            entries.append(entry)
+    if plan and not entries:
+        return None
+    entries.sort(key=lambda e: e[0])
+    reserve: dict[datetime, float] = {}
+    targets: dict[datetime, float] = {}
+    if not entries:
+        return reserve, targets
+    by_start = {e[0]: e for e in entries}
+    last = entries[0][2]
+    t = _floor(now)
+    for s, _, target in entries:   # the target known last before now
+        if s > t:
+            break
+        last = target
+    while t < until:
+        e = by_start.get(t)
+        if e is not None:
+            last = e[2]
+            if e[1] > 0:
+                reserve[t] = round(e[1], 3)
+        targets[t] = last
+        t += QUARTER
+    return reserve, targets
+
+
+def plan_source(guard: dict[str, Any] | None, now: datetime) -> str | None:
+    """Where the reserve comes from: plan (the guard's reserve plan), estimate (from its risk windows), None (no guard)."""
+    if not guard or not guard.get("linked"):
+        return None
+    return "plan" if guard_plan(guard, now, now) is not None else "estimate"
+
+
 def quarter_power(now: datetime, until: datetime, max_kw: float, *, load: list[dict[str, Any]] | None, target_kw: float | None,
-                  reserve: dict[datetime, float], others: dict[datetime, float] | None = None) -> dict[datetime, float]:
+                  reserve: dict[datetime, float], others: dict[datetime, float] | None = None,
+                  targets: dict[datetime, float] | None = None) -> dict[datetime, float]:
     """The power the guard leaves the car per quarter hour: below its target after the house (the typical value: the reserve
-    stands for the spike), other cars' plans and the reserve; at most the wallbox maximum, never below 0."""
+    stands for the spike), other cars' plans and the reserve; at most the wallbox maximum, never below 0. `targets`: the
+    guard's target per quarter hour (its reserve plan) instead of the one `target_kw`."""
     known = {q["t"]: q for q in (load or []) if isinstance(q, dict) and q.get("t") is not None}
     out: dict[datetime, float] = {}
     t = _floor(now)
@@ -171,7 +231,8 @@ def quarter_power(now: datetime, until: datetime, max_kw: float, *, load: list[d
         house = q.get("typical") if q.get("typical") is not None else q.get("high")
         house = float(house) if house is not None else DEFAULT_HOUSE_KW
         house += max(0.0, float((others or {}).get(t, 0.0)))
-        p = max_kw if target_kw is None else min(max_kw, float(target_kw) - house - reserve.get(t, 0.0))
+        target = targets.get(t, target_kw) if targets is not None else target_kw
+        p = max_kw if target is None else min(max_kw, float(target) - house - reserve.get(t, 0.0))
         out[t] = round(max(0.0, p), 3)
         t += QUARTER
     return out
@@ -193,18 +254,31 @@ def throttle_lead(energy_kwh: float | None, departure: datetime | None, now: dat
                   guard: dict[str, Any] | None, load: list[dict[str, Any]] | None, target_kw: float | None,
                   windows: list[dict[str, Any]] | None, others: dict[datetime, float] | None = None,
                   cap_h: float = CAP_H) -> dict[str, Any]:
-    """The lead with all its conditions: {lead_min, p_eff_kw, reason}. 0 with reason sun (no energy from the grid planned),
-    no_guard / paused / guard_off / predictive_off (`guard_reserve`), no_forecast (no load forecast with a target), else
-    `lead_time`."""
+    """The lead with all its conditions: {lead_min, p_eff_kw, reason, source}. 0 with reason sun (no energy from the grid
+    planned), no_guard / paused / guard_off / predictive_off (`guard_reserve`), no_forecast (no load forecast with a target),
+    none for an empty reserve plan of the guard (no throttling expected), else `lead_time`.
+
+    source (`plan_source`): plan - the guard's reserve plan gives the reserve and the target per quarter hour (`guard_plan`);
+    estimate - an older guard or a plan older than an hour: the reserve from its risk windows, Plugwhen's `target_kw`."""
+    def result(reason: str, source: str | None) -> dict[str, Any]:
+        return {"lead_min": 0, "p_eff_kw": None, "reason": reason, "source": source}
+
     if not needs_grid(windows):
-        return {"lead_min": 0, "p_eff_kw": None, "reason": "sun"}
+        return result("sun", None)
     if departure is None or departure <= now:
-        return {"lead_min": 0, "p_eff_kw": None, "reason": "no_departure"}
+        return result("no_departure", None)
+    source = plan_source(guard, now)
     reserve, why = guard_reserve(guard, now, departure)
     if reserve is None:
-        return {"lead_min": 0, "p_eff_kw": None, "reason": why}
-    if target_kw is None or not load:
-        return {"lead_min": 0, "p_eff_kw": None, "reason": "no_forecast"}
-    power = quarter_power(now, departure, max_kw, load=load, target_kw=target_kw, reserve=reserve, others=others)
+        return result(why, source)
+    targets = None
+    if source == "plan":
+        reserve, targets = guard_plan(guard, now, departure)
+        if not targets:
+            return result("none", source)
+    if (targets is None and target_kw is None) or not load:
+        return result("no_forecast", source)
+    power = quarter_power(now, departure, max_kw, load=load, target_kw=target_kw, reserve=reserve, others=others,
+                          targets=targets)
     r = lead_time(energy_kwh, departure, now, max_kw, power, efficiency, cap_h)
-    return {k: r[k] for k in ("lead_min", "p_eff_kw", "reason")}
+    return {**{k: r[k] for k in ("lead_min", "p_eff_kw", "reason")}, "source": source}
