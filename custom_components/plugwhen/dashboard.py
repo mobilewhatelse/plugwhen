@@ -148,6 +148,7 @@ TEXT = {
         v_today="Heute", v_week="Woche", td_h="Was heute zu tun ist", td_way="Der Weg bis zur Abfahrt", wk_h="Die Woche",
         
         ct_trip="Die Wallbox lädt selbst bis zur Abfahrt (Abfahrtsmodus).", ct_direct="Plugwhen schaltet die Wallbox nach diesem Plan.",
+        th_lead="Start {n} min früher wegen erwarteter Drosselung.",
         ct_evcc_w="evcc lädt nach diesem Plan.", ct_evcc="Betriebsart evcc: der Plan wird an evcc übergeben.",
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
@@ -285,6 +286,7 @@ TEXT = {
         v_today="Today", v_week="Week", td_h="What to do today", td_way="The way to the departure", wk_h="The week",
         
         ct_trip="The wallbox charges by itself until the departure (next-trip mode).", ct_direct="Plugwhen switches the wallbox by this plan.",
+        th_lead="Start {n} min earlier because throttling is expected.",
         ct_evcc_w="evcc charges by this plan.", ct_evcc="Mode evcc: the plan is handed to evcc.",
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
@@ -515,9 +517,12 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
     # the view "today" (0.10.2): what to do today in words (left), the state of charge and "ready" (right), the control below;
     # the texts come from the plan sensor's attribute `today` (heute.py), every value through .get
     plan_a = _attrs(ids["charge_plan"])
+    # start lead for an expected throttling (vorhalt.py): only shown, only while there is one; no message on purpose
+    lead_line = ("{% set th = state_attr('" + ids["charge_plan"] + "', 'throttle_lead_min') or 0 %}{% if th > 0 %}\n\n"
+                 + t["th_lead"].replace("{n}", "{{ th }}") + "{% endif %}")
     td_left = (
         "{% set a = " + plan_a + " %}{% set d = a.get('today') or {} %}{% if d.get('title') %}"
-        "_" + t["td_h"] + "_\n## {{ d.get('title') }}\n{{ d.get('text') or '' }}"
+        "_" + t["td_h"] + "_\n## {{ d.get('title') }}\n{{ d.get('text') or '' }}" + lead_line +
         "{% set m = states('" + ids["mode"] + "') %}{% set e = a.get('evcc_plan') or {} %}"
         "{% set sr = " + _attrs(ids["switch_ready"]) + " %}\n\n<small>"
         "{% if a.get('wallbox_decides') %}" + t["ct_trip"] + "{% elif m == 'direct' %}" + t["ct_direct"]
@@ -636,7 +641,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "heading", "heading": head(t["g_plan"]), "icon": "mdi:calendar-clock"},
             sub(t["plan_h"], "mdi:calendar-clock"),
             {"type": "markdown", "show_empty": False, "content": _chart(plan_id)
-             + "{% if state_attr('" + plan_id + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}"},
+             + "{% if state_attr('" + plan_id + "', 'wallbox_decides') %}\n\n_" + t["plan_wallbox"] + wb_note + "_{% endif %}" + lead_line},
             sub(t["g_values"], "mdi:car-clock"),
             {"type": "tile", "entity": ids["readiness"], "name": t["ready"]},
             {"type": "tile", "entity": ids["departure"], "name": t["departure"]},

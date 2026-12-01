@@ -343,6 +343,34 @@
           "infeasible": "Ziel nicht erreichbar",
           "no_departure": "Keine Abfahrt",
           "unknown_soc": "Ladestand unbekannt"
+        },
+        "state_attributes": {
+          "throttle_lead_min": {
+            "name": "Startvorhalt Drosselung"
+          },
+          "p_eff_kw": {
+            "name": "Erwartete Ladeleistung"
+          },
+          "throttle_reason": {
+            "name": "Grund des Startvorhalts",
+            "state": {
+              "throttle": "Drosselung erwartet",
+              "capped": "Drosselung erwartet (höchstens 3 h)",
+              "now": "Drosselung erwartet (Start sofort)",
+              "none": "Keine Drosselung erwartet",
+              "sun": "Nur Sonne",
+              "no_guard": "Kein Wächter gekoppelt",
+              "paused": "Pause",
+              "guard_off": "Wächter nicht aktiv",
+              "predictive_off": "Vorausschauend drosseln ist aus",
+              "no_forecast": "Keine Lastprognose",
+              "no_energy": "Nichts zu laden",
+              "no_departure": "Keine Abfahrt",
+              "no_trip": "Keine Abfahrt in den nächsten 24 Stunden",
+              "not_used": "Nicht verwendet (nur Betriebsart direct mit Abfahrtsmodus)",
+              "error": "Nicht berechnet"
+            }
+          }
         }
       },
       "habit": {

@@ -151,7 +151,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     (for example the quarter-hour peak guard): `windows`, `needed_kwh`, `planned_kwh`, `departure`, `target_soc`, `executed`."""
 
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
-                                        "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt"})
+                                        "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt",
+                                        "throttle_lead_min", "p_eff_kw", "throttle_reason"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -202,6 +203,9 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "wallbox_decides": v.mode == "direct" and self.plug.wallbox_control(v).get("variant") == "trip",
             # such a wallbox plans its start with a power of its own: learned from its starts, only shown (None for other wallboxes)
             "wallbox_start": self._wallbox_start(),
+            # ... and gets the departure earlier by this lead when the guard is expected to throttle (vorhalt.py, only shown)
+            "throttle_lead_min": (v.throttle or {}).get("lead_min") or 0, "p_eff_kw": (v.throttle or {}).get("p_eff_kw"),
+            "throttle_reason": (v.throttle or {}).get("reason"),
             "horizon": v.horizon, "horizon_chart": chart_horizon(v.horizon, self.hass.config.language),
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),

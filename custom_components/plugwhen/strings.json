@@ -343,6 +343,34 @@
           "infeasible": "Target not reachable",
           "no_departure": "No departure",
           "unknown_soc": "State of charge unknown"
+        },
+        "state_attributes": {
+          "throttle_lead_min": {
+            "name": "Start lead for throttling"
+          },
+          "p_eff_kw": {
+            "name": "Expected charging power"
+          },
+          "throttle_reason": {
+            "name": "Reason of the start lead",
+            "state": {
+              "throttle": "Throttling expected",
+              "capped": "Throttling expected (at most 3 h)",
+              "now": "Throttling expected (start now)",
+              "none": "No throttling expected",
+              "sun": "Sun only",
+              "no_guard": "No guard linked",
+              "paused": "Pause",
+              "guard_off": "Guard not active",
+              "predictive_off": "Throttle ahead by forecast is off",
+              "no_forecast": "No load forecast",
+              "no_energy": "Nothing to charge",
+              "no_departure": "No departure",
+              "no_trip": "No departure within 24 hours",
+              "not_used": "Not used (only mode direct with next-trip mode)",
+              "error": "Not computed"
+            }
+          }
         }
       },
       "habit": {
