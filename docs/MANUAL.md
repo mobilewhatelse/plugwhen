@@ -422,7 +422,13 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    the plan takes energy from the grid; otherwise, in a pause and with lead 0 the real departure is written. Only written while the car
    does not charge yet: a running charge keeps its time (until unplugged), and a moved time is never in the past (then the real departure).
    The dashboard shows "Start {n} min earlier because throttling is expected" (*Today* and the plan), the plan sensor the attributes
-   `throttle_lead_min`, `p_eff_kw` and `throttle_reason`; no message is sent. The mode *Via evcc* is not changed.
+   `throttle_lead_min`, `p_eff_kw`, `throttle_reason` and `throttle_source`; no message is sent. The mode *Via evcc* is not changed.
+   **Where the reserve comes from:** a guard with its own reserve plan (attribute `reserve_plan` of its status sensor) gives the target
+   and the reserve per quarter hour; Plugwhen takes the power per quarter hour as the wallbox maximum or the guard's target less the
+   house load and that reserve, whichever is lower (`throttle_source` *plan*). An empty plan (the guard does not throttle ahead, for
+   example in its pause) means no throttling expected: lead 0. A quarter hour the plan does not hold takes the last target known from
+   the plan without a reserve. An older guard without the plan, or a plan computed more than an hour ago: the estimate from its risk
+   windows as before (`throttle_source` *estimate*).
 
 **With evcc, evcc controls; without evcc, Plugwhen does.** A car linked to an evcc vehicle gets the mode *Via evcc*, a car without that
 link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the car. The peak guard still has the last word.

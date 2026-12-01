@@ -249,8 +249,14 @@ fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfa
    „Vorausschauend drosseln“ an ist und der Plan Strom aus dem Netz braucht; sonst, in einer Pause und bei Vorhalt 0 wird die echte
    Abfahrt geschrieben. Geschrieben wird nur, solange das Auto noch nicht lädt: Eine laufende Ladung behält ihre Uhrzeit (bis zum
    Abstecken), und eine vorgezogene Uhrzeit liegt nie in der Vergangenheit (dann die echte Abfahrt). Das Dashboard zeigt „Start {n} min
-   früher wegen erwarteter Drosselung“ (*Heute* und beim Plan), der Ladeplan-Sensor die Attribute `throttle_lead_min`, `p_eff_kw` und
-   `throttle_reason`; eine Meldung gibt es dafür nicht. Die Betriebsart „Über evcc“ bleibt unverändert.
+   früher wegen erwarteter Drosselung“ (*Heute* und beim Plan), der Ladeplan-Sensor die Attribute `throttle_lead_min`, `p_eff_kw`,
+   `throttle_reason` und `throttle_source`; eine Meldung gibt es dafür nicht. Die Betriebsart „Über evcc“ bleibt unverändert.
+   **Woher die Reserve kommt:** Ein Wächter mit eigenem Reserve-Plan (Attribut `reserve_plan` seines Status-Sensors) liefert Ziel und
+   Reserve je Viertelstunde; die Leistung je Viertelstunde ist dann das Kleinere aus Wallbox-Maximum und Ziel des Wächters minus
+   Hausverbrauch und Reserve (`throttle_source` *plan*). Ein leerer Plan (der Wächter drosselt nicht vorausschauend, etwa in seiner
+   Pause) heißt: keine Drosselung erwartet, Vorhalt 0. Eine Viertelstunde, die der Plan nicht enthält, nimmt das zuletzt bekannte Ziel
+   aus dem Plan ohne Reserve. Ein älterer Wächter ohne Plan oder ein Plan, der älter als eine Stunde ist: die bisherige Schätzung aus
+   seinen Risikofenstern (`throttle_source` *estimate*).
 
 **Mit evcc steuert evcc, ohne evcc Plugwhen:** Ein Auto, das mit einem evcc-Fahrzeug verknüpft ist, bekommt die Betriebsart „Über evcc“,
 ein Auto ohne evcc-Verknüpfung „Direkt“. Nie beides: „Off“ heißt in evcc „Laden gesperrt“, Plugwhen kann also keine Wallbox steuern, die
