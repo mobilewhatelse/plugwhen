@@ -238,3 +238,15 @@ def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tup
     if battery is not None:
         parts.append(("Akku" if de else "battery") + f" {battery} %")
     return f"Plugwhen · {name}", ("Ladung fertig: " if de else "Charge done: ") + ", ".join(parts)
+
+
+def message_kind(key: str | None) -> str:
+    """The kind of a message for the timeline of "Latest messages", from its sent key: ahead (heads-up, warning that the car will not
+    be ready), remind (plug in), safety, done, pause, learn (learn mode through); anything else info."""
+    k = str(key or "")
+    for prefix, kind in (("ahead:", "ahead"), ("safety-", "safety"), ("done:", "done"), ("pause-", "pause"), ("switch_ready", "learn")):
+        if k.startswith(prefix):
+            return kind
+    if len(k) > 11 and k[4] == "-" and k[10] == ":":   # "YYYY-MM-DD:<notice kind>" (notice.dedupe_key, reminder_key)
+        return "remind" if "plug" in k[11:] else "ahead"
+    return "info"

@@ -635,10 +635,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ]},
         {"type": "grid", "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
             {"type": "heading", "heading": head(t["msg_h"]), "icon": "mdi:message-text-clock-outline"},
-            {"type": "markdown", "content": (
-                "{% set m = state_attr('" + ids["notice_enabled"] + "', 'recent') or [] %}{% for x in m[:10] %}"
-                "- **{{ (x.t | as_datetime | as_local).strftime('%d.%m. %H:%M') }}** {{ x.text }}\n"
-                "{% else %}" + t["msg_none"] + "{% endfor %}")},
+            # the timeline (charts.chart_messages); nothing while there is no message; the text list is only the alternative (messages_alt)
+            {"type": "markdown", "show_empty": False, "content": _chart(ids["notice_enabled"], "messages_chart", "messages_alt")},
         ]},
     ]
     # tab Week: one row per day with the departures text and the basis; then the trips of the calendar

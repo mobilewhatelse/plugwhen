@@ -635,6 +635,8 @@ Entitäts-IDs, Adressen und Uhrzeiten sind entfernt. Danach zeigt eine Benachric
 
 **Wo stehen die Meldungen?** Jede Meldung von Plugwhen (Warnungen, Erinnerungen, Pause, „Ladung fertig“) steht in der Karte *Letzte Hinweise* (die letzten 10) und im Home-Assistant-*Protokoll* (Eintrag „Plugwhen · Auto“), auch wenn du sie am Handy weggewischt hast.
 
+**Die Zeitleiste:** Die Karte *Letzte Hinweise* zeigt sie als senkrechte Zeitleiste, neueste oben: ein farbiger Punkt je Meldung (Vorschau orange, Erinnerung gelb, Sicherheit rot, Ladung fertig grün, Pause blau, Lernmodus und Hinweise grau), die Uhrzeit, der Text auf zwei Zeilen gekürzt und ein Trenner je Tag. *Ladung fertig* zeigt einen kleinen Balken Sonne gegen Netz und eine Pause ihre Dauer, nur wenn die Meldung es sagt. Die vollen Texte sind der Alternativtext der Grafik. Ohne Meldung ist die Karte ausgeblendet. Nach dem Update das Dashboard neu erstellen.
+
 
 **Gäste oder Party: wie pausiere ich Plugwhen?** Bei *Pause* (Einstellungen im Dashboard) eine Zeit wählen, 1 bis 24 Stunden. Plugwhen
 schaltet dann nichts und gibt zurück, was es selbst gesetzt hat; ist evcc eingerichtet, gibt es auch seinen Plan und Ladepunkt-Modus

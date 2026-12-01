@@ -19,6 +19,7 @@ is needed. The greys follow the option "Colour scheme of the graphics" (ui_baust
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -66,6 +67,8 @@ T = {
         k_title="Kosten je Woche: Netz und Sonne (entgangene Einspeisung)", k_grid="Netz", k_sun="Sonne",
         k_none="Noch keine Ladung mit Kosten in den letzten Wochen", k_last="Letzte Ladung: {e} für {k} kWh",
         k_est="ohne Sonnenmessung: alles als Netz gezählt", k_alt="Kosten je Woche",
+        m_title="Letzte Hinweise", m_today="Heute", m_yesterday="Gestern", m_sun="Sonne", m_grid="Netz",
+        m_kinds=dict(ahead="Vorschau", remind="Erinnerung", safety="Sicherheit", done="Ladung fertig", pause="Pause", learn="Lernmodus", info="Hinweis"),
     ),
     "en": dict(
         cover="Days on which the range would have been enough", only_reserve="fixed reserve only ({km} km)", with_learning="reserve plus learned",
@@ -99,6 +102,8 @@ T = {
         k_title="Costs per week: grid and sun (feed-in given up)", k_grid="grid", k_sun="sun",
         k_none="No charge with costs in the last weeks yet", k_last="Last charge: {e} for {k} kWh",
         k_est="no sun measurement: all counted as grid", k_alt="Costs per week",
+        m_title="Latest messages", m_today="Today", m_yesterday="Yesterday", m_sun="sun", m_grid="grid",
+        m_kinds=dict(ahead="Heads-up", remind="Reminder", safety="Safety", done="Charge done", pause="Pause", learn="Learn mode", info="Note"),
     ),
 }
 
@@ -699,3 +704,118 @@ def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[
         body.append(_text(left, H - 10, line, size=11))
     alt = t["k_alt"] + ": " + ", ".join(f"{w.get('monday')} {_eur(float(w.get('eur') or 0.0), lang)}" for w in weeks if w.get("charges"))
     return _svg(W, H, "".join(body)), alt
+
+
+MESSAGE_COLOURS = {"ahead": ORANGE, "remind": SUN, "safety": RED, "done": GREEN, "pause": BLUE, "learn": GREY, "info": GREY}
+MESSAGES_SHOWN = 10
+_SUN_PCT = re.compile(r"(\d{1,3}) ?% (?:Sonne|sun)(?!\w)")
+_PAUSE_UNTIL = re.compile(r"^Pause (?:bis|until) (\d{2}):(\d{2})(?!\d)")
+
+
+def _wrap(text: str, width: int, lines: int) -> list[str]:
+    """`text` on at most `lines` lines of `width` characters; what does not fit ends in an ellipsis."""
+    words, out, cur = text.split(), [], ""
+    for w in words:
+        while len(w) > width:   # a word longer than a line is cut
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(w[:width])
+            w = w[width:]
+        if cur and len(cur) + 1 + len(w) > width:
+            out.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    if cur:
+        out.append(cur)
+    if len(out) > lines:
+        out = out[:lines]
+        out[-1] = out[-1][:max(1, width - 1)].rstrip() + "…"
+    return out
+
+
+def _duration(minutes: int, lang: str | None) -> str:
+    h, m = divmod(minutes, 60)
+    return f"{h} h {m} min" if h and m else (f"{h} h" if h else f"{m} min")
+
+
+def chart_messages(items: list[Any] | None, lang: str | None = None, now: datetime | None = None) -> tuple[str | None, str]:
+    """"Latest messages" as a vertical timeline (concept KONZEPT_MELDUNGEN_ZEITLEISTE): newest on top, a coloured dot on a line per
+    message (colour and the small word below the time by kind `k`: ahead, remind, safety, done, pause, learn, anything else info), the
+    time left, the text right on two lines (cut), a separator per day (today, yesterday, the date). "Charge done" gets a small bar sun
+    against grid when the text says the sun share, a pause its duration when the text says the end ("Pause until HH:MM"); otherwise
+    no bar. Up to 10 entries; (None, "") without a readable entry: then the dashboard shows nothing. The second value is the text
+    alternative (every message in full)."""
+    t = _t(lang)
+    now = now or datetime.now().astimezone()
+    rows: list[tuple[datetime, str, str]] = []
+    for x in items or []:
+        try:
+            when = datetime.fromisoformat(str(x["t"]))
+            text = " ".join(str(x["text"]).split())
+        except (TypeError, KeyError, ValueError):
+            continue
+        if not text:
+            continue
+        when = when.astimezone(now.tzinfo) if when.tzinfo and now.tzinfo else when.replace(tzinfo=now.tzinfo)
+        kind = x.get("k") if x.get("k") in MESSAGE_COLOURS else "info"
+        rows.append((when, kind, text))
+        if len(rows) == MESSAGES_SHOWN:
+            break
+    if not rows:
+        return None, ""
+
+    def day_label(d: date) -> str:
+        return t["m_today"] if d == now.date() else (t["m_yesterday"] if d == now.date() - timedelta(days=1) else f"{d:%d.%m.}")
+
+    W, X, TX = 640, 96, 116
+    body, alt, y, last_day = [_text(10, 20, t["m_title"], weight="700", size=13)], [], 34, None
+    line_top = None
+    dots: list[tuple[float, str]] = []
+    for when, kind, text in rows:
+        if when.date() != last_day:
+            last_day = when.date()
+            body.append(_text(10, y + 14, day_label(last_day), weight="700", size=12).replace("<text ", "<text class='day' ", 1))
+            y += 26
+        colour = MESSAGE_COLOURS[kind]
+        lines = _wrap(text, 70, 2)
+        bar = None   # (label, [(share, colour, part)]) when the text allows it
+        if kind == "done":
+            m = _SUN_PCT.search(text)
+            if m and int(m.group(1)) <= 100:
+                pct = int(m.group(1))
+                bar = (f"{pct} % {t['m_sun']}", [(pct / 100, SUN, "sun"), (1 - pct / 100, BLUE, "net")], 200.0)
+        elif kind == "pause":
+            m = _PAUSE_UNTIL.match(text)
+            if m:
+                until = when.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+                if until <= when:
+                    until += timedelta(days=1)
+                minutes = int((until - when).total_seconds() // 60)
+                if 0 < minutes <= 24 * 60:
+                    bar = (_duration(minutes, lang), [(1.0, BLUE, "pause")], max(6.0, 200.0 * minutes / (24 * 60)))
+        h = 18 + 16 * len(lines) + (16 if bar else 0) + 6
+        cy = y + 9
+        dots.append((cy, colour))
+        body.append(_text(X - 16, y + 12, f"{when:%H:%M}", "end", fill=ui.TEXT_STARK, weight="700"))
+        body.append(_text(X - 16, y + 27, t["m_kinds"][kind], "end", size=11))
+        for i, line in enumerate(lines):
+            body.append(_text(TX, y + 12 + 16 * i, line, fill=ui.TEXT_STARK).replace("<text ", "<text class='tx' ", 1))
+        if bar:
+            label, parts, width = bar
+            bx, by = TX, y + 12 + 16 * len(lines) - 2
+            for share, bc, part in parts:
+                w = width * share
+                if w > 0.5:
+                    body.append(f"<rect class='bar' data-p='{part}' x='{bx:.1f}' y='{by:.1f}' width='{w:.1f}' height='8' rx='3' fill='{bc}'/>")
+                    bx += w
+            body.append(_text(bx + 8, by + 8, label, size=11))
+        alt.append(f"{day_label(when.date())} {when:%H:%M} {t['m_kinds'][kind]}: {text}")
+        y += h
+    H = y + 6
+    first, last = dots[0][0], dots[-1][0]
+    body.insert(1, f"<line x1='{X}' y1='{first:.1f}' x2='{X}' y2='{last:.1f}' stroke='{ui.TEXT_LEISE}' stroke-opacity='0.4' stroke-width='2'/>")
+    body.extend(f"<circle class='pt' cx='{X}' cy='{cy:.1f}' r='6' fill='{c}'/>" for cy, c in dots)
+    alt_text = "; ".join(alt).replace("[", "(").replace("]", ")").replace(chr(10), " ")
+    return _svg(W, H, "".join(body)), alt_text

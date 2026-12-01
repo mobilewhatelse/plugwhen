@@ -51,7 +51,7 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import PlugLog
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_digest, ahead_text, done_text, notice_text, pause_text, trip_route_text
+from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
@@ -517,7 +517,7 @@ class Plugwhen:
             services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x] if v.notice_enabled else []
             if not (services and await self._deliver(v, services, title, message, key)):
                 remember_sent(sent, key, SENT_KEEP)
-                self._remember_message(v, message)
+                self._remember_message(v, message, "pause")
                 self._store.async_delay_save(self._store_data, 10)
         except Exception as err:  # noqa: BLE001 - a message must never stop the pause
             _LOGGER.warning("Plugwhen: pause warning for %s not sent: %s", v.name, err)
@@ -527,7 +527,7 @@ class Plugwhen:
         whose warnings are on (each service once; without services only the log)."""
         _LOGGER.info("Plugwhen: %s", text)
         for v in self.vehicles.values():   # every message belongs in "Latest messages", with or without a phone (field find 01.12.2026)
-            self._remember_message(v, text)
+            self._remember_message(v, text, "pause")
         if self.vehicles:
             self._store.async_delay_save(self._store_data, 10)
         if not tell:
@@ -2403,7 +2403,7 @@ class Plugwhen:
         services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
         if not (services and await self._deliver(v, services, title, message, key)):
             remember_sent(sent, key, SENT_KEEP)
-            self._remember_message(v, message)
+            self._remember_message(v, message, "safety")
             self._store.async_delay_save(self._store_data, 10)
 
     def _min_soc(self, v: Vehicle) -> float:
@@ -3811,7 +3811,7 @@ class Plugwhen:
         if not delivered:
             return False
         remember_sent(sent, key, keep)
-        self._remember_message(v, message)
+        self._remember_message(v, message, message_kind(key))
         self._store.async_delay_save(self._store_data, 10)
         return True
 
@@ -3819,10 +3819,11 @@ class Plugwhen:
         return {"sent": self._sent, "messages": self._messages, "done": self._done_sent, "pause": self.pause.to_dict(),
                 "boost": {v.sub_id: v.boost.isoformat() for v in self.vehicles.values() if v.boost is not None}}
 
-    def _remember_message(self, v: Vehicle, message: str) -> None:
-        """Keep the message for the dashboard ('Latest messages'), newest first."""
+    def _remember_message(self, v: Vehicle, message: str, kind: str = "info") -> None:
+        """Keep the message for the dashboard ('Latest messages'), newest first, with its kind `k` (ahead, remind, safety, done, pause,
+        learn, info) for the timeline; entries stored before have no `k` and count as info."""
         kept = self._messages.setdefault(v.sub_id, [])
-        kept.insert(0, {"t": dt_util.now().isoformat(timespec="minutes"), "text": message})
+        kept.insert(0, {"t": dt_util.now().isoformat(timespec="minutes"), "text": message, "k": kind})
         del kept[MESSAGES_KEEP:]
         coro = self._logbook_write(v, message)
         try:   # and into the Home Assistant logbook ("Protokoll"): every message there too (field find 01.12.2026)

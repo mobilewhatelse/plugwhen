@@ -45,10 +45,10 @@ class DashboardTest(unittest.TestCase):
         overview = views[0]["sections"]
         heads = [c.get("heading") for s in overview for c in s["cards"] if c["type"] == "heading"]
         self.assertIn("Letzte Hinweise", heads)
-        md = [c["content"] for s in overview for c in s["cards"] if c["type"] == "markdown" and "'recent'" in c["content"]]
-        self.assertEqual(len(md), 1)
-        self.assertIn(f"state_attr('{ids('car')['notice_enabled']}', 'recent')", md[0])
-        self.assertIn("weggeklickt", md[0])                     # what shows while there is none yet
+        md = [c["content"] for s in overview for c in s["cards"] if c["type"] == "markdown" and "messages_chart" in c["content"]]
+        self.assertEqual(len(md), 1)                            # 0.11.0: the timeline graphic; the text list is its alternative
+        self.assertIn(f"state_attr('{ids('car')['notice_enabled']}', 'messages_chart')", md[0])
+        self.assertIn(f"state_attr('{ids('car')['notice_enabled']}', 'messages_alt')", md[0])
         try:
             import jinja2
         except ImportError:

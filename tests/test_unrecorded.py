@@ -27,11 +27,11 @@ def unrecorded(module: str, cls: str) -> set[str] | None:
 
 class UnrecordedTests(unittest.TestCase):
     def test_notice_switch_keeps_the_messages_out_of_the_database(self):
-        self.assertEqual(unrecorded("switch.py", "NoticeSwitch"), {"recent"})
+        self.assertEqual(unrecorded("switch.py", "NoticeSwitch"), {"recent", "messages_chart", "messages_alt"})
 
     def test_the_messages_are_still_an_attribute(self):
         """The dashboard reads them (state_attr ... 'recent'): only the recorder leaves them out."""
-        self.assertIn('{"recent": self.plug.recent_messages(self.vehicle)}', (PKG / "switch.py").read_text(encoding="utf-8"))
+        self.assertIn('"recent": recent, "messages_chart": svg, "messages_alt": alt or None', (PKG / "switch.py").read_text(encoding="utf-8"))
 
     def test_sun_share_keeps_its_tables_out_of_the_database(self):
         """0.10.2: last charge, week, month and the sun windows change with every charge; the recorder keeps only the percent."""

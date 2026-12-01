@@ -10,7 +10,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from homeassistant.util import dt as dt_util
+
 from . import PlugwhenEntry
+from .charts import chart_messages
 from .entity import PlugwhenEntity, PlugwhenMainEntity
 
 
@@ -54,7 +57,7 @@ class LearnKmSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
 class NoticeSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
     """Off: no warning is sent that the car will not be ready (the readiness sensor still shows it)."""
 
-    _unrecorded_attributes = frozenset({"recent"})   # up to 10 message texts: not into the database with every change
+    _unrecorded_attributes = frozenset({"recent", "messages_chart", "messages_alt"})   # up to 10 message texts and their timeline: not into the database with every change
     _attr_icon = "mdi:bell-ring-outline"
 
     def __init__(self, plug, vehicle) -> None:
@@ -72,7 +75,12 @@ class NoticeSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
     @property
     def extra_state_attributes(self) -> dict:
         """The latest messages to the phone (newest first), for the dashboard: a message swiped away stays readable."""
-        return {"recent": self.plug.recent_messages(self.vehicle)}
+        recent = self.plug.recent_messages(self.vehicle)
+        try:   # the timeline of the card "Latest messages" (charts.chart_messages); a display never breaks the switch
+            svg, alt = chart_messages(recent, self.hass.config.language, dt_util.now())
+        except Exception:  # noqa: BLE001
+            svg, alt = None, ""
+        return {"recent": recent, "messages_chart": svg, "messages_alt": alt or None}
 
     async def async_turn_on(self, **kwargs) -> None:
         self.vehicle.notice_enabled = True
