@@ -139,7 +139,8 @@ TEXT = {
         rd_low_trip="Das Auto war zur Abfahrt noch zu oft nicht so voll wie geplant (Ziel minus 3 Prozentpunkte).",
         rd_wb="Wallbox-Steuerung erkannt", rd_wb_trip="Abfahrtsmodus der Wallbox (Zeit und Energie, Sonne bleibt zuerst)",
         rd_wb_mode="Moduswechsel (Netz in den geplanten Fenstern, sonst Sonnenmodus)", rd_wb_buttons="Start und Stopp in den geplanten Fenstern",
-        rd_wb_none="keine (die Wallbox braucht einen Lademodus oder Start/Stopp in Home Assistant)",
+        rd_wb_switch="Schalter an/aus in den geplanten Netz-Viertelstunden",
+        rd_wb_none="keine (die Wallbox braucht einen Lademodus, Start/Stopp oder einen Schalter in Home Assistant; den Schalter kannst du auch beim Auto wählen)",
         rd_cur="Ladestrom", rd_cur_found="gefunden", rd_cur_none="nicht gefunden", rd_cur_num="Zahl", rd_cur_sel="Auswahlliste",
         rd_cur_to="bis", rd_cur_guard="wie beim Wächter", rd_cur_note="nur angezeigt, Plugwhen stellt den Ladestrom nur mit dem Schalter „Ladestrom zur Planung“",
         rd_cur_on="Plugwhen stellt ihn im Netzfenster auf die geplante Leistung",
@@ -287,7 +288,8 @@ TEXT = {
         rd_low_trip="The car still left too often less full than planned (target minus 3 percentage points).",
         rd_wb="Wallbox control found", rd_wb_trip="the next-trip mode of the wallbox (time and energy, the sun stays first)",
         rd_wb_mode="mode change (grid in the planned windows, else the sun mode)", rd_wb_buttons="start and stop in the planned windows",
-        rd_wb_none="none (the wallbox needs a charging mode or start/stop in Home Assistant)",
+        rd_wb_switch="switch on/off in the planned grid quarter hours",
+        rd_wb_none="none (the wallbox needs a charging mode, start/stop or a switch in Home Assistant; you can also choose the switch at the car)",
         rd_cur="Charging current", rd_cur_found="found", rd_cur_none="not found", rd_cur_num="number", rd_cur_sel="list",
         rd_cur_to="to", rd_cur_guard="as with the guard", rd_cur_note="only shown, Plugwhen sets the current only with the switch “Charging current to plan”",
         rd_cur_on="Plugwhen sets it to the planned power in grid windows",
@@ -513,7 +515,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{% endif %}"
         "{{ row(checks, 'solar', '" + t["rd_solar"] + "', '" + t["rd_days"] + "') }}{% endif %}"
         "**" + t["rd_wb"] + ":** {{ {'trip': '" + t["rd_wb_trip"] + "', 'mode': '" + t["rd_wb_mode"] + "', 'buttons': '"
-        + t["rd_wb_buttons"] + "'}.get(a.wallbox_control, '" + t["rd_wb_none"] + "') }}\n\n"
+        + t["rd_wb_buttons"] + "', 'switch': '" + t["rd_wb_switch"] + "'}.get(a.wallbox_control, '" + t["rd_wb_none"] + "') }}"
+        # L5: which switch Plugwhen would switch (a wrong one must show before the mode direct is offered)
+        "{% if (a.get('wallbox_entities') or {}).get('switch') %} ({{ a.get('wallbox_entities').get('switch') }}){% endif %}\n\n"
         # V2 (0.11.0): the charging current setting found on the wallbox; H: set only with the switch "charging current to plan"
         "{% set we = a.get('wallbox_entities') or {} %}{% if a.get('wallbox_control') %}**" + t["rd_cur"] + ":** "
         "{% if we.get('current') %}" + t["rd_cur_found"] + " ({{ '" + t["rd_cur_num"] + "' if we.get('current_kind') == 'number' else '"

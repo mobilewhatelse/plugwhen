@@ -170,6 +170,13 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Was heute zu tun ist", de)
         self.assertIn("What to do today", en)
 
+    def test_ready_shows_a_generic_wallbox_switch(self):
+        # L5: a switch found (or chosen by hand) is shown in "Ready to switch?" before the mode direct is offered
+        de = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "de"), ensure_ascii=False)
+        en = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "en"), ensure_ascii=False)
+        self.assertIn("'switch': 'Schalter an/aus in den geplanten Netz-Viertelstunden'", de)
+        self.assertIn("'switch': 'switch on/off in the planned grid quarter hours'", en)
+
     def test_only_standard_cards(self):
         views = build_views([{"name": "X", "ids": ids("x")}], "en")
         cards = [c for s in views[0]["sections"] for c in s["cards"]]

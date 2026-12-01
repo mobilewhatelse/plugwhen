@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from direct import (SOC_GAP_GRACE, below_delivered, detect, in_grid_window, next_action, quarter_kind, soc_gap_hold,  # noqa: E402
+from direct import (SOC_GAP_GRACE, below_delivered, detect, manual_caps, in_grid_window, next_action, quarter_kind, soc_gap_hold,  # noqa: E402
                     trip_energy_due, trip_energy_write_ok, trip_energy_written, trip_settings)
 
 CET = timezone(timedelta(hours=1))
@@ -296,6 +296,49 @@ class SocGapTest(unittest.TestCase):
         self.assertNotIn("trip_soc0", mine)
         mine["trip_written"] = {"kwh": 20.0, "soc": 80.0}
         self.assertTrue(trip_energy_write_ok(mine, 8.7, 83.0, True, self.CAP, self.EFF))   # new charge, from 83 %
+
+
+class SwitchDetectTest(unittest.TestCase):
+    """L5 (KONZEPT_ALLE_WALLBOXEN): a generic wallbox with a switch on/off, found on its device or chosen by hand."""
+
+    def test_a_charging_switch(self):
+        for eid in ("switch.box_laden", "switch.box_charging_enabled", "switch.box_allow_charging", "switch.box_ladefreigabe",
+                    "switch.box_charge"):
+            with self.subTest(eid=eid):
+                caps = detect([{"entity_id": eid, "domain": "switch"}])
+                self.assertEqual((caps["variant"], caps["switch"], caps["sun_exec"]), ("switch", eid, False))
+
+    def test_wrong_candidates(self):
+        for eid in ("switch.box_led", "switch.box_light", "switch.box_kabel_sperre", "switch.box_lock_charging",
+                    "switch.box_phase_charge", "switch.box_licht_laden", "switch.box_power"):
+            with self.subTest(eid=eid):
+                self.assertIsNone(detect([{"entity_id": eid, "domain": "switch"}])["variant"])
+
+    def test_the_order(self):
+        sw = {"entity_id": "switch.box_laden", "domain": "switch"}
+        buttons = [{"entity_id": "button.box_start", "domain": "button"}, {"entity_id": "button.box_stop", "domain": "button"}]
+        self.assertEqual(detect(buttons + [sw])["variant"], "buttons")
+        self.assertEqual(detect(WATTPILOT + [sw])["variant"], "trip")
+
+    def test_the_hand_choice_wins(self):
+        caps = manual_caps(detect(WATTPILOT), "input_boolean.attrappe", None)
+        self.assertEqual((caps["variant"], caps["switch"], caps["sun_exec"]), ("switch", "input_boolean.attrappe", False))
+        self.assertNotIn("mode", caps)                                 # the device's mode is not switched as well
+        self.assertEqual(caps["current"], "number.wattpilot_max_ladestrom")   # the device's current stays without a choice
+
+    def test_the_hand_choice_of_the_current(self):
+        num = {"entity_id": "input_number.attrappe_a", "domain": "input_number", "min": 6, "max": 16, "step": 1}
+        caps = manual_caps({"variant": None}, "switch.x", num)
+        self.assertEqual((caps["current"], caps["current_kind"], caps["current_min"], caps["current_max"], caps["current_source"],
+                          caps["current_ambiguous"]), ("input_number.attrappe_a", "number", 6, 16, "manual", False))
+        sel = {"entity_id": "input_select.attrappe_a", "domain": "input_select", "options": ["6 A", "10 A", "16 A"]}
+        caps = manual_caps(detect(WATTPILOT), None, sel)
+        self.assertEqual((caps["variant"], caps["current"], caps["current_kind"], caps["current_max"]), ("trip", "input_select.attrappe_a", "select", 16))
+        self.assertEqual(manual_caps({"variant": None}, None, {"entity_id": "input_select.x", "domain": "input_select",
+                                                               "options": ["a", "b"]}), {"variant": None})   # no amps: nothing
+
+    def test_without_a_choice_unchanged(self):
+        self.assertEqual(manual_caps(detect(WATTPILOT), None, None), detect(WATTPILOT))
 
 
 if __name__ == "__main__":

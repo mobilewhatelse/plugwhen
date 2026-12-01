@@ -19,7 +19,7 @@ from .const import (
     DEFAULT_CAPACITY_KWH, DEFAULT_CHARGE_MAX, DEFAULT_CHARGE_MIN, DEFAULT_CONSUMPTION_100, DEFAULT_NOTIFY_HOUR,
     DEFAULT_CHARGE_PREF, DEFAULT_RESERVE_KM, DEFAULT_SOC_MAX_AGE_H, DOMAIN, O_AVAIL, O_GRID_ENERGY, O_GRID_POWER, O_PV_POWER, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW,
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, V_RESERVE_MODE, RESERVE_AFTER, RESERVE_AT, DEFAULT_RESERVE_MODE, V_DAYS_AHEAD, V_DAILY_CAP, O_PRICE_THRESHOLD, O_SOLAR, O_SOLAR_DEDUCT, O_WAECHTER, SUBENTRY_VEHICLE, V_CAPACITY, V_CHARGE_MAX, V_CHARGE_MIN, V_CHARGE_PREF, V_CHARGING,
-    V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_PRESENCE, V_ODOMETER, V_PLUGGED, V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE,
+    V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_PRESENCE, V_ODOMETER, V_PLUGGED, V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_WALLBOX_SWITCH, V_WALLBOX_CURRENT,
     O_OUTDOOR_TEMP, O_WEATHER, CHART_SCHEME_DEFAULT, CHART_SCHEMES, O_CHART_SCHEME,
 )
 from .voraus import DEFAULT_CAP as DEFAULT_DAILY_CAP, DEFAULT_DAYS as DEFAULT_DAYS_AHEAD, MAX_DAYS as MAX_DAYS_AHEAD
@@ -89,6 +89,9 @@ def _vehicle_fields(d: dict[str, Any]) -> dict[Any, Any]:
         _opt(V_CHARGING, d): _ent(["binary_sensor", "switch", "input_boolean"]),
         _opt(V_WALLBOX_ENERGY, d): _ent("sensor"),
         _opt(V_WALLBOX_MORE, d): EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True)),
+        # L5 (0.11.0): a wallbox Plugwhen does not find on a device - the choice by hand wins over the device
+        _opt(V_WALLBOX_SWITCH, d): _ent(["switch", "input_boolean"]),
+        _opt(V_WALLBOX_CURRENT, d): _ent(["number", "input_number", "select", "input_select"]),
         _opt(V_DEPARTURE, d): _ent(["time", "datetime", "input_datetime", "sensor"]),
         _opt(V_CALENDAR, d): _ent("calendar"),
         vol.Required(V_STOCK, default=d.get(V_STOCK, 0)): _num(0, 100, 5, "%"),

@@ -47,6 +47,16 @@ class TranslationKeyTests(unittest.TestCase):
         self.assertEqual(self.t["de"]["entity.sensor.sun_share.name"], "Sonnenanteil Laden")
         self.assertEqual(self.t["en"]["entity.sensor.sun_share.name"], "Sun share charging")
 
+    def test_hand_choice_of_the_wallbox_l5(self):
+        # KONZEPT_ALLE_WALLBOXEN L5: switch and charging current by hand, in every form that asks for a car
+        for name, t in self.t.items():
+            for step in ("config.step.add_car", "config_subentries.vehicle.step.user", "config_subentries.vehicle.step.reconfigure"):
+                for part in ("data", "data_description"):
+                    for key in ("wallbox_switch_entity", "wallbox_current_entity"):
+                        with self.subTest(file=name, key=f"{step}.{part}.{key}"):
+                            self.assertTrue(t.get(f"{step}.{part}.{key}"))
+        self.assertEqual(self.t["de"]["config_subentries.vehicle.step.user.data.wallbox_switch_entity"], "Wallbox-Schalter (optional)")
+
 
 if __name__ == "__main__":
     unittest.main()

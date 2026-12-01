@@ -31,6 +31,8 @@ CAPS_TRIP = {"variant": "trip", "mode": MODE, "mode_grid": "Default", "mode_sun"
              "trip_time": TIME, "trip_energy": ENERGY, "trip_energy_unit": "kWh"}
 CAPS_MODE = {"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"}
 CAPS_BUTTONS = {"variant": "buttons", "start": START, "stop": STOP}
+SW = "input_boolean.wb_laden"                                # L5: a generic wallbox as a dummy from an input_boolean
+CAPS_SWITCH = {"variant": "switch", "switch": SW, "sun_exec": False}
 
 
 def at(h: int, m: int = 0, day: datetime = DAY) -> datetime:
@@ -671,6 +673,99 @@ class MixedModeTimerTests(unittest.TestCase):
             self.assertIsNone(p._unsub_mix)
         finally:
             co.async_call_later = saved
+
+
+def sw_writes(p, v, start: datetime, end: datetime, step: timedelta = timedelta(minutes=5), hold: bool = False) -> list:
+    out, t = [], start
+    while t < end:
+        n = len(p.written)
+        run(p._direct_step(v, t, hold=hold))
+        out += [(t.strftime("%H:%M"), x) for e, x in p.written[n:] if e == SW]
+        t += step
+    return out
+
+
+class SwitchTests(unittest.TestCase):
+    """L5 (KONZEPT_ALLE_WALLBOXEN): a generic wallbox with a switch (here an input_boolean as the dummy), the same core."""
+
+    def test_the_window(self):
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car()
+        self.assertEqual(sw_writes(p, v, at(10, 30), at(13, 30)), [("12:00", "on"), ("13:00", "off")])
+        self.assertEqual(v.mix["modes"]["grid"], "Start")
+
+    def test_a_hand_change_is_respected(self):
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car()
+        sw_writes(p, v, at(12), at(12, 10))
+        p.states[SW] = "off"                                           # the user
+        self.assertEqual(sw_writes(p, v, at(12, 10), at(13, 30)), [])
+        self.assertEqual(p.states[SW], "off")
+
+    def test_pause_gives_back(self):
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car()
+        sw_writes(p, v, at(12), at(12, 10))
+        self.assertEqual(sw_writes(p, v, at(12, 10), at(12, 15), hold=True), [("12:10", "off")])
+        self.assertIsNone(v.mix)
+
+    def test_restart_in_the_window(self):
+        import json
+
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car()
+        sw_writes(p, v, at(12), at(12, 25))
+        q, w = plugwhen(dict(p.states), CAPS_SWITCH), car()
+        q._direct = json.loads(json.dumps(p._direct))
+        self.assertEqual(sw_writes(q, w, at(12, 25), at(13, 5)), [("13:00", "off")])
+
+    def test_not_reachable(self):
+        p, v = plugwhen({SW: "unavailable"}, CAPS_SWITCH), car()
+        self.assertEqual(sw_writes(p, v, at(12), at(12, 10)), [])
+        p.states[SW] = "off"
+        self.assertEqual(sw_writes(p, v, at(12, 10), at(12, 15)), [("12:10", "on")])
+
+    def test_safety_net_until_the_target(self):
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car(plan=spring())
+        self.assertEqual(sw_writes(p, v, at(2, 0, FRI), at(6, 0, FRI)), [("02:15", "on"), ("02:30", "off"), ("04:05", "on")])
+        v.need = Need(km=300, kwh=26.4, target_soc=80.0, charge_kwh=0.2, reachable=True, source="ahead")
+        self.assertEqual(sw_writes(p, v, at(6, 0, FRI), at(6, 5, FRI)), [("06:00", "off")])
+
+    def test_charge_now(self):
+        p, v = plugwhen({SW: "off"}, CAPS_SWITCH), car()
+        self.assertTrue(p.can_charge_now(v))
+        self.assertTrue(p._speed_up_possible(v))
+        v.boost = {"since": at(9).isoformat()}
+        self.assertEqual(sw_writes(p, v, at(9), at(9, 5)), [("09:00", "on")])
+        self.assertFalse(p._speed_up_possible(v))
+
+    def test_the_services(self):
+        p = plugwhen({})
+        for eid, value, want in ((SW, "on", ("input_boolean", "turn_on", {"entity_id": SW})),
+                                 ("switch.wb_laden", "off", ("switch", "turn_off", {"entity_id": "switch.wb_laden"})),
+                                 ("input_number.wb_a", 10, ("input_number", "set_value", {"entity_id": "input_number.wb_a", "value": 10})),
+                                 ("input_select.wb_a", "10 A", ("input_select", "select_option",
+                                                                {"entity_id": "input_select.wb_a", "option": "10 A"}))):
+            run(co.Plugwhen._call_entity(p, eid, value))
+            self.assertEqual(p.hass.services.calls[-1], want)
+
+    def test_the_hand_choice_with_dummies(self):
+        from homeassistant.helpers import entity_registry as er
+
+        saved = er.async_get
+        er.async_get = lambda hass: SimpleNamespace(async_get=lambda eid: None)   # no device: found only by the hand choice
+        try:
+            attrs = {"input_number.wb_a": {"min": 6, "max": 16, "step": 1, "unit_of_measurement": "A"}}
+            p = plugwhen({SW: "off", "input_number.wb_a": "16"})
+            p.hass.states = SimpleNamespace(get=lambda e: SimpleNamespace(state=p.states[e], attributes=attrs.get(e, {}))
+                                            if e in p.states else None)
+            p.wallbox_control = co.Plugwhen.wallbox_control.__get__(p)
+            p.wallbox_now = lambda v: None
+            v = car()
+            self.assertEqual(p.wallbox_control(v), {"variant": None})
+            v.cfg[co.V_WALLBOX_SWITCH], v.cfg[co.V_WALLBOX_CURRENT] = SW, "input_number.wb_a"
+            caps = p.wallbox_control(v)
+            self.assertEqual((caps["variant"], caps["switch"], caps["sun_exec"], caps["current"], caps["current_max"],
+                              caps["current_source"]), ("switch", SW, False, "input_number.wb_a", 16, "manual"))
+            self.assertFalse(p._sun_exec(v))
+        finally:
+            er.async_get = saved
 
 
 if __name__ == "__main__":

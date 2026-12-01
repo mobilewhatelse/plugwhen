@@ -7,6 +7,8 @@
   mode, afterwards back to what it was.
 * **buttons** - only start/stop: start at the beginning of a planned grid quarter hour run, stop at its end. Such a wallbox has
   no sun mode Plugwhen knows (`sun_exec` False): in the mode direct its plan is made without the forecast, grid only.
+* **switch** - a generic wallbox with a switch on/off (found by its name, or chosen by hand per car, KONZEPT_ALLE_WALLBOXEN L5):
+  on in the grid quarter hours and in the safety net, else off; like buttons without a sun of its own.
 
 The sun mode of the wallbox stays in charge; Plugwhen only fills the gap the sun leaves before a departure. Only what Plugwhen set
 itself is ever changed back: if the user changes the wallbox in between, Plugwhen leaves it alone. The quarter-hour peak guard still
@@ -32,6 +34,9 @@ _SUN = re.compile(r"\beco\b|pv|sonne|solar|surplus|überschuss", re.IGNORECASE)
 _GRID = re.compile(r"default|standard|normal|sofort|fast|immediate", re.IGNORECASE)
 _CURRENT = re.compile(r"strom|current|ampere|amp", re.IGNORECASE)   # also "ladestrom", "max_ladestrom", "charging_current"
 _AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A\s*$")
+# a generic wallbox (L5): a switch that lets the wallbox charge; never a lock, a phase switch, a light or an LED
+_SWITCH = re.compile(r"laden|charging|charge|allow|freigabe|enable", re.IGNORECASE)
+_NOT_SWITCH = re.compile(r"lock|sperre|phase|light|licht|(^|[._])led($|_)", re.IGNORECASE)
 
 
 def _num(x: Any) -> int | float | None:
@@ -61,7 +66,7 @@ def _current(e: dict[str, Any]) -> dict[str, Any] | None:
 
 def detect(entities: list[dict[str, Any]], guard_current: set[str] | None = None) -> dict[str, Any]:
     """What the wallbox offers. `entities` = [{"entity_id", "domain", "options", "unit", "min", "max", "step"}] of the wallbox's
-    device. Returns {"variant": "trip" | "mode" | "buttons" | None, and the entities and option names found}; the charging
+    device. Returns {"variant": "trip" | "mode" | "buttons" | "switch" | None, and the entities and option names found}; the charging
     current setting as `current`, `current_kind` (number/select), `current_min`, `current_max`, `current_step`,
     `current_source` (device, or guard: the quarter-hour peak guard regulates that entity of this wallbox, it wins),
     `current_ambiguous` (several candidates and none of them the guard's: shown, but never written).
@@ -92,15 +97,42 @@ def detect(entities: list[dict[str, Any]], guard_current: set[str] | None = None
             out.setdefault("start", eid)
         elif dom == "button" and re.search(r"stop", eid, re.IGNORECASE):
             out.setdefault("stop", eid)
+        elif dom == "switch" and _SWITCH.search(eid.split(".", 1)[-1]) and not _NOT_SWITCH.search(eid.split(".", 1)[-1]):
+            out.setdefault("switch", eid)
     if out.get("mode") and out.get("mode_trip") and out.get("trip_time") and out.get("trip_energy"):
         out["variant"] = "trip"
     elif out.get("mode") and out.get("mode_grid"):
         out["variant"] = "mode"
     elif out.get("start") and out.get("stop"):
         out["variant"] = "buttons"
+    elif out.get("switch"):
+        out["variant"] = "switch"
     # can the wallbox charge with the sun by itself (a sun mode Plugwhen switches to)? Start/stop only cannot: Plugwhen presses
     # start in grid quarter hours only, so the plan for it must not count on the sun (KONZEPT_ALLE_WALLBOXEN L2)
     out["sun_exec"] = out["variant"] in ("trip", "mode")
+    return out
+
+
+def manual_caps(found: dict[str, Any], switch: str | None, current: dict[str, Any] | None) -> dict[str, Any]:
+    """The choice by hand per car (L5) wins over what was found on the device. `switch`: a switch or input_boolean that lets
+    the wallbox charge - the wallbox is then a generic one (variant switch, no sun of its own), whatever the device offers
+    besides. `current`: a number, input_number or a list in A ({"entity_id", "domain", "options", "min", "max", "step"}): the
+    charging current setting for H (source manual). Something that is no current setting is left out (nothing is guessed)."""
+    out = dict(found)
+    if switch:
+        out = {k: v for k, v in out.items() if k.startswith("current")}
+        out.update(variant="switch", switch=switch, sun_exec=False)
+    if current:
+        dom = current.get("domain")
+        pick = None
+        if dom in ("number", "input_number"):
+            pick = {"current": current.get("entity_id"), "current_kind": "number", "current_min": _num(current.get("min")),
+                    "current_max": _num(current.get("max")), "current_step": _num(current.get("step"))}
+        elif dom in ("select", "input_select"):
+            pick = _current(current)
+        if pick is not None:
+            out = {k: v for k, v in out.items() if not k.startswith("current")}
+            out.update(pick, current_source="manual", current_ambiguous=False)
     return out
 
 

@@ -417,6 +417,13 @@ what it can do (the card *Ready to switch?* shows it):
 - **Mode change** (charging mode with a solar and a grid mode): grid mode in the planned grid windows, otherwise back.
 - **Start/stop only:** start at the beginning, stop at the end of a planned grid window. Without a solar mode the wallbox cannot charge
   with the sun on purpose, so Plugwhen plans no sun here, only grid (0.11.0).
+- **Switch on/off (generic wallbox, 0.11.0):** a switch on the wallbox's device with a name like *laden*, *charging*, *allow*,
+  *Freigabe* or *enable* (never a lock, a phase switch, a light or an LED). On in the planned grid quarter hours and in the safety
+  net, otherwise off. Like *Start/stop only* without a solar mode: Plugwhen plans grid only. A wallbox without a device of its own
+  (template, Shelly, an `input_boolean`) can be chosen by hand at the car: *Wallbox switch* (switch, input_boolean) and *Charging
+  current* (number, input_number or a list in A). What is chosen there wins over what Plugwhen finds on the device. *Ready to
+  switch?* shows the switch, so check it before you choose *Direct*. With *Charging current to plan* the current is set before
+  switching on and given back after switching off, as with start/stop. Not built: stopping with 0 A instead of a switch.
 - **Calm and safe for *Mode change* and *Start/stop only* too (0.11.0):** the same core as the mixed mode, without a switch. A change
   waits at least 10 minutes after the last one, a running grid window ends at its end, and right after every quarter-hour border
   Plugwhen runs once more. From the latest start (the energy at the full power of the wallbox before the real departure, less 20

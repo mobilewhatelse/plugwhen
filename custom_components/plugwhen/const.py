@@ -49,6 +49,8 @@ V_PLUGGED = "plugged_entity"              # optional: on = car is plugged in
 V_CHARGING = "charging_entity"            # optional: on = car is charging
 V_WALLBOX_ENERGY = "wallbox_energy_entity"  # optional: wallbox energy counter (tells home from away charging)
 V_WALLBOX_MORE = "more_wallbox_energy_entities"  # optional: counters of further wallboxes the car charges at (see wallboxes.py)
+V_WALLBOX_SWITCH = "wallbox_switch_entity"    # optional (0.11.0, L5): the switch that lets the wallbox charge, wins over the device
+V_WALLBOX_CURRENT = "wallbox_current_entity"  # optional (0.11.0, L5/L6): the charging current setting in A, wins over the device
 V_DEPARTURE = "departure_entity"          # optional: time or date-time of the next departure (replaces the learned one)
 V_CHARGE_MAX = "charge_kw_max"            # what the wallbox can deliver
 V_CHARGE_MIN = "charge_kw_min"            # lowest charging power (1 phase, 6 A = 1.4 kW)

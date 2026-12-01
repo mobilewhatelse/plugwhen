@@ -23,7 +23,7 @@ from .const import (
     HISTORY_DAYS, HISTORY_INTERVAL, O_AVAIL, O_GRID_ENERGY, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW, O_PRICE_THRESHOLD,
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, O_SOLAR, O_SOLAR_DEDUCT, DEFAULT_SOLAR_DEDUCT, SOLAR_REFRESH, O_WAECHTER, POTENTIAL_DAYS, POTENTIAL_FIXED_KW, POTENTIAL_INTERVAL, POTENTIAL_QUARTER_ADD_KW, SUBENTRY_VEHICLE, UPDATE_INTERVAL, V_CAPACITY, V_CHARGE_MAX,
     V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED, V_PRESENCE,
-    V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
+    V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_WALLBOX_SWITCH, V_WALLBOX_CURRENT, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
     O_OUTDOOR_TEMP, O_WEATHER, WEATHER_REFRESH, O_GRID_POWER, O_PV_POWER,
 )
 from dataclasses import replace
@@ -35,7 +35,7 @@ from . import rueckmeldung as rm
 from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_connection, live_vehicle, loadpoint_index, note_loadpoint_mode
 from .evcc_plan import decide_write, evcc_plan
 from .readiness import departure_target, switch_readiness
-from .direct import (detect as detect_wallbox, next_action, quarter_kind, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
+from .direct import (detect as detect_wallbox, manual_caps, next_action, quarter_kind, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
                      trip_settings)
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
@@ -1413,8 +1413,15 @@ class Plugwhen:
         return car_hourly(changes, self.shared_wallboxes(), soc_rise_hours(soc))
 
     def wallbox_control(self, v: Vehicle) -> dict[str, Any]:
-        """What the car's wallbox offers, found on its device (the device of the wallbox it is at, the plug or charging sensor)."""
+        """What the car's wallbox offers, found on its device (the device of the wallbox it is at, the plug or charging sensor).
+        The choice by hand per car (switch, charging current; L5) wins over the device - also for a wallbox without a device."""
         from homeassistant.helpers import entity_registry as er
+
+        def cand(eid: str, domain: str | None = None) -> dict[str, Any]:
+            st = self.hass.states.get(eid)
+            attrs = st.attributes if st else {}
+            return {"entity_id": eid, "domain": domain or eid.split(".", 1)[0], "options": attrs.get("options"),
+                    "unit": attrs.get("unit_of_measurement"), "min": attrs.get("min"), "max": attrs.get("max"), "step": attrs.get("step")}
 
         reg = er.async_get(self.hass)
         device = None
@@ -1423,15 +1430,12 @@ class Plugwhen:
             if ent is not None and ent.device_id:
                 device = ent.device_id
                 break
-        if device is None:
-            return {"variant": None}
-        cands = []
-        for e in er.async_entries_for_device(reg, device):
-            st = self.hass.states.get(e.entity_id)
-            attrs = st.attributes if st else {}
-            cands.append({"entity_id": e.entity_id, "domain": e.domain, "options": attrs.get("options"), "unit": attrs.get("unit_of_measurement"),
-                          "min": attrs.get("min"), "max": attrs.get("max"), "step": attrs.get("step")})
-        return detect_wallbox(sorted(cands, key=lambda c: c["entity_id"]), self._guard_currents())
+        found: dict[str, Any] = {"variant": None}
+        if device is not None:
+            cands = [cand(e.entity_id, e.domain) for e in er.async_entries_for_device(reg, device)]
+            found = detect_wallbox(sorted(cands, key=lambda c: c["entity_id"]), self._guard_currents())
+        sw, cur = v.cfg.get(V_WALLBOX_SWITCH), v.cfg.get(V_WALLBOX_CURRENT)
+        return manual_caps(found, sw or None, cand(cur) if cur else None) if sw or cur else found
 
     def _guard_currents(self) -> set[str]:
         """The charging current entities the linked quarter-hour peak guard regulates (only read, V2): its devices are subentries
@@ -1551,6 +1555,14 @@ class Plugwhen:
             await self.hass.services.async_call("number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
         elif domain == "button":
             await self.hass.services.async_call("button", "press", {"entity_id": entity_id}, blocking=True)
+        elif domain in ("switch", "input_boolean"):   # a generic wallbox (L5): on/off
+            await self.hass.services.async_call(domain, "turn_on" if value == "on" else "turn_off", {"entity_id": entity_id},
+                                                blocking=True)
+        elif domain == "input_number":   # a charging current chosen by hand (L6)
+            await self.hass.services.async_call("input_number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True)
+        elif domain == "input_select":
+            await self.hass.services.async_call("input_select", "select_option", {"entity_id": entity_id, "option": value},
+                                                blocking=True)
 
     async def _own(self, v: Vehicle, entity_id: str, wanted: Any, now: datetime | None = None, force: bool = False) -> str | None:
         """Set `entity_id` to `wanted` (None = give back) - only what Plugwhen set itself is changed back.
@@ -1759,8 +1771,9 @@ class Plugwhen:
             modes = {"sun": caps.get("mode_sun"), "grid": caps.get("mode_grid"), "trip": caps.get("mode_grid")}
         else:   # start/stop or a switch: no mode names, the texts show "Start"
             modes = {"sun": None, "grid": "Start", "trip": "Start"}
-        st = self.hass.states.get(caps["mode"]) if caps.get("mode") else None
-        if caps.get("mode") and (st is None or st.state in _BAD):
+        watch = caps.get("mode") if variant in ("trip", "mode") else caps.get("switch")   # buttons have no state to read
+        st = self.hass.states.get(watch) if watch else None
+        if watch and (st is None or st.state in _BAD):
             v.mix = mb.view(mine, str(mine.get("mix_state") or "base"), now, None, v.charge_plan, modes)
             return None
         plan = v.charge_plan or {}
@@ -1891,7 +1904,8 @@ class Plugwhen:
 
     def _amps_mode_ok(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any]) -> bool:
         """H for a wallbox with a mode select: allowed, and the mode is not held by the user (Plugwhen switches it itself)."""
-        return self._amps_allowed(v, caps) and not (mine.get(caps.get("mode") or "", {}) or {}).get("user")
+        held = caps.get("mode") if caps.get("variant") in ("trip", "mode") else caps.get("switch")   # the switch too (L6)
+        return self._amps_allowed(v, caps) and not (mine.get(held or "", {}) or {}).get("user")
 
     def _reachable(self, entity_id: str | None) -> bool:
         st = self.hass.states.get(entity_id) if entity_id else None
@@ -1966,6 +1980,10 @@ class Plugwhen:
                     r = await self._own(v, caps["mode"], caps["mode_grid"], now, force=True)
                     st = self.hass.states.get(caps["mode"])
                     switched = bool(r) or bool(st is not None and st.state == caps["mode_grid"])
+                elif variant == "switch" and caps.get("switch"):
+                    r = await self._own(v, caps["switch"], "on", now, force=True)
+                    st = self.hass.states.get(caps["switch"])
+                    switched = bool(r) or bool(st is not None and st.state == "on")
                 elif variant == "buttons" and caps.get("start"):
                     mine = self._direct.setdefault(v.sub_id, {})
                     r = None
@@ -2028,7 +2046,7 @@ class Plugwhen:
                                                 reachable=self._reachable(caps.get("mode")))
                     if r and mixing:
                         self._kernel_switched(v, mine_trip, now)
-                elif variant in ("mode", "buttons"):
+                elif variant in ("mode", "buttons", "switch"):
                     # L3 + L4 (KONZEPT_ALLE_WALLBOXEN): the execution core of the mixed mode - the kind of the quarter hour now
                     # (V1), a minimum time between switches, a window ends at its end, the safety net at the latest start
                     kernel = self._kernel_applies(v)
@@ -2046,6 +2064,10 @@ class Plugwhen:
                         r = await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
                                                     lambda: self._own(v, caps["mode"], target, now), done,
                                                     reachable=self._reachable(caps.get("mode")))
+                    elif variant == "switch":   # L5/L6: on in grid and the safety net, else off; the current as for start/stop
+                        r = await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
+                                                    lambda: self._own(v, caps["switch"], "on" if target else "off", now), done,
+                                                    reachable=self._reachable(caps.get("switch")))
                     else:
                         r = await self._amps_around(v, caps, now, grid and self._amps_allowed(v, caps),
                                                     lambda: self._buttons(v, caps, mine_trip, now, bool(target)), done)
@@ -2101,7 +2123,8 @@ class Plugwhen:
             return False
         caps = self.wallbox_control(v)
         variant = caps.get("variant")
-        return bool((variant in ("trip", "mode") and caps.get("mode_grid")) or (variant == "buttons" and caps.get("start")))
+        return bool((variant in ("trip", "mode") and caps.get("mode_grid")) or (variant == "buttons" and caps.get("start"))
+                    or (variant == "switch" and caps.get("switch")))
 
     def _speed_up_possible(self, v: Vehicle) -> bool:
         """Would "charge now" change anything? Not if the wallbox is in its grid or next-trip mode already (it then charges as
@@ -2117,6 +2140,9 @@ class Plugwhen:
             return not (st is not None and st.state in {x for x in (caps.get("mode_grid"), caps.get("mode_trip")) if x})
         if variant == "buttons":
             return not self._direct.get(v.sub_id, {}).get("started")
+        if variant == "switch" and caps.get("switch"):
+            st = self.hass.states.get(caps["switch"])
+            return not (st is not None and st.state == "on")
         return True
 
     def _wallbox_decides_now(self, v: Vehicle) -> bool:

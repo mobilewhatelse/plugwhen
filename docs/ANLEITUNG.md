@@ -242,6 +242,14 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
 - **Moduswechsel** (Lademodus mit Sonnen- und Netzmodus): in den geplanten Netz-Fenstern Netzmodus, sonst zurück.
 - **Nur Start/Stopp:** Start am Anfang, Stopp am Ende eines geplanten Netz-Fensters. Ohne Sonnenmodus kann die Wallbox nicht gezielt mit
   der Sonne laden, deshalb plant Plugwhen hier keine Sonne ein, nur Netz (0.11.0).
+- **Schalter an/aus (generische Wallbox, 0.11.0):** ein Schalter am Gerät der Wallbox mit einem Namen wie *laden*, *charging*,
+  *allow*, *Freigabe* oder *enable* (nie eine Sperre, eine Phasenumschaltung, ein Licht oder eine LED). An in den geplanten
+  Netz-Viertelstunden und im Sicherheitsnetz, sonst aus. Wie *nur Start/Stopp* ohne Sonnenmodus: Plugwhen plant nur Netz. Eine
+  Wallbox ohne eigenes Gerät (Template, Shelly, ein `input_boolean`) wählst du beim Auto von Hand: *Wallbox-Schalter* (switch,
+  input_boolean) und *Ladestrom* (number, input_number oder eine Liste in A). Was dort steht, gewinnt vor dem, was Plugwhen am Gerät
+  findet. *Bereit zum Schalten?* zeigt den Schalter, prüf ihn also, bevor du *Direkt* wählst. Mit *Ladestrom nach Plan* wird der
+  Strom vor dem Einschalten gesetzt und nach dem Ausschalten zurückgegeben, wie bei Start/Stopp. Nicht gebaut: Stoppen mit 0 A statt
+  eines Schalters.
 - **Ruhig und sicher auch bei *Moduswechsel* und *nur Start/Stopp* (0.11.0):** derselbe Kern wie beim Mischbetrieb, ohne Schalter. Ein
   Wechsel wartet mindestens 10 Minuten nach dem letzten, ein laufendes Netz-Fenster endet an seinem Ende, und gleich nach jeder
   Viertelstundengrenze läuft Plugwhen einmal mehr. Ab dem spätesten Start (die Energie mit voller Leistung der Wallbox vor der echten

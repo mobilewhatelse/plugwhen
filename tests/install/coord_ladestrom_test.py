@@ -21,7 +21,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from coord_mischbetrieb_test import (CAPS_BUTTONS, CAPS_MODE, CAPS_TRIP, DEP, ENERGY, FRI, MODE, START, STOP, TIME,  # noqa: E402
+from coord_mischbetrieb_test import (CAPS_BUTTONS, CAPS_MODE, CAPS_SWITCH, CAPS_TRIP, DEP, ENERGY, FRI, MODE, START, STOP, SW, TIME,  # noqa: E402
                                      Q, at, car, plugwhen, run, spring, trip_states)
 from custom_components.plugwhen import coordinator as co  # noqa: E402
 
@@ -50,7 +50,7 @@ def plug(states: dict, caps: dict, current: dict = NUM, on: bool = True, plan: d
     return p, v
 
 
-def drive(p, v, start: datetime, end: datetime, step: timedelta = timedelta(minutes=5), keys=(AMPS, SEL, MODE, START, STOP), each=None):
+def drive(p, v, start: datetime, end: datetime, step: timedelta = timedelta(minutes=5), keys=(AMPS, SEL, MODE, START, STOP, SW), each=None):
     """Run the step every `step` minutes; the writes as (time, entity, value), only of `keys`."""
     out, t = [], start
     while t < end:
@@ -116,6 +116,23 @@ class ButtonsTests(unittest.TestCase):
     def test_without_a_current_setting_as_before(self):
         p, v = plug({START: "unknown", STOP: "unknown"}, CAPS_BUTTONS, current={})
         self.assertEqual(drive(p, v, at(11), at(13, 30)), [("12:00", START, None), ("13:00", STOP, None)])
+
+
+class GenericSwitchTests(unittest.TestCase):
+    """L6: a generic wallbox with a switch, the current as for start/stop (an input_number as the dummy, chosen by hand)."""
+
+    def test_current_before_on_and_back_after_off(self):
+        num = {**NUM, "current": "input_number.wb_a", "current_source": "manual"}
+        p, v = plug({SW: "off", "input_number.wb_a": "16"}, CAPS_SWITCH, num)
+        seq = drive(p, v, at(11), at(13, 30), keys=("input_number.wb_a", SW))
+        self.assertEqual(seq, [("12:00", "input_number.wb_a", 10), ("12:00", SW, "on"), ("13:00", SW, "off"),
+                               ("13:00", "input_number.wb_a", 16)])
+
+    def test_a_hand_held_switch_gets_no_current(self):
+        p, v = plug({SW: "off", AMPS: "16"}, CAPS_SWITCH)
+        drive(p, v, at(12), at(12, 10))                                # on at 12:00, seen at 12:05
+        p.states[SW] = "off"                                           # the user stops the wallbox
+        self.assertEqual(amps(drive(p, v, at(12, 10), at(12, 50))), [("12:15", 16)])   # seen at 12:10, the current back next run
 
 
 class TripTests(unittest.TestCase):
