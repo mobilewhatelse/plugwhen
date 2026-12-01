@@ -168,13 +168,15 @@ def trip_energy_due(new_kwh: float, written: dict[str, Any] | None, soc_now: flo
     return abs(float(new_kwh) - expected) >= TRIP_RESEND_KWH
 
 
-def soc_gap_hold(mine: dict[str, Any], soc: float | None, now: datetime, grace: timedelta = SOC_GAP_GRACE) -> bool:
+def soc_gap_hold(mine: dict[str, Any], soc: float | None, now: datetime, grace: timedelta = SOC_GAP_GRACE,
+                 written: bool | None = None) -> bool:
     """True while the state of charge is unknown only for a moment and something was written already: nothing is written then.
 
     Field test 23.11.2026, 06:01:45: the state of charge was `unavailable` for two seconds in the middle of a charge. The need
     without it counts from 0 % (38.5 kWh), that was written, and right after it the real rest (8.7 kWh) - the Wattpilot had
     delivered 17.5 kWh in this charge already, took 8.7 kWh as done and stopped. A gap up to `grace` keeps everything as it was;
-    a longer one behaves as before. `mine` keeps when the gap began (key "soc_none_since")."""
+    a longer one behaves as before. `mine` keeps when the gap began (key "soc_none_since"). `written`: something was written
+    (default: next-trip values; mode/buttons/switch: the execution core switched, review 2 01.12.2026, B)."""
     if soc is not None:
         mine.pop("soc_none_since", None)
         return False
@@ -186,7 +188,8 @@ def soc_gap_hold(mine: dict[str, Any], soc: float | None, now: datetime, grace: 
     if start is None:
         start = now
         mine["soc_none_since"] = now.isoformat()
-    return bool(mine.get("trip_written")) and now - start < grace
+    done = bool(mine.get("trip_written")) if written is None else written
+    return done and now - start < grace
 
 
 def trip_session(mine: dict[str, Any], soc: float | None, plugged: bool | None) -> float | None:
