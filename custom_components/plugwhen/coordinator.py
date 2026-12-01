@@ -164,6 +164,9 @@ class Vehicle:
     weekly_active: bool = False              # the full charge counts for the current plan
     weekly_hold: datetime | None = None      # the departure the full charge counted for; kept past midnight (restored with the switch)
     weekly_hold_day: date | None = None      # the chosen day of that kept full charge
+    weekly_deadline: datetime | None = None  # 0.11.0: the departure the full charge is due by (after the last ticked day; each run)
+    weekly_last_day: date | None = None      # 0.11.0: the last ticked day of the week before that deadline (each run)
+    weekly_bonus: bool = False               # 0.11.0: the sun bonus counts now (only sun, the mixed mode keeps Eco; each run)
     need_must: Need | None = None            # the need of the next trip alone (warning, promise and safety check use this one)
     pre_evening: dict | None = None          # tomorrow's later trip charged the evening before (vorabend.py): kwh, target, by
     ahead: dict | None = None                # charging for several days: must, comfort, sun left out, fill running (voraus.py)
@@ -181,6 +184,25 @@ class Vehicle:
     throttle: dict | None = None             # start lead for an expected throttling (vorhalt.py): lead_min, p_eff_kw, reason
     mix_mode: bool = True                    # 0.11.0: switch "mixed mode" (next-trip wallbox, mode direct; default on)
     mix: dict | None = None                  # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py), only shown: state, since, flip_at
+
+
+def weekly_text(v: Vehicle, now: datetime) -> str | None:
+    """The weekly full charge in the bug report: weekday only, never a clock time. 0.11.0: "until Mo (Sa, So)" - the deadline
+    after the last ticked day and the ticked days still ahead before it."""
+    if not v.weekly_full:
+        return None
+    head = f"an, {vl.days_text(v.weekly_days)}, Ziel {v.weekly_target:.0f} %, "
+    if v.weekly_day is None:
+        return head + ("diese Woche erledigt" if vl.done_this_week(now.date(), v.weekly_days, v.weekly_done, v.weekly_done_day)
+                       else "kein Tag mehr")
+    if v.weekly_deadline is None:
+        return head + ("läuft" if v.weekly_active else f"geplant {vl.DAY_SHORT[v.weekly_day.weekday()]}")
+    dl = v.weekly_deadline
+    last = v.weekly_last_day or v.weekly_day
+    span = [now.date() + timedelta(days=k) for k in range((last - now.date()).days + 1)] if last else []
+    days = [vl.DAY_SHORT[d.weekday()] for d in span if d.weekday() in set(v.weekly_days or ())]
+    until = f"bis {vl.DAY_SHORT[dl.weekday()]}" + (f" ({', '.join(days)})" if days else "")
+    return head + ("läuft, " if v.weekly_active else "") + until
 
 
 def err_text(err: BaseException) -> str:
@@ -1170,11 +1192,8 @@ class Plugwhen:
                                  "abfahrt": fb.rel_h(v.departure, now), "abfahrt_quelle": v.departure_source,
                                  "kapazitaet_kwh": v.cfg.get(V_CAPACITY), "verbrauch_kwh_km": round(v.consumption, 3),
                                  "verbrauch_quelle": v.consumption_source, "reserve_km": v.reserve_km}
-            if v.weekly_full:   # weekday only, never a clock time
-                a["volladen"] = (f"an, {vl.days_text(v.weekly_days)}, Ziel {v.weekly_target:.0f} %, "
-                                 + ("läuft" if v.weekly_active else f"geplant {('Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So')[v.weekly_day.weekday()]}"
-                                    if v.weekly_day else "diese Woche erledigt" if vl.done_this_week(now.date(), v.weekly_days, v.weekly_done, v.weekly_done_day)
-                                    else "kein Tag mehr"))
+            if v.weekly_full:
+                a["volladen"] = weekly_text(v, now)
             if v.need:
                 a["bedarf"] = (f"Ziel {v.need.target_soc:.0f} %, {v.need.charge_kwh:.1f} kWh laden, Quelle {v.need.source}"
                                + ("" if v.need.reachable else ", voller Akku reicht nicht ganz"))
@@ -1723,8 +1742,12 @@ class Plugwhen:
         else:
             state, _why = mb.wanted_mode(
                 trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging), wb_mode=st.state,
-                mode_trip=caps.get("mode_trip"), now=now, flip=flip, kind=quarter_kind(plan, now), status=plan.get("status"))
-            state = mb.settle(mine, state, now, mb.kind_until(plan, now))
+                mode_trip=caps.get("mode_trip"), now=now, flip=flip, kind=quarter_kind(plan, now), status=plan.get("status"),
+                bonus=bool(getattr(v, "weekly_bonus", False)))
+            until = mb.kind_until(plan, now)
+            if state == "sun" and until is None:   # the sun bonus (G): one quarter hour at a time, decided again at its end
+                until = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + mb.QUARTER
+            state = mb.settle(mine, state, now, until)
         v.mix = mb.view(mine, state, now, flip, plan, modes)
         if state == "off":
             return caps.get("mode_sun")
@@ -2812,6 +2835,7 @@ class Plugwhen:
             learn_km=v.learn_km or v.departure_source == "calendar", efficiency=self.efficiency_of(v), min_soc=self._min_soc(v),
             mode=self._need_mode(v))
         v.need_must, v.ahead = v.need, None
+        v.weekly_bonus = False
 
         max_kw = float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))
         if v.soc is None:  # without the state of charge nothing can be said: no plan, no warning (the sensors say so)
@@ -2833,7 +2857,8 @@ class Plugwhen:
         v.sun_plan = self._sun_plan(v, now, avail, max_kw)   # 0.11.0: only shown (dashboard), no message
         self._note_wallbox_start(v)   # only shown next to latest_start: the planning does not use it
         self._evening_before(v, now)
-        plan_departure = v.departure or (vl.evening(v.weekly_day, now.tzinfo) if v.weekly_active and v.weekly_day else None)
+        # without a departure the full charge is due by its deadline (the evening of the last ticked day)
+        plan_departure = v.departure or (v.weekly_deadline if v.weekly_active else None)
         if v.pre_evening:   # charged by the departure the car has enough for, not by the later one it is needed for
             plan_departure = dt_util.parse_datetime(v.pre_evening["by"]) or plan_departure
         pref = self._pref_kw(v, max_kw)
@@ -2849,6 +2874,7 @@ class Plugwhen:
 
         v.charge_plan = self._fit_ahead(v, plan_for)
         v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, avail, min(pref, own_pref))
+        v.weekly_bonus = self._weekly_bonus(v, now, avail, max_kw)
         self._throttle_step(v, now, load, target_kw, others)
         hours =(v.departure - now).total_seconds() / 3600.0 if v.departure else None
         planned = v.charge_plan["planned_kwh"] if v.charge_plan["status"] == "planned" else None
@@ -2958,16 +2984,40 @@ class Plugwhen:
         if avail is None or plan_departure is None or v.need is None:
             return first
         try:
-            deadline = sf.weekend_deadline(now, self._known_departures(v, now))
+            # the weekend's deadline and the weekly full charge's (G): for the plan the one it goes to; both on the same
+            # departure: the earlier one (its latest grid start is the earlier one - the target before the sun)
+            found = [("weekend", sf.weekend_deadline(now, self._known_departures(v, now)))]
+            if v.weekly_active and v.weekly_deadline is not None:
+                found.append(("weekly_full", v.weekly_deadline))
+            mine = sorted(((k, d) for k, d in found if d is not None and sf.applies(plan_departure, d)),
+                          key=lambda x: (sf.as_utc(x[1]), x[0] != "weekly_full"))
+            if not mine:
+                return first
+            kind, deadline = mine[0]
             plan, gf, why = sf.two_stage(first, plan_for, v.need.charge_kwh, now=now, plan_departure=plan_departure,
                                          deadline=deadline, pref_kw=pref_kw, forecast=avail is not None)
         except Exception as err:  # noqa: BLE001 - a deadline only moves the grid later; without it the plan as always
             _LOGGER.debug("Plugwhen: deadline of %s not computed: %s", v.name, err)
             return first
-        if deadline is not None and sf.applies(plan_departure, deadline):
-            plan = {**plan, "deadline": {"kind": "weekend", "departure": deadline.isoformat(),
-                                         "grid_from": gf.isoformat() if gf else None, "reason": why}}
-        return plan
+        return {**plan, "deadline": {"kind": kind, "departure": deadline.isoformat(),
+                                     "grid_from": gf.isoformat() if gf else None, "reason": why}}
+
+    def _weekly_bonus(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> bool:
+        """The sun bonus of the weekly full charge (G 3 step 4, sonnenfrist.bonus): on a ticked day before its deadline, with real
+        sun now, the car at home and plugged in, a learned plug-in habit and enough usable sun left today. Used only by the mixed
+        mode (it keeps the sun mode); it is only sun and never enters the need or the energy for next trip."""
+        try:
+            if not v.weekly_full or v.weekly_day is None or v.weekly_deadline is None or not avail or v.plugged is not True:
+                return False
+            share = self._plug_share(v, now)
+            q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+            end = min(datetime.combine(now.date() + timedelta(days=1), time(0, 0), tzinfo=now.tzinfo), v.weekly_deadline)
+            usable = voraus.sun_between_kwh(now, end, avail, max_kw, share) * voraus.SUN_TRUST
+            return sf.bonus(now=now, deadline=v.weekly_deadline, days=v.weekly_days, sun_kw_now=avail.get(q), usable_kwh=usable,
+                            habit=share is not None, soc=v.soc, target=v.weekly_target)
+        except Exception as err:  # noqa: BLE001 - the bonus is only extra sun; without it the plan as always
+            _LOGGER.debug("Plugwhen: sun bonus of %s not computed: %s", v.name, err)
+            return False
 
     def _look_ahead(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> None:
         """Charging for several days at once (voraus.py): below the need of the next trip a charge starts and fills to the
@@ -3033,38 +3083,54 @@ class Plugwhen:
 
     @staticmethod
     def _weekly_applies(v: Vehicle, now: datetime, departure: datetime | None) -> bool:
-        """Does the full charge count for a plan to this departure (a kept one, or one for the chosen day)?"""
+        """Does the full charge count for a plan to this departure? 0.11.0: only for its deadline (the first departure after the
+        last ticked day, sonnenfrist.full_deadline; a kept one while it is held), within a few hours - earlier departures, also
+        on the weekend, keep their normal target."""
         if vl.held(now, v.weekly_hold):
-            return vl.applies_held(now, departure, v.weekly_hold)
-        return vl.applies(now, departure, v.weekly_day)
+            return sf.applies(departure, v.weekly_hold)
+        return v.weekly_day is not None and sf.applies(departure, v.weekly_deadline)
 
     def _weekly_full(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None) -> None:
-        """Once a week full: choose the day (most sun among the allowed days, else the first), raise the target for a plan that
-        includes it, mark the week done when the car got there. The grid fills in what the sun does not deliver."""
+        """Once a week full: the week is open while a ticked day is left (vollladen.choose_day; the chosen day is only shown). 0.11.0
+        (G): the full target is due by the deadline - the first departure after the LAST ticked day (Sa and So: Monday), without one
+        the evening of that day - and counts only for the plan to it; earlier trips first. The week is done when the car got
+        there on a ticked day (or for the deadline, booked for its days). The grid fills in what the sun does not deliver."""
+        v.weekly_deadline = v.weekly_last_day = None
         if (not v.weekly_full or not vl.held(now, v.weekly_hold)
                 or (v.weekly_hold_day is not None and isinstance(v.weekly_days, (set, frozenset))
                     and v.weekly_hold_day.weekday() not in v.weekly_days)):   # the day was unticked
             v.weekly_hold = v.weekly_hold_day = None
         if v.weekly_hold is not None:   # promised for a departure: kept past midnight and into the next week
-            v.weekly_day = v.weekly_hold_day
-            v.weekly_active = vl.applies_held(now, v.departure, v.weekly_hold)
-            if not v.weekly_active and v.departure is not None:
+            v.weekly_day = v.weekly_last_day = v.weekly_hold_day
+            v.weekly_deadline = v.weekly_hold
+            v.weekly_active = sf.applies(v.departure, v.weekly_hold)
+            if not v.weekly_active and v.departure is not None and v.departure > v.weekly_hold:
                 # the departure is further away than the kept one (a calendar trip deleted, a plan moved to the next day): the hold
-                # only lengthens a full charge, it never prevents one - choose again as if nothing was kept (field test 16.11.2026)
+                # only lengthens a full charge, it never prevents one - choose again as if nothing was kept (field test 16.11.2026).
+                # An earlier departure (a trip before the deadline) keeps the hold: the trip first, then the full charge.
                 v.weekly_hold = v.weekly_hold_day = None
         if v.weekly_hold is None:
             v.weekly_day = (vl.choose_day(now.date(), v.weekly_days, avail, v.weekly_done, v.weekly_done_day)
                             if v.weekly_full else None)
-            v.weekly_active = vl.applies(now, v.departure, v.weekly_day)
+            fd = sf.full_deadline(now, v.weekly_days, self._known_departures(v, now)) if v.weekly_day is not None else None
+            v.weekly_deadline, v.weekly_last_day = fd if fd else (None, None)
+            v.weekly_active = (sf.applies(v.departure, v.weekly_deadline) if v.departure is not None
+                               else v.weekly_deadline is not None and now < v.weekly_deadline)
             if v.weekly_active and v.departure is not None:
-                v.weekly_hold, v.weekly_hold_day = v.departure, v.weekly_day
-        if not v.weekly_active or v.need is None:
+                v.weekly_hold, v.weekly_hold_day = v.weekly_deadline, v.weekly_last_day
+        if v.need is None or v.weekly_day is None:
             return
-        if vl.reached(v.soc, v.weekly_target):
-            v.weekly_done = vl.week_key(v.weekly_day or now.date())   # the week of the chosen day, also when reached on Monday
-            v.weekly_done_day = v.weekly_day or now.date()           # done counts only while this day stays ticked
+        today_ticked = isinstance(v.weekly_days, (set, frozenset)) and now.weekday() in v.weekly_days
+        if vl.reached(v.soc, v.weekly_target) and (v.weekly_active or today_ticked):
+            # full on a ticked day (also before the deadline, e.g. with the sun) or for the deadline (also on Monday morning:
+            # booked for the last ticked day, the week the full charge was for)
+            day = now.date() if today_ticked else (v.weekly_last_day or v.weekly_day)
+            v.weekly_done, v.weekly_done_day = vl.week_key(day), day   # done counts only while this day stays ticked
             v.weekly_day, v.weekly_active = None, False
             v.weekly_hold = v.weekly_hold_day = None
+            v.weekly_deadline = v.weekly_last_day = None
+            return
+        if not v.weekly_active:
             return
         if v.weekly_target > v.need.target_soc:
             capacity = float(v.cfg.get(V_CAPACITY) or 60.0)
@@ -3116,11 +3182,13 @@ class Plugwhen:
             # once a week full: the range of the full target for the FIRST departure it counts for, not for every one after it.
             # The car is charged full once and then drives; a second trip the same day does not need the battery full again
             # (18.11.2026: full by Thu 07:00 kept for the calendar trip at 20:00 as well -> "charging needed tomorrow, 11 kWh")
+            # 0.11.0: only the deadline's departure (after the last ticked day), not the first one on the chosen day
             full_km = v.weekly_target / 100.0 * capacity / max(0.05, v.consumption)
-            for i, t in enumerate(trips):
-                if self._weekly_applies(v, now, t.departure):
-                    trips[i] = replace(t, km_target=max(t.km_target, full_km))
-                    break
+            held = vl.held(now, v.weekly_hold)
+            i = sf.full_trip_index([t.departure for t in trips], v.weekly_hold if held else
+                                   (v.weekly_deadline if v.weekly_day is not None else None))
+            if i is not None:
+                trips[i] = replace(trips[i], km_target=max(trips[i].km_target, full_km))
         return trips
 
     def default_efficiency(self, v: Vehicle) -> float:

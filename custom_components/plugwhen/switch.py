@@ -203,7 +203,9 @@ class WeeklyFullSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
                 "done": vl.done_this_week(dt_util.now().date(), v.weekly_days, v.weekly_done, v.weekly_done_day),
                 "day": v.weekly_day.isoformat() if v.weekly_day else None, "active": v.weekly_active,
                 "hold_until": v.weekly_hold.isoformat() if v.weekly_hold else None,
-                "hold_day": v.weekly_hold_day.isoformat() if v.weekly_hold_day else None}
+                "hold_day": v.weekly_hold_day.isoformat() if v.weekly_hold_day else None,
+                # 0.11.0 (G): due by the first departure after the last ticked day (only shown, computed every run)
+                "deadline": v.weekly_deadline.isoformat() if v.weekly_deadline else None}
 
     async def async_turn_on(self, **kwargs) -> None:
         self.vehicle.weekly_full = True

@@ -97,6 +97,9 @@ class NeedChargeSensor(PlugwhenEntity, SensorEntity):
             "learn_km": v.learn_km,
             "weekly_full": v.weekly_full, "weekly_day": v.weekly_day.isoformat() if v.weekly_day else None,
             "weekly_active": v.weekly_active,
+            # 0.11.0 (G): the departure the full charge is due by (after the last ticked day) and that last day
+            "weekly_deadline": v.weekly_deadline.isoformat() if v.weekly_deadline else None,
+            "weekly_last_day": v.weekly_last_day.isoformat() if v.weekly_last_day else None,
             # efficiency (share reaching the battery, at most 1), efficiency_learned, efficiency_kind, energy_per_pct_kwh,
             # energy_per_pct_rated_kwh, capacity_factor, capacity_effective_kwh, efficiency_note (0.10.3, calibrate.efficiency_view)
             **self.plug.efficiency_info(v, self.hass.config.language),

@@ -14,6 +14,13 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / 
 from dashboard import ENTITY_KEYS, build_views, is_installed  # noqa: E402
 
 
+class _States(dict):
+    """`states['x']` and `states('x')` of a Home Assistant template."""
+
+    def __call__(self, eid):
+        return "100"
+
+
 def ids(prefix):
     return {k: f"{d}.{prefix}_{k}" for k, d in ENTITY_KEYS.items()}
 
@@ -105,6 +112,31 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("Volladen", inner)
         outside = json.dumps([c for c in cards if c is not cond[0]])
         self.assertNotIn(ids("car")["weekly_day_0"], outside)
+
+    def test_weekly_full_status_shows_the_deadline(self):
+        """0.11.0 (G): with a known deadline the status names its weekday and time instead of only the planned day."""
+        try:
+            import jinja2
+        except ImportError:
+            self.skipTest("jinja2 missing")
+        from datetime import datetime
+
+        views = build_views([{"name": "Car", "ids": ids("car")}], "de")
+        sw = ids("car")["weekly_full"]
+        cards = [c for v in views for s in v.get("sections", []) for c in s.get("cards", [])]
+        cond = [c for c in cards if c["type"] == "conditional" and c["conditions"][0].get("entity") == sw][0]
+        md = [c["content"] for c in cond["card"]["cards"] if c["type"] == "markdown" and "a.active" in c.get("content", "")][0]
+
+        def render(attrs):
+            st = SimpleNamespace(attributes=attrs)
+            env = jinja2.Environment()
+            return env.from_string(md).render(states=_States({sw: st}), is_state=lambda e, s: True,
+                                              as_datetime=datetime.fromisoformat, as_local=lambda d: d)
+
+        text = render({"active": False, "day": "2026-12-05", "deadline": "2026-12-07T07:00:00+01:00", "done": False})
+        self.assertIn("Volladen bis Montag 07:00", text)
+        text = render({"active": False, "day": "2026-12-05", "deadline": None, "done": False})
+        self.assertIn("Volladen geplant für Samstag", text)
 
     def test_settings_are_full_width_tiles_so_the_names_are_not_cut_off(self):
         """Field 17.11.2026 (phone): in an entities row the names were cut off ('Für so viele Tag…'). Now one tile per setting,

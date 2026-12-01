@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -117,7 +117,9 @@ class WeeklyFullTests(unittest.TestCase):
         v.trips = [{"departure": evening.isoformat(), "km": 65.0, "range_km": 100.0}]
         p = bare()
         p._weekly_full(v, FRI_EVENING, None)
-        v.weekly_hold = evening   # kept for the later departure (as live: the hold came from before the departure moved)
+        # 0.11.0 (G): the deadline is the first departure after the last ticked day (Monday 07:00) - only it gets the full
+        # target, the later trip that day not (before: the hold was set to the evening by hand here, which now IS the deadline)
+        self.assertEqual(v.weekly_hold, MON_MORNING)
         trips = {t.departure: t for t in p._trips(v, FRI_EVENING, 60.0)}
         self.assertAlmostEqual(trips[MON_MORNING].km_target, 300.0)
         self.assertLess(trips[evening].km_target, 300.0)
@@ -299,7 +301,9 @@ class DoneOnAnAllowedDayCoordinatorTests(unittest.TestCase):
         v.weekly_days = frozenset({1, 5, 6})   # Tuesday ticked then: chosen (first allowed day, no sun)
         bare()._weekly_full(v, self.TUE_MORNING, None)
         self.assertEqual(v.weekly_day, self.TUE_MORNING.date())
-        self.assertTrue(v.weekly_active)
+        # 0.11.0 (G): the full charge is due after the last ticked day (Sunday); the Tuesday trip keeps its normal target. The
+        # car that is full on Tuesday anyway still books the week (a ticked day)
+        self.assertFalse(v.weekly_active)
         v.soc = 100.0
         fresh_need(v)
         bare()._weekly_full(v, self.TUE_MORNING + timedelta(hours=1), None)
@@ -458,7 +462,9 @@ class KeptOverMidnightTests(unittest.TestCase):
         v.weekly_days = frozenset({0})
         bare()._weekly_full(v, mon_20, None)
         self.assertTrue(v.weekly_active)
-        self.assertEqual(v.weekly_hold, mon_20 + timedelta(hours=2))
+        # 0.11.0 (G): no departure after Monday known yet, the deadline is the evening of Monday (20:00); the trip at 22:00 is
+        # within its tolerance and gets the full target, the hold is the deadline
+        self.assertEqual(v.weekly_hold, mon_20)
         fresh_need(v)
         v.departure = mon_20 + timedelta(hours=12)      # the trip deleted: Tuesday 08:00
         bare()._weekly_full(v, mon_20 + timedelta(minutes=7), None)
@@ -498,6 +504,109 @@ class KeptOverMidnightTests(unittest.TestCase):
         v.horizon = {"status": "ok", "first_need": {"departure": MON_MORNING.isoformat()}}
         ahead, _week, _reason, _ = bare().evcc_plan_inputs(v, AFTER_MIDNIGHT)
         self.assertEqual(ahead["target_soc"], 100.0)
+
+
+SAT_TRIP = datetime(2026, 11, 21, 12, 0, tzinfo=TZ)
+SUN_TRIP = datetime(2026, 11, 22, 14, 0, tzinfo=TZ)
+
+
+def trip(dep: datetime, km: float = 35.0) -> dict:
+    return {"departure": dep.isoformat(), "km": km, "range_km": km + 100.0}
+
+
+class DeadlineTests(unittest.TestCase):
+    """G (KONZEPT_SONNENAUSBAU_E_H): the full charge is due by the first departure after the LAST ticked day (Sa and So:
+    Monday 07:00); earlier departures, also on the weekend, keep their normal target."""
+
+    def weekend_with_a_trip(self, now=FRI_EVENING, soc: float = 40.0) -> co.Vehicle:
+        v = car(soc, departure=SAT_TRIP)
+        v.departure_source, v.consumption = "calendar", 0.2
+        v.trips = [trip(SAT_TRIP), trip(MON_MORNING, 40.0)]
+        bare()._weekly_full(v, now, None)
+        return v
+
+    def test_a_trip_on_saturday_keeps_its_normal_target(self):
+        v = self.weekend_with_a_trip()
+        self.assertFalse(v.weekly_active)
+        self.assertEqual(v.need.target_soc, 45.0)
+        self.assertEqual(v.weekly_deadline, MON_MORNING)
+        self.assertIsNone(v.weekly_hold)           # nothing promised yet: the plan goes to the trip
+
+    def test_only_the_deadline_gets_the_range_of_the_full_target(self):
+        v = self.weekend_with_a_trip()
+        trips = {t.departure: t for t in bare()._trips(v, FRI_EVENING, 60.0)}
+        self.assertLess(trips[SAT_TRIP].km_target, 300.0)
+        self.assertAlmostEqual(trips[MON_MORNING].km_target, 300.0)
+
+    def test_back_from_the_trip_the_plan_to_monday_gets_it(self):
+        v = self.weekend_with_a_trip()
+        back = SAT_TRIP + timedelta(hours=3)
+        v.departure, v.trips = MON_MORNING, [trip(MON_MORNING, 40.0)]
+        fresh_need(v)
+        bare()._weekly_full(v, back, None)
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.need.target_soc, 100.0)
+        self.assertEqual(v.weekly_hold, MON_MORNING)   # kept for the deadline
+
+    def test_evcc_gets_the_full_target_for_monday_not_for_saturday(self):
+        v = self.weekend_with_a_trip()
+        v.horizon = {"status": "ok", "first_need": {"departure": SAT_TRIP.isoformat()}}
+        ahead, _w, _r, _ = bare().evcc_plan_inputs(v, FRI_EVENING)
+        self.assertEqual(ahead["departure"], SAT_TRIP)
+        self.assertLess(ahead["target_soc"], 100.0)
+        v.horizon = {"status": "ok", "first_need": {"departure": MON_MORNING.isoformat()}}
+        ahead, _w, _r, _ = bare().evcc_plan_inputs(v, FRI_EVENING)
+        self.assertEqual((ahead["departure"], ahead["target_soc"]), (MON_MORNING, 100.0))
+
+    def test_done_only_on_a_ticked_day(self):
+        v = self.weekend_with_a_trip(soc=99.5)   # full already on Friday evening: Friday is not ticked
+        self.assertIsNone(v.weekly_done)
+        sat = FRI_EVENING + timedelta(hours=14)  # Saturday 08:00, before the trip: ticked
+        fresh_need(v)
+        bare()._weekly_full(v, sat, None)
+        self.assertEqual((v.weekly_done, v.weekly_done_day), (vl.week_key(sat.date()), sat.date()))
+        self.assertIsNone(v.weekly_day)
+
+    def test_unticking_saturday_keeps_the_deadline_from_sunday(self):
+        v = car(50.0)
+        bare()._weekly_full(v, FRI_EVENING, None)
+        self.assertEqual(v.weekly_hold, MON_MORNING)
+        v.weekly_days = frozenset({6})
+        fresh_need(v)
+        bare()._weekly_full(v, FRI_EVENING + timedelta(hours=1), None)
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.weekly_deadline, MON_MORNING)
+        v.weekly_days = frozenset({5})   # only Saturday: the deadline is the first departure after Saturday 24:00
+        v.trips, v.departure_source = [trip(SUN_TRIP)], "calendar"
+        v.departure = SUN_TRIP
+        fresh_need(v)
+        bare()._weekly_full(v, FRI_EVENING + timedelta(hours=2), None)
+        self.assertEqual(v.weekly_deadline, SUN_TRIP)
+        self.assertTrue(v.weekly_active)
+
+    def test_without_a_departure_the_evening_of_the_last_day(self):
+        v = car(50.0, departure=None)
+        bare()._weekly_full(v, FRI_EVENING, None)
+        self.assertEqual(v.weekly_deadline, datetime(2026, 11, 22, 20, 0, tzinfo=TZ))   # Sunday 20:00
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.need.target_soc, 100.0)
+
+    def test_a_restored_hold_after_a_restart(self):
+        v = car(50.0)
+        v.weekly_hold, v.weekly_hold_day = MON_MORNING, date(2026, 11, 21)
+        bare()._weekly_full(v, SUN_EVENING, None)
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.weekly_deadline, MON_MORNING)
+
+    def test_the_report_names_the_deadline(self):
+        # G 3 step 8: "until Mo (Sa, So)" instead of "planned Sa"; the report keeps its rule: the weekday only, never a clock time
+        v = car(50.0)
+        bare()._weekly_full(v, FRI_EVENING, None)
+        self.assertEqual(co.weekly_text(v, FRI_EVENING), "an, Sa,So, Ziel 100 %, läuft, bis Mo (Sa, So)")
+        v = DeadlineTests.weekend_with_a_trip(self)
+        self.assertEqual(co.weekly_text(v, FRI_EVENING), "an, Sa,So, Ziel 100 %, bis Mo (Sa, So)")
+        v.weekly_full = False
+        self.assertIsNone(co.weekly_text(v, FRI_EVENING))
 
 
 if __name__ == "__main__":

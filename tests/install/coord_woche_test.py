@@ -277,13 +277,20 @@ class WattpilotWeekTests(Checks, unittest.TestCase):
     def test_two_weekends(self):
         w = WattpilotWeek(35.0, {self.SAT1}, weekly_days=frozenset({5})).run(days=11)
         self.check_week(w, weekly_weeks=2)
-        sunny, cloudy = w.day(self.SAT1), w.day(self.SAT2)   # the weekly full charge on Saturday, departure 13:00
+        sunny, cloudy = w.day(self.SAT1), w.day(self.SAT2)
 
-        def before_departure(day: list[str], mode: str) -> bool:
-            return any(x.endswith(mode) and "10:00" <= x[:5] < "13:00" for x in day)
-        self.assertTrue(before_departure(sunny, "Eco"), sunny)            # the sun in Eco
-        self.assertFalse(before_departure(cloudy, "Eco"), cloudy)         # no sun: no Eco before the departure ...
-        self.assertTrue(any(x.endswith("Default") and x[:5] < "13:00" for x in cloudy), cloudy)   # ... the grid in Default
+        def mode_at(d: date, hh: int) -> str:
+            t = datetime(d.year, d.month, d.day, hh, 0, tzinfo=TZ)
+            return [m for x, m in w.modes if x <= t][-1]
+        # 0.11.0 (G): Saturday ticked, the full charge is due by the first departure after it (Sunday 14:00), not by the trip on
+        # Saturday 13:00 (before: full before that trip, from the grid on the cloudy Saturday). Saturday morning: Eco, the trip is
+        # covered; the grid for the full charge in Default in the night to Sunday
+        self.assertEqual(mode_at(self.SAT1, 11), "Eco", sunny)
+        for sat in (self.SAT1, self.SAT2):
+            left = {x["at"]: x["soc"] for x in w.left}
+            self.assertLess(left[datetime(sat.year, sat.month, sat.day, 13, 0, tzinfo=TZ)], 99.0, sat)
+            self.assertGreaterEqual(left[datetime(sat.year, sat.month, sat.day + 1, 14, 0, tzinfo=TZ)], 99.0, sat)
+            self.assertTrue(any(x.endswith("Default") for x in w.day(sat) + w.day(sat + timedelta(days=1))), sat)
         self.assertTrue(any(x.endswith("NextTrip") for x in sunny + cloudy))
         for t, m in w.modes:
             self.assertIn(m, ("Eco", "Default", "NextTrip"), t)
@@ -321,7 +328,8 @@ class Weekend:
 
     def __init__(self, friday: datetime, soc: float, sun: dict[datetime, float] | None, *, calendar=(), variant: str | None = None,
                  mode: str = "direct", days_ahead: int = 1, cap: float = 85.0, pause: tuple[datetime, datetime] | None = None,
-                 waechter: bool = False):
+                 waechter: bool = False, weekly_days: frozenset[int] | None = None, habit: bool = False,
+                 eco_sun: bool = False):
         import asyncio
 
         from custom_components.plugwhen.pause import Pause
@@ -336,6 +344,11 @@ class Weekend:
         self.left: list[dict] = []
         self.plans: list[tuple[datetime, dict]] = []
         self.calendar = list(calendar)
+        self.sun, self.eco_sun = sun, eco_sun   # eco_sun: the wallbox in Eco charges the sun by itself (also outside the plan)
+        self.energy: list[tuple[datetime, float, float | None]] = []   # next-trip energy on the wallbox, the need
+        self.mode_at: dict[datetime, str] = {}
+        self.bonus_at: list[datetime] = []
+        self.must_before: float | None = None
         p = co.Plugwhen.__new__(co.Plugwhen)
         p.efficiency_of = lambda v: EFF
         p._direct, p._evcc_data, p._fleet, p.share_usage, p.vehicles, p.evcc_state = {}, {}, {}, False, {}, None
@@ -372,7 +385,10 @@ class Weekend:
                                        co.V_CHARGE_MAX: 11.0})
         v.model = SimpleNamespace(plan=workweek_plan, consumption_at=lambda t, f: (CONS, "curve"))
         v.reserve_km, v.learn_km, v.trips, v.mode = RESERVE_KM, True, self.calendar, mode
-        v.weekly_full = False
+        v.weekly_full = weekly_days is not None   # G: once a week full, target 100 %
+        v.weekly_days, v.weekly_target = weekly_days or frozenset(), 100.0
+        if habit:   # a learned plug-in habit: always plugged in at home (for the sun bonus)
+            p._plug_share = lambda v, now: {(wd, h): 1.0 for wd in range(7) for h in range(24)}
         p.vehicles = {"sub": v}
         self.p, self.v, self.now = p, v, friday
         self.departures = sorted([datetime.fromisoformat(t["departure"]) for t in self.calendar]
@@ -396,12 +412,26 @@ class Weekend:
                     self._run(self.p._direct_step(self.v, t, hold=hold))
                     if not self.modes or self.modes[-1][1] != self.states[self.MODE]:
                         self.modes.append((t, self.states[self.MODE]))
+                    self.mode_at[t] = self.states[self.MODE]
+                    # the mixed mode in the sun mode where the plan has no quarter hour: the sun bonus (G)
+                    if (self.v.mix or {}).get("state") == "sun" and t not in (cp.get("quarters") or {}):
+                        self.bonus_at.append(t)
+                if not leaving:   # at the departure itself the plan already counts for the next one
+                    self.must_before = self.v.need_must.target_soc if self.v.need_must else None
+                if self.variant == "trip":
+                    self.energy.append((t, float(self.states[self.ENERGY]), self.v.need.charge_kwh if self.v.need else None))
+                if not kw and self.eco_sun and self.plugged and self.states[self.MODE] == "Eco":
+                    kw = self.sun.get(t, 0.0) if self.sun and self.sun.get(t, 0.0) >= 1.4 else 0.0   # Eco takes the sun by itself
+                    if kw:
+                        self.charged.append((t, kw * 0.25, "eco"))
+                        self.soc = min(100.0, self.soc + kw * 0.25 * EFF / CAP * 100.0)
+                        kw = 0.0
                 if kw:
                     self.charged.append((t, kw * 0.25, (cp.get("quarter_kinds") or {}).get(t, "grid")))
                     self.soc = min(100.0, self.soc + kw * 0.25 * EFF / CAP * 100.0)
             if leaving and self.home:
                 km = next((float(c["km"]) for c in self.calendar if datetime.fromisoformat(c["departure"]) == t), 40.0)
-                self.left.append({"at": t, "soc": self.soc, "must": self.v.need_must.target_soc if self.v.need_must else None})
+                self.left.append({"at": t, "soc": self.soc, "must": self.must_before})
                 self.soc -= km * CONS / CAP * 100.0
                 self.home, self.plugged, self.charging, self.back_at = False, False, False, t + timedelta(hours=3)
         return self
@@ -578,6 +608,172 @@ class WeekendWallboxTests(unittest.TestCase):
         finally:
             sf.two_stage = keep
         self.assertEqual(with_rule, without)
+
+
+SA_SO = frozenset({5, 6})
+SUN12, SUN18 = datetime(2027, 1, 17, 12, 0, tzinfo=VIE), datetime(2027, 1, 17, 18, 0, tzinfo=VIE)
+
+
+def weekend_sun(friday: datetime, sat_kw: float, sun_kw: float) -> dict[datetime, float]:
+    """Sun from 10:00 to 15:00 at `sat_kw` on Saturday and `sun_kw` on Sunday (0 = none)."""
+    out = {}
+    for d, kw in ((friday + timedelta(days=1), sat_kw), (friday + timedelta(days=2), sun_kw)):
+        if kw:
+            for t in utc_steps(d.replace(hour=10, minute=0), d.replace(hour=15, minute=0)):
+                out[t] = kw
+    return out
+
+
+class WeeklyWeekendTests(unittest.TestCase):
+    """G 6 (coordinator): the weekly full charge (Sa and So, 100 %) due by Monday 07:00 - weekend sunny/dull, Saturday dull and Sunday
+    sunny, Sunday dull and Saturday sunny (RELEASEPLAN line 126), with a trip in between."""
+
+    WEATHER = {"sunny": (5.0, 4.0), "dull": (0.6, 0.4), "sat_dull_sun_sunny": (0.0, 5.0), "sun_dull_sat_sunny": (5.0, 0.0)}
+
+    def check(self, w: Weekend, label: str):
+        m = w.monday()
+        self.assertGreaterEqual(m["soc"], 99.0, f"{label}: Monday with {m['soc']:.1f} %")
+        self.assertEqual(w.grid(FRI, SUN12), 0.0, f"{label}: grid before Sunday noon")   # the grid as late as possible
+
+    def test_four_kinds_of_weather(self):
+        for label, (sa, so) in self.WEATHER.items():
+            with self.subTest(label):
+                w = Weekend(FRI, 40.0, weekend_sun(FRI, sa, so), weekly_days=SA_SO).run()
+                self.check(w, label)
+                dl = [cp.get("deadline") for t, cp in w.plans if t < MON0]
+                self.assertEqual(dl[0]["kind"], "weekly_full", label)
+                # until the car is full (then the week is done and the plan to Monday is a normal one, the weekend's deadline)
+                self.assertTrue(all(d is None or d["kind"] in ("weekly_full", "weekend") for d in dl), label)
+
+    def test_four_kinds_of_weather_with_a_trip_on_saturday(self):
+        trip = [{"departure": "2027-01-16T12:00:00+01:00", "km": 35.0, "range_km": 135.0}]
+        for label, (sa, so) in self.WEATHER.items():
+            with self.subTest(label):
+                w = Weekend(FRI, 40.0, weekend_sun(FRI, sa, so), calendar=trip, weekly_days=SA_SO).run()
+                sat = next(x for x in w.left if x["at"].weekday() == 5)
+                self.assertLess(sat["soc"], 90.0, f"{label}: full before the trip")      # the trip with its normal target
+                self.assertGreaterEqual(sat["soc"], sat["must"] - 1.0, label)
+                m = w.monday()
+                self.assertGreaterEqual(m["soc"], 99.0, f"{label}: Monday with {m['soc']:.1f} %")
+                back = datetime(2027, 1, 16, 15, 0, tzinfo=VIE)
+                self.assertEqual(w.grid(back, SUN12), 0.0, label)
+
+    def test_today_a_trip_on_saturday_forced_the_full_charge_before_it(self):
+        # the gap G closes (RELEASEPLAN line 126): before 0.11.0 the trip on Saturday 12:00 was the first departure on the chosen day
+        trip = [{"departure": "2027-01-16T12:00:00+01:00", "km": 35.0, "range_km": 135.0}]
+        w = Weekend(FRI, 40.0, weekend_sun(FRI, 5.0, 4.0), calendar=trip, weekly_days=SA_SO)
+        w.p._compute_plan(w.v, FRI)
+        self.assertFalse(w.v.weekly_active)
+        self.assertLess(w.v.need.target_soc, 100.0)
+        self.assertEqual(w.v.weekly_deadline, MON0.replace(hour=7))
+
+    def test_a_weekend_without_a_trip_as_before(self):
+        # G 4 case 1: the same plan as the rule of 0.10.x (the chosen day, the first departure from it on), number for number
+        new = Weekend(FRI, 40.0, dull(FRI), weekly_days=SA_SO).run()
+        old = Weekend(FRI, 40.0, dull(FRI), weekly_days=SA_SO)
+        old_weekly(old.p)
+        old.run()
+        self.assertEqual([(t, round(k, 3), kind) for t, k, kind in new.charged], [(t, round(k, 3), kind) for t, k, kind in old.charged])
+        self.assertAlmostEqual(new.monday()["soc"], old.monday()["soc"], places=3)
+
+    def test_the_week_is_booked_once(self):
+        w = Weekend(FRI, 40.0, weekend_sun(FRI, 5.0, 4.0), weekly_days=SA_SO).run()
+        self.assertIsNotNone(w.v.weekly_done)
+        self.assertIn(w.v.weekly_done_day.weekday(), SA_SO)
+
+    def test_the_change_of_the_clock(self):
+        for fri in (datetime(2027, 3, 26, 18, 0, tzinfo=VIE), datetime(2027, 10, 29, 18, 0, tzinfo=VIE)):
+            w = Weekend(fri, 40.0, dull(fri), weekly_days=SA_SO).run()
+            m = w.monday()
+            self.assertGreaterEqual(m["soc"], 99.0, fri)
+            self.assertEqual(m["at"].hour, 7)
+            self.assertEqual(w.grid(fri, (fri + timedelta(days=2)).replace(hour=12)), 0.0, fri)
+
+
+class WeeklyBonusTests(unittest.TestCase):
+    """G 3 step 4 with the mixed mode: the sun bonus keeps Eco in the sun on Sunday before a trip at 18:00 (the plan to the trip
+    needs nothing) - only sun, it is not in the energy for next trip, and it may go above the limit for several days."""
+
+    # 30 km plus the reserve (100 km) need about 49 %: from 38 % the trip needs about 8 kWh. Sunday: 2 kW from 10:00, 6 kW from 12:00
+    # to 14:00, 2 kW to 15:00 - the plan takes the strong noon sun, the weak morning sun is the bonus
+    TRIP = [{"departure": "2027-01-17T18:00:00+01:00", "km": 30.0, "range_km": 130.0}]
+
+    @staticmethod
+    def sunday(kw: float = 2.0, peak: float = 6.0) -> dict[datetime, float]:
+        return {t: (peak if 12 <= t.hour < 14 else kw) for t in utc_steps(SUN12.replace(hour=10), SUN12.replace(hour=15))}
+
+    def run_(self, habit: bool, sun: dict | None = None, soc: float = 38.0, cap: float = 85.0) -> Weekend:
+        return Weekend(FRI, soc, sun if sun is not None else self.sunday(), calendar=self.TRIP, variant="trip", weekly_days=SA_SO,
+                       habit=habit, eco_sun=True, cap=cap).run()
+
+    def test_eco_in_the_morning_sun_before_the_trip(self):
+        w = self.run_(habit=True)
+        morning = [t for t in w.bonus_at if t < SUN12]
+        self.assertGreaterEqual(len(morning), 6, w.day_modes(6))                 # the morning sun in Eco
+        self.assertEqual(self.run_(habit=False).bonus_at, [])                    # without a learned habit: never
+        # the energy for next trip is the need of the trip (it never grows with the bonus)
+        most = 0.0
+        for t, written, need in w.energy:
+            if t >= SUN18:
+                break   # after the trip the plan goes to Monday (the full charge): another energy
+            most = max(most, need or 0.0)
+            self.assertLessEqual(written, most + 0.5, t)
+        self.assertLess(most, 12.0)
+
+    def test_only_sun_and_above_the_limit_for_several_days(self):
+        # decision 6 of 01.12.2026: the sun-only part may go above the limit for several days (here 60 %), up to the target
+        # (once the trip is covered the mixed mode is off and the wallbox in Eco anyway; the bonus is for the time it is not)
+        w = self.run_(habit=True, sun={t: 6.0 for t in utc_steps(SUN12.replace(hour=8), SUN12.replace(hour=16))}, soc=45.0, cap=60.0)
+        self.assertEqual(w.grid(FRI, SUN18), 0.0)
+        trip = next(x for x in w.left if x["at"] == SUN18)
+        self.assertGreater(trip["soc"], 60.0)
+
+    def test_weak_sun_no_bonus(self):
+        w = self.run_(habit=True, sun=self.sunday(kw=0.7, peak=0.7))   # below the real sun of a quarter hour, under 4 kWh usable
+        self.assertEqual(w.bonus_at, [])
+
+    def test_mode_and_buttons_without_the_bonus(self):
+        w = Weekend(FRI, 70.0, weekend_sun(FRI, 0.0, 6.0), calendar=self.TRIP, variant="mode", weekly_days=SA_SO, habit=True).run()
+        self.assertFalse(any(m == "Default" for t, m in w.modes if t < SUN18))
+
+
+def old_weekly(p) -> None:
+    """The rule of 0.10.x (before G), as a reference: the chosen day counts for every plan whose departure is on it or later."""
+    def applies(v, now, departure):
+        if vl.held(now, v.weekly_hold):
+            return vl.applies_held(now, departure, v.weekly_hold)
+        return vl.applies(now, departure, v.weekly_day)
+
+    def weekly_full(v, now, avail):
+        if (not v.weekly_full or not vl.held(now, v.weekly_hold)
+                or (v.weekly_hold_day is not None and v.weekly_hold_day.weekday() not in v.weekly_days)):
+            v.weekly_hold = v.weekly_hold_day = None
+        if v.weekly_hold is not None:
+            v.weekly_day = v.weekly_hold_day
+            v.weekly_active = vl.applies_held(now, v.departure, v.weekly_hold)
+            if not v.weekly_active and v.departure is not None:
+                v.weekly_hold = v.weekly_hold_day = None
+        if v.weekly_hold is None:
+            v.weekly_day = vl.choose_day(now.date(), v.weekly_days, avail, v.weekly_done, v.weekly_done_day) if v.weekly_full else None
+            v.weekly_active = vl.applies(now, v.departure, v.weekly_day)
+            if v.weekly_active and v.departure is not None:
+                v.weekly_hold, v.weekly_hold_day = v.departure, v.weekly_day
+        v.weekly_deadline = v.weekly_hold if v.weekly_active else None   # what the new code reads (the plan's deadline)
+        if not v.weekly_active or v.need is None:
+            return
+        if vl.reached(v.soc, v.weekly_target):
+            v.weekly_done, v.weekly_done_day = vl.week_key(v.weekly_day or now.date()), v.weekly_day or now.date()
+            v.weekly_day, v.weekly_active = None, False
+            v.weekly_hold = v.weekly_hold_day = None
+            return
+        if v.weekly_target > v.need.target_soc:
+            from dataclasses import replace
+            charge = max(0.0, (v.weekly_target - (v.soc or 0.0)) / 100.0 * CAP) / EFF
+            full_kwh = v.weekly_target / 100.0 * CAP
+            v.need = replace(v.need, target_soc=round(v.weekly_target, 1), charge_kwh=round(charge, 1), reachable=True,
+                             km=round(full_kwh / max(0.05, v.consumption), 1), kwh=round(full_kwh, 1), source="weekly_full")
+
+    p._weekly_applies, p._weekly_full = applies, weekly_full
 
 
 if __name__ == "__main__":

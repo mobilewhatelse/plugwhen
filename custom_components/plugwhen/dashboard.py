@@ -37,6 +37,7 @@ TEXT = {
         wf_days_names="Montag,Dienstag,Mittwoch,Donnerstag,Freitag,Samstag,Sonntag", wf_days_short="Mo,Di,Mi,Do,Fr,Sa,So",
         wf_days_hint="Tage antippen. Mehrere Tage: mit Solarprognose der sonnigste, sonst der erste.",
         wf_active="**Volladen läuft:** Ziel {t} %, zuerst mit Sonne, der Rest aus dem Netz.", wf_planned="Volladen geplant für {d}.",
+        wf_until="Volladen bis {d} {h}: zuerst mit der Sonne der angekreuzten Tage, das Netz so spät wie möglich.",
         wf_done="Volladen diese Woche erledigt (einen Tag aus- und wieder einschalten für noch einmal).", wf_none="Diese Woche ist kein erlaubter Tag mehr übrig.",
         settings_note="**Reserve** ist die Untergrenze der Reichweite. Ist der Schalter an, hebt der gelernte hohe Wert eines Wochentags sie bei Bedarf an. Aus: nur die Reserve zählt.",
         lc_km="Kilometer", lc_depl="Abfahrt", lc_km_helps="Mit dem Gelernten wären", lc_km_helps_b="Prozentpunkte mehr Tage gedeckt gewesen",
@@ -179,6 +180,7 @@ TEXT = {
         wf_days_names="Monday,Tuesday,Wednesday,Thursday,Friday,Saturday,Sunday", wf_days_short="Mo,Tu,We,Th,Fr,Sa,Su",
         wf_days_hint="Tap the days. Several days: the sunniest with a solar forecast, otherwise the first.",
         wf_active="**Full charge running:** target {t} %, sun first, the rest from the grid.", wf_planned="Full charge planned for {d}.",
+        wf_until="Full charge by {d} {h}: the sun of the ticked days first, the grid as late as possible.",
         wf_done="Full charge done this week (switch a day off and on again for one more).", wf_none="No allowed day is left this week.",
         settings_note="**Reserve** is the lowest range. With the switch on, a weekday's learned high value raises it when needed. Off: only the reserve counts.",
         lc_km="Kilometres", lc_depl="Departure", lc_km_helps="With what was learned", lc_km_helps_b="percentage points more days would have been covered",
@@ -699,6 +701,9 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         names = "['" + "','".join(t["wf_days_names"].split(",")) + "']"
         status = ("{% if is_state('" + sw + "', 'on') %}{% set a = states['" + sw + "'].attributes %}"
                   "{% if a.active %}" + t["wf_active"].replace("{t}", "{{ states('" + str(tg) + "') | int(100) }}")
+                  # 0.11.0 (G): the deadline (first departure after the last ticked day) when one is known
+                  + "{% elif a.day and a.deadline %}{% set dl = as_local(as_datetime(a.deadline)) %}"
+                  + t["wf_until"].replace("{d}", "{{ " + names + "[dl.weekday()] }}").replace("{h}", "{{ dl.strftime('%H:%M') }}")
                   + "{% elif a.day %}" + t["wf_planned"].replace("{d}", "{{ " + names + "[as_datetime(a.day).weekday()] }}")
                   + "{% elif a.done %}" + t["wf_done"] + "{% else %}" + t["wf_none"] + "{% endif %}{% endif %}")
         # only the switch while it is off; the target, the days and the status appear when it is switched on (the ticked days
