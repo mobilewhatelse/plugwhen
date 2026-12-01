@@ -112,6 +112,23 @@ counts as need and never as next-trip energy; it only takes what the sun brings 
 *Once a week full* and of the charge plan (kind `weekly_full`) shows the deadline, the bug report "bis Mo (Sa, So)". The known
 difference of the sun charging plan (above) applies here too.
 
+**Charging current to the planned power (from 0.11.0).** With the switch *Charging current to plan* (per car, default off)
+Plugwhen sets the wallbox's current to the power it planned for the quarter hour, in the mode *Direct* and only while it lets the
+wallbox charge from the grid itself: with *Mode change* in the grid quarter hours, with *Start/stop only* between start and stop, at a
+next-trip wallbox (Wattpilot) only in the grid quarter hours of the mixed mode (Default) - never in Eco and never in next trip, where
+the wallbox plans its start with the full current. The current is planned kW · 1000 / (230 V · phases), rounded down, at least 6 A
+(the wallbox's minimum), and up to 0.5 kW below the full power simply the maximum; example on three phases: 7.4 kW gives 10 A
+(6.9 kW). The phases come from the wallbox's phase sensor, else from the car's charging power and the wallbox's maximum. A list
+("6 A", "8 A", ...) gets its next smaller entry. At the window's beginning the current is set first, then the mode or start; at its
+end the mode or stop first, then the current back. The guard keeps the last word: Plugwhen does not start when the current is below
+the maximum already (the guard holds it), never raises what someone else lowered, and after a change from outside keeps its hands
+off until the window ends. It gives back only its own value (at the end, with a pause, *Learn*, *Off*, *Via evcc*, unplugging and
+*Charge now*, which first gives the full current back); a value the guard lowered stays and the guard gives it back itself. *Ready to
+switch?* shows what Plugwhen found and whether it sets it; with several current settings and no linked guard it sets none. The
+attribute `current` of the charge plan shows the entity, the value written, the original and the window's end. Not yet checked at a
+real wallbox: whether the phases switch automatically at low currents (the power is then lower than planned; the next run plans the
+rest again) and how the guard behaves when Plugwhen lowers before its first intervention.
+
 **Safety check before every departure (from 0.9.2).** From three hours before every departure Plugwhen checks every day whether
 the car still reaches the promised target. If the planned target fell, the wallbox does not charge although the plan says so, or
 time is getting short, Plugwhen switches to "charge now" in the modes *direct* and *evcc* and sends a message with the reason to

@@ -118,6 +118,24 @@ nie zur Next-Trip-Energie, er nimmt nur, was die Sonne ohnehin bringt. Keine neu
 Schalter *Einmal pro Woche voll laden* und am Ladeplan (Art `weekly_full`) zeigt die Frist, der Fehlerbericht „bis Mo (Sa, So)“. Die
 bekannte Abweichung des Sonnenladeplans (oben) gilt hier genauso.
 
+**Ladestrom zur geplanten Leistung (ab 0.11.0).** Mit dem Schalter *Ladestrom zur Planung* (je Auto, standardmäßig aus) stellt
+Plugwhen den Strom der Wallbox auf die Leistung, die es für die Viertelstunde geplant hat, in der Betriebsart *Direkt* und nur,
+solange es die Wallbox selbst aus dem Netz laden lässt: bei *Moduswechsel* in den Netz-Viertelstunden, bei *nur Start/Stopp* zwischen
+Start und Stopp, an einer Wallbox mit Abfahrtsmodus (Wattpilot) nur in den Netz-Viertelstunden des Mischbetriebs (Default) - nie in
+Eco und nie in Next Trip, wo die Wallbox ihren Start mit dem vollen Strom rechnet. Der Strom ist geplante kW · 1000 / (230 V ·
+Phasen), abgerundet, mindestens 6 A (das Minimum der Wallbox), und bis 0,5 kW unter der vollen Leistung einfach das Maximum; Beispiel
+dreiphasig: 7,4 kW ergibt 10 A (6,9 kW). Die Phasen kommen vom Phasen-Sensor der Wallbox, sonst aus der Ladeleistung des Autos und dem
+Maximum der Wallbox. Eine Auswahlliste („6 A“, „8 A“ …) bekommt ihren nächst kleineren Eintrag. Am Fensterbeginn stellt Plugwhen
+zuerst den Strom, dann Modus oder Start; am Ende zuerst Modus oder Stopp, dann den Strom zurück. Der Wächter hat das letzte Wort:
+Plugwhen beginnt nicht, wenn der Strom schon unter dem Maximum liegt (der Wächter hält ihn), hebt nie an, was ein anderer gesenkt hat,
+und lässt nach einer Änderung von außen bis zum Fensterende die Finger davon. Zurückgegeben wird nur der eigene Wert (am Ende, bei
+Pause, *Lernen*, *Aus*, *Über evcc*, Abstecken und *Jetzt laden*, das zuerst den vollen Strom zurückgibt); einen Wert, den der Wächter
+gesenkt hat, lässt Plugwhen stehen, den gibt der Wächter selbst zurück. „Bereit zum Schalten?“ zeigt, was Plugwhen gefunden hat und ob
+es ihn stellt; findet es mehrere Strom-Einstellungen und ist kein Wächter gekoppelt, stellt es keine. Das Attribut `current` am
+Ladeplan zeigt Entität, geschriebenen Wert, Original und Fensterende. An einer echten Wallbox noch nicht geprüft: ob sie bei kleinen
+Strömen von selbst auf eine Phase umschaltet (dann ist die Leistung kleiner als geplant; der nächste Lauf plant den Rest neu) und wie
+sich der Wächter verhält, wenn Plugwhen vor seinem ersten Eingriff senkt.
+
 **Sicherheitsprüfung vor jeder Abfahrt (ab 0.9.2).** Ab drei Stunden vor jeder Abfahrt prüft Plugwhen jeden Tag, ob das Auto das
 zugesagte Ziel noch erreicht. Ist das geplante Ziel gesunken, lädt die Wallbox nicht, obwohl sie laut Plan laden sollte, oder wird die
 Zeit knapp, schaltet Plugwhen in den Betriebsarten *direkt* und *evcc* auf „Jetzt laden“ und schickt eine Nachricht mit dem Grund an
