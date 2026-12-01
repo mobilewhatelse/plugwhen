@@ -176,6 +176,17 @@ class SettleTests(unittest.TestCase):
         self.assertEqual(mb.settle(mem, "sun", at(2, 25, day=16), None), "grid")
         self.assertEqual(mb.settle(mem, "base", at(2, 30, day=16), None), "base")
 
+    def test_a_sun_window_never_holds_back_the_grid(self):
+        # review 01.12.2026 (Opus 2, Fable B2): the plan turns a sun quarter hour into a grid one. The sun window running until
+        # 15:00 must not keep Eco against it: the grid energy would be missing (or come only at the latest start in one go), and
+        # the safety check would see a grid quarter hour without charging
+        mem: dict = {}
+        mb.settle(mem, "sun", at(10, 15), at(15, 0))
+        mem["mix_switched"] = at(10, 15).isoformat()
+        self.assertEqual(mb.settle(mem, "grid", at(12), at(12, 30)), "grid")
+        self.assertEqual(mem["mix_until"], at(12, 30).isoformat())       # the grid window's own end
+        self.assertEqual(mb.settle(mem, "base", at(12, 30), None), "base")
+
     def test_a_restart_has_no_lock(self):
         mem = {"mix_state": "sun", "mix_net": False}   # kept without mix_since/mix_switched (an older store or lost)
         self.assertEqual(mb.settle(mem, "grid", at(12), at(13)), "grid")

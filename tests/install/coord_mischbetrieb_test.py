@@ -409,6 +409,28 @@ class MixedModeSafetyTests(unittest.TestCase):
         v.mode = "evcc"
         self.assertTrue(p._stall_window(v, at(11)))                     # evcc: every window, as before
 
+    def test_no_stall_while_the_mixed_mode_still_holds_eco(self):
+        # review 01.12.2026 (Opus 2, Fable B2): the plan reads a grid quarter hour, the mixed mode still keeps Eco (minimum time):
+        # the wallbox is not in its grid mode, so a car that does not charge then is no stall Plugwhen may alarm about
+        p, v = plugwhen(trip_states("Eco")), car(plan=spring())
+        v.mix = {"state": "sun"}
+        self.assertFalse(p._stall_window(v, at(2, 20, FRI)))
+        v.mix = {"state": "grid"}
+        self.assertTrue(p._stall_window(v, at(2, 20, FRI)))
+        v.mix = {"state": "off"}                                        # switch off: next trip, the check decides by trip
+        self.assertTrue(p._stall_window(v, at(2, 20, FRI)))
+        q, w = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())   # mode and buttons: by the plan, as before
+        self.assertTrue(q._stall_window(w, at(2, 20, FRI)))
+
+    def test_a_grid_quarter_hour_ends_a_sun_window_at_once(self):
+        # the same from the step: sun 10:15-15:00 planned, then the plan makes 12:00-12:30 a grid part
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(10, 15), at(11, 55))
+        self.assertEqual(p.states[MODE], "Eco")
+        v.charge_plan["quarter_kinds"][at(12)] = "grid"
+        v.charge_plan["quarter_kinds"][at(12, 15)] = "grid"
+        self.assertEqual(drive(p, v, at(11, 55), at(12, 35)), [("12:00", "Default"), ("12:30", "Eco")])
+
     def test_the_check_gets_trip_false_in_eco(self):
         from custom_components.plugwhen import sicherheit
 

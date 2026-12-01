@@ -3032,9 +3032,13 @@ class Plugwhen:
 
     def _stall_window(self, v: Vehicle, now: datetime) -> bool:
         """Does a planned window run in which the car should charge (for the safety check's stall)? In the mode direct only a grid
-        quarter hour (0.11.0): in a sun quarter hour the wallbox is in its sun mode, and a cloud there is normal. Otherwise (evcc)
-        every planned window, as before."""
+        quarter hour (0.11.0): in a sun quarter hour the wallbox is in its sun mode, and a cloud there is normal. In the mixed
+        mode only while it really put the wallbox into its grid mode (review 01.12.2026: a grid quarter hour the minimum time
+        still keeps in Eco is no stall). Otherwise (evcc) every planned window, as before."""
         if v.mode == "direct":
+            state = (v.mix or {}).get("state")
+            if state not in (None, "off"):
+                return state == "grid"
             return mb.safety_view(quarter_kind(v.charge_plan, now), None, None)[0]
         return any(w["start"] <= now < w["end"] for w in (v.charge_plan or {}).get("windows") or [])
 

@@ -118,7 +118,8 @@ def clear(mem: dict[str, Any]) -> None:
 
 def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None) -> str:
     """The state to switch to, from the wanted one and the memory `mem` (changed in place). Next trip is never held back. A
-    window that runs (sun or grid) keeps its state until its end (`until` of when it began), and a change between sun, grid and
+    window that runs (sun or grid) keeps its state until its end (`until` of when it began; a sun window never against the
+    grid), and a change between sun, grid and
     base waits `MIN_DWELL` after the last switch Plugwhen made (`mix_switched`, set by the caller when the mode was written).
     Without a time in the memory (a restart, an older store) nothing is held."""
     cur, asked = mem.get("mix_state"), wanted
@@ -131,7 +132,9 @@ def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | No
         mem.update(mix_net=True, mix_state="net")
         mem.pop("mix_until", None)
         return "net"
-    if cur in ("sun", "grid") and wanted != cur:
+    # a running window ends at its end - except a sun window when the plan wants the grid now: holding Eco against it would leave
+    # the grid energy out (review 01.12.2026); the minimum time below still applies
+    if cur in ("sun", "grid") and wanted != cur and not (cur == "sun" and wanted == "grid"):
         held = _parse(mem.get("mix_until"))
         if held is not None and not reached(now, held):
             wanted = cur   # the running window ends at its end
