@@ -25,13 +25,16 @@ from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
     from . import ui_bausteine as ui
+    from .messages import kind_from_text
 except ImportError:  # pragma: no cover
     import ui_bausteine as ui
+    from messages import kind_from_text
 
 # GREY: the grey of the scheme `mittel`, kept as a name; the charts draw their greys in the scheme set now (option "Colour scheme
 # of the graphics"): text in ui.TEXT_LEISE, tracks and grey bars in ui.FLAECHE (`mittel`: both GREY, exactly as before)
 GREEN, RED, BLUE, GREY, SUN = "#2fbf71", "#e5534b", "#5b8def", "#8a94a6", "#f2b632"
 ORANGE = "#f0883e"
+VIOLET, SLATE = "#a78bfa", "#86a3c4"   # learn mode, pause (blue-grey): the dots of the message timeline
 SHADOW_MIN_DAYS = 7              # days with a comparison before the learn-mode chart shows bars
 
 T = {
@@ -68,7 +71,7 @@ T = {
         k_none="Noch keine Ladung mit Kosten in den letzten Wochen", k_last="Letzte Ladung: {e} für {k} kWh",
         k_est="ohne Sonnenmessung: alles als Netz gezählt", k_alt="Kosten je Woche",
         m_title="Letzte Hinweise", m_today="Heute", m_yesterday="Gestern", m_sun="Sonne", m_grid="Netz",
-        m_kinds=dict(ahead="Vorschau", remind="Erinnerung", safety="Sicherheit", done="Ladung fertig", pause="Pause", learn="Lernmodus", info="Hinweis"),
+        m_kinds=dict(safety="Sicherheit", warn="Warnung", remind="Erinnerung", ahead="Vorschau", done="Fertig", pause="Pause", learn="Lernen", info="Hinweis"),
     ),
     "en": dict(
         cover="Days on which the range would have been enough", only_reserve="fixed reserve only ({km} km)", with_learning="reserve plus learned",
@@ -103,7 +106,7 @@ T = {
         k_none="No charge with costs in the last weeks yet", k_last="Last charge: {e} for {k} kWh",
         k_est="no sun measurement: all counted as grid", k_alt="Costs per week",
         m_title="Latest messages", m_today="Today", m_yesterday="Yesterday", m_sun="sun", m_grid="grid",
-        m_kinds=dict(ahead="Heads-up", remind="Reminder", safety="Safety", done="Charge done", pause="Pause", learn="Learn mode", info="Note"),
+        m_kinds=dict(safety="Safety", warn="Warning", remind="Reminder", ahead="Preview", done="Done", pause="Pause", learn="Learning", info="Note"),
     ),
 }
 
@@ -706,8 +709,23 @@ def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[
     return _svg(W, H, "".join(body)), alt
 
 
-MESSAGE_COLOURS = {"ahead": ORANGE, "remind": SUN, "safety": RED, "done": GREEN, "pause": BLUE, "learn": GREY, "info": GREY}
+MESSAGE_COLOURS = {"safety": RED, "warn": ORANGE, "remind": SUN, "ahead": BLUE, "done": GREEN, "pause": SLATE, "learn": VIOLET, "info": GREY}
 MESSAGES_SHOWN = 10
+MSG_W = ui.BREITE                                              # as wide as every graphic of the dashboard: the same scale on a phone
+MSG_X_TIME, MSG_X_MARK, MSG_X_TEXT = 4, 84, 106                # time (left edge), centre of the marker, start of the text
+MSG_SIZE, MSG_LINE, MSG_CHARS, MSG_LINES = ui.S_TEXT + 1, 20, 37, 3   # text 15 like the titles of the timeline; line height; characters per line; lines before it is cut
+_SYMBOL_INK = "#0f172a"                                        # dark strokes on every dot colour (contrast above 4.5 on all eight)
+# the symbols, drawn around (0, 0) inside a dot of radius 12; paths only, no emoji or font
+_SYMBOLS = {
+    "safety": "<path d='M0 -6V1'/><circle cx='0' cy='5' r='1.3' fill='INK' stroke='none'/>",
+    "warn": "<path d='M0 -7.5L7.5 5.5H-7.5Z'/><path d='M0 -2V1.5'/><circle cx='0' cy='3.6' r='0.9' fill='INK' stroke='none'/>",
+    "remind": "<path d='M-5 3Q-5 -6 0 -6Q5 -6 5 3Z'/><path d='M-6.5 3H6.5M-1.5 6.5H1.5'/>",
+    "ahead": "<circle cx='0' cy='0' r='6.5'/><path d='M0 -3.5V0H3'/>",
+    "done": "<path d='M-5.5 0.5L-1.8 4.2L5.5 -4'/>",
+    "pause": "<rect x='-5' y='-5' width='3.4' height='10' fill='INK' stroke='none'/><rect x='1.6' y='-5' width='3.4' height='10' fill='INK' stroke='none'/>",
+    "learn": "<path d='M-3.5 2C-7 -2 -5 -7 0 -7C5 -7 7 -2 3.5 2Z'/><path d='M-2.5 5H2.5'/>",
+    "info": "<circle cx='0' cy='-5' r='1.4' fill='INK' stroke='none'/><path d='M0 -1.5V6'/>",
+}
 _SUN_PCT = re.compile(r"(\d{1,3}) ?% (?:Sonne|sun)(?!\w)")
 _PAUSE_UNTIL = re.compile(r"^Pause (?:bis|until) (\d{2}):(\d{2})(?!\d)")
 
@@ -740,13 +758,24 @@ def _duration(minutes: int, lang: str | None) -> str:
     return f"{h} h {m} min" if h and m else (f"{h} h" if h else f"{m} min")
 
 
+def _symbol(kind: str, cy: float) -> str:
+    """The marker of a message: a rounded square (28 px, like the squares of the timeline, a little larger for the symbol) in the
+    colour of its kind with the symbol of the kind in it."""
+    body = _SYMBOLS[kind].replace("INK", _SYMBOL_INK)
+    return (f"<rect class='pt' x='{MSG_X_MARK - 14}' y='{cy - 14:.1f}' width='28' height='28' rx='8' fill='{MESSAGE_COLOURS[kind]}'/>"
+            f"<g class='ic' data-k='{kind}' transform='translate({MSG_X_MARK} {cy:.1f}) scale(1.15)' fill='none' stroke='{_SYMBOL_INK}' "
+            f"stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'>{body}</g>")
+
+
 def chart_messages(items: list[Any] | None, lang: str | None = None, now: datetime | None = None) -> tuple[str | None, str]:
-    """"Latest messages" as a vertical timeline (concept KONZEPT_MELDUNGEN_ZEITLEISTE): newest on top, a coloured dot on a line per
-    message (colour and the small word below the time by kind `k`: ahead, remind, safety, done, pause, learn, anything else info), the
-    time left, the text right on two lines (cut), a separator per day (today, yesterday, the date). "Charge done" gets a small bar sun
-    against grid when the text says the sun share, a pause its duration when the text says the end ("Pause until HH:MM"); otherwise
-    no bar. Up to 10 entries; (None, "") without a readable entry: then the dashboard shows nothing. The second value is the text
-    alternative (every message in full)."""
+    """"Latest messages" as a vertical timeline (concept KONZEPT_MELDUNGEN_ZEITLEISTE), made for a phone: the same width, fonts,
+    colour tokens and line as the other graphics of the dashboard (ui_bausteine). Newest on top; per message the time (bold) on the
+    left, a rounded marker on the line in the colour of its kind with a drawn symbol (safety, warn, remind, ahead, done, pause,
+    learn, info; an old entry without `k` is read from its text, messages.kind_from_text; an unknown `k` is info), a pill with the
+    name of the kind, and the text below it on up to three lines (cut with an ellipsis only after that). A separator per day (today,
+    yesterday, the date). No title: the card has one. "Charge done" gets a small bar sun against grid when the text says the sun
+    share, a pause its duration when the text says the end ("Pause until HH:MM"); otherwise no bar. Up to 10 entries; (None, "")
+    without a readable entry: then the dashboard shows nothing. The second value is the text alternative (every message in full)."""
     t = _t(lang)
     now = now or datetime.now().astimezone()
     rows: list[tuple[datetime, str, str]] = []
@@ -759,7 +788,8 @@ def chart_messages(items: list[Any] | None, lang: str | None = None, now: dateti
         if not text:
             continue
         when = when.astimezone(now.tzinfo) if when.tzinfo and now.tzinfo else when.replace(tzinfo=now.tzinfo)
-        kind = x.get("k") if x.get("k") in MESSAGE_COLOURS else "info"
+        k = x.get("k")
+        kind = k if k in MESSAGE_COLOURS else ("info" if k else kind_from_text(text))
         rows.append((when, kind, text))
         if len(rows) == MESSAGES_SHOWN:
             break
@@ -769,23 +799,22 @@ def chart_messages(items: list[Any] | None, lang: str | None = None, now: dateti
     def day_label(d: date) -> str:
         return t["m_today"] if d == now.date() else (t["m_yesterday"] if d == now.date() - timedelta(days=1) else f"{d:%d.%m.}")
 
-    W, X, TX = 640, 96, 116
-    body, alt, y, last_day = [_text(10, 20, t["m_title"], weight="700", size=13)], [], 34, None
-    line_top = None
-    dots: list[tuple[float, str]] = []
+    TX, XR = MSG_X_TEXT, MSG_W - 4
+    body, alt, y, last_day = [], [], 4.0, None
+    marks: list[float] = []
     for when, kind, text in rows:
         if when.date() != last_day:
             last_day = when.date()
-            body.append(_text(10, y + 14, day_label(last_day), weight="700", size=12).replace("<text ", "<text class='day' ", 1))
-            y += 26
-        colour = MESSAGE_COLOURS[kind]
-        lines = _wrap(text, 70, 2)
-        bar = None   # (label, [(share, colour, part)]) when the text allows it
+            body.append(ui.text(MSG_X_TIME, y + 16, day_label(last_day), weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK)
+                        .replace("<text ", "<text class='day' ", 1))
+            y += 34
+        lines = _wrap(text, MSG_CHARS, MSG_LINES)
+        bar = None   # (label, [(share, colour, part)], width) when the text allows it
         if kind == "done":
             m = _SUN_PCT.search(text)
             if m and int(m.group(1)) <= 100:
                 pct = int(m.group(1))
-                bar = (f"{pct} % {t['m_sun']}", [(pct / 100, SUN, "sun"), (1 - pct / 100, BLUE, "net")], 200.0)
+                bar = (f"{pct} % {t['m_sun']}", [(pct / 100, SUN, "sun"), (1 - pct / 100, BLUE, "net")], 180.0)
         elif kind == "pause":
             m = _PAUSE_UNTIL.match(text)
             if m:
@@ -794,28 +823,35 @@ def chart_messages(items: list[Any] | None, lang: str | None = None, now: dateti
                     until += timedelta(days=1)
                 minutes = int((until - when).total_seconds() // 60)
                 if 0 < minutes <= 24 * 60:
-                    bar = (_duration(minutes, lang), [(1.0, BLUE, "pause")], max(6.0, 200.0 * minutes / (24 * 60)))
-        h = 18 + 16 * len(lines) + (16 if bar else 0) + 6
-        cy = y + 9
-        dots.append((cy, colour))
-        body.append(_text(X - 16, y + 12, f"{when:%H:%M}", "end", fill=ui.TEXT_STARK, weight="700"))
-        body.append(_text(X - 16, y + 27, t["m_kinds"][kind], "end", size=11))
+                    bar = (_duration(minutes, lang), [(1.0, SLATE, "pause")], max(8.0, 180.0 * minutes / (24 * 60)))
+        marks.append(y + 11)
+        body.append(ui.text(MSG_X_TIME, y + 16, f"{when:%H:%M}", weight="700", size=ui.S_TEXT + 1, fill=ui.TEXT_STARK)
+                    .replace("<text ", "<text class='tm' ", 1))
+        # the kind as a pill in its colour (dark text, as on the marker), left aligned at the text
+        word = t["m_kinds"][kind]
+        pw = ui.breite_von(word, ui.MIN_SCHRIFT, True) + 16
+        body.append(f"<rect x='{TX}' y='{y:.1f}' width='{pw:.1f}' height='22' rx='11' fill='{MESSAGE_COLOURS[kind]}'/>"
+                    + ui.text(TX + pw / 2, y + 16, word, "middle", weight="700", size=ui.MIN_SCHRIFT, fill=_SYMBOL_INK))
+        base = y + 22 + 6 + 14
         for i, line in enumerate(lines):
-            body.append(_text(TX, y + 12 + 16 * i, line, fill=ui.TEXT_STARK).replace("<text ", "<text class='tx' ", 1))
+            body.append(ui.text(TX, base + MSG_LINE * i, line, size=MSG_SIZE, fill=ui.TEXT_STARK).replace("<text ", "<text class='tx' ", 1))
+        end = base + MSG_LINE * (len(lines) - 1)
         if bar:
             label, parts, width = bar
-            bx, by = TX, y + 12 + 16 * len(lines) - 2
+            bx, by = float(TX), end + 10
             for share, bc, part in parts:
                 w = width * share
                 if w > 0.5:
-                    body.append(f"<rect class='bar' data-p='{part}' x='{bx:.1f}' y='{by:.1f}' width='{w:.1f}' height='8' rx='3' fill='{bc}'/>")
+                    body.append(f"<rect class='bar' data-p='{part}' x='{bx:.1f}' y='{by:.1f}' width='{w:.1f}' height='12' rx='6' fill='{bc}'/>")
                     bx += w
-            body.append(_text(bx + 8, by + 8, label, size=11))
+            body.append(ui.text(bx + 8, by + 11, label))
+            end = by + 12
         alt.append(f"{day_label(when.date())} {when:%H:%M} {t['m_kinds'][kind]}: {text}")
-        y += h
-    H = y + 6
-    first, last = dots[0][0], dots[-1][0]
-    body.insert(1, f"<line x1='{X}' y1='{first:.1f}' x2='{X}' y2='{last:.1f}' stroke='{ui.TEXT_LEISE}' stroke-opacity='0.4' stroke-width='2'/>")
-    body.extend(f"<circle class='pt' cx='{X}' cy='{cy:.1f}' r='6' fill='{c}'/>" for cy, c in dots)
+        y = end + 18
+    H = y - 6
+    line = (f"<line x1='{MSG_X_MARK}' y1='{marks[0]:.1f}' x2='{MSG_X_MARK}' y2='{marks[-1]:.1f}' stroke='{ui.FLAECHE}' "
+            f"stroke-opacity='0.45' stroke-width='2'/>") if len(marks) > 1 else ""
+    # the line first, then the separators and texts, the markers on top
+    out = line + "".join(body) + "".join(_symbol(k, cy) for (_, k, _), cy in zip(rows, marks))
     alt_text = "; ".join(alt).replace("[", "(").replace("]", ")").replace(chr(10), " ")
-    return _svg(W, H, "".join(body)), alt_text
+    return _svg(MSG_W, H, out), alt_text

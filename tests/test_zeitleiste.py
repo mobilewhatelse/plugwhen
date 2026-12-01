@@ -14,6 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import charts  # noqa: E402
+from messages import kind_from_text, message_kind  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 NOW = datetime(2026, 12, 1, 21, 30, tzinfo=TZ)
@@ -36,18 +37,81 @@ class ChartTests(unittest.TestCase):
         for empty in (None, [], ()):
             self.assertEqual(charts.chart_messages(empty, "de", NOW), (None, ""))
 
-    def test_a_dot_per_kind_in_its_colour(self):
-        colours = {"ahead": charts.ORANGE, "remind": charts.SUN, "safety": charts.RED, "done": charts.GREEN,
-                   "pause": charts.BLUE, "learn": charts.GREY, "info": charts.GREY}
+    def test_a_dot_per_kind_in_its_colour_with_a_symbol(self):
+        colours = {"safety": charts.RED, "warn": charts.ORANGE, "remind": charts.SUN, "ahead": charts.BLUE, "done": charts.GREEN,
+                   "pause": charts.SLATE, "learn": charts.VIOLET, "info": charts.GREY}
+        self.assertEqual(charts.MESSAGE_COLOURS, colours)
+        self.assertEqual(len(set(colours.values())), 8)
+        shapes = set()
         for kind, colour in colours.items():
             svg, _ = charts.chart_messages([entry(5, "Text", kind)], "de", NOW)
-            self.assertIn(f"class='pt' cx=", svg)
-            self.assertRegex(svg, rf"class='pt'[^>]*fill='{colour}'", kind)
+            self.assertRegex(svg, rf"class='pt'[^>]*width='28'[^>]*fill='{colour}'", kind)
+            sym = re.search(rf"<g class='ic' data-k='{kind}'[^>]*>(.*?)</g>", svg)
+            self.assertIsNotNone(sym, kind)              # a symbol of its own inside the circle
+            self.assertNotIn("<text", sym.group(1))       # drawn as paths, no emoji or font dependence
+            shapes.add(sym.group(1))
+        self.assertEqual(len(shapes), 8)
 
-    def test_old_entries_without_a_kind_and_unknown_kinds_are_info(self):
-        for item in (entry(5, "Alt"), entry(5, "Neu", "gibt-es-nicht"), {"t": entry(5, "x")["t"], "text": "y", "k": None}):
-            svg, _ = charts.chart_messages([item], "de", NOW)
-            self.assertRegex(svg, rf"class='pt'[^>]*fill='{charts.GREY}'")
+    def test_old_entries_without_a_kind_are_read_from_their_text(self):
+        cases = {
+            "Ladung fertig: 0,5 kWh, 1 % Sonne, Akku 72 %": "done", "Charge done: 5.0 kWh, 100 % sun": "done",
+            "Bitte anstecken: Mercedes liegt bei 55 %": "remind", "Erinnerung: Mercedes ist noch nicht angesteckt.": "remind",
+            "Reminder: Car is still not plugged in.": "remind", "Please plug in: Car is at 55 %": "remind",
+            "Morgen (Mi) wird Laden nötig: für die Abfahrt": "ahead", "Tomorrow (Wed) charging will be needed: 16 kWh": "ahead",
+            "Sicherheitsprüfung: die Zeit bis zur Abfahrt wird knapp. Jetzt laden": "safety", "Safety check: time is short": "safety",
+            "Mercedes wird bis 12:00 nicht mehr voll: es fehlen 4.4 kWh": "warn", "Car will not be full by 12:00": "warn",
+            "Mercedes: das Ziel von 100 % ist mit dem Akku nicht erreichbar.": "warn", "Car: the target cannot be reached": "warn",
+            "Pause bis 23:30: Plugwhen schaltet nichts.": "pause", "Pause until 20:30: x": "pause",
+            "Lernmodus: Plugwhen hat nichts geschaltet": "learn", "Learn mode: nothing switched": "learn",
+            "Etwas ganz anderes": "info", "": "info",
+        }
+        for text, kind in cases.items():
+            self.assertEqual(kind_from_text(text), kind, text)
+            if text:
+                svg, _ = charts.chart_messages([entry(5, text)], "de", NOW)       # no `k` in the entry
+                self.assertRegex(svg, rf"class='pt'[^>]*fill='{charts.MESSAGE_COLOURS[kind]}'", text)
+        # a stored kind wins over the text; an unknown stored kind is info
+        svg, _ = charts.chart_messages([entry(5, "Ladung fertig: x", "pause")], "de", NOW)
+        self.assertRegex(svg, rf"class='pt'[^>]*fill='{charts.SLATE}'")
+        svg, _ = charts.chart_messages([entry(5, "Ladung fertig: x", "gibt-es-nicht")], "de", NOW)
+        self.assertRegex(svg, rf"class='pt'[^>]*fill='{charts.GREY}'")
+
+    def test_message_kind_of_keys_knows_warnings(self):
+        for key, kind in (("2026-12-02:too_late", "warn"), ("2026-12-02:not_reachable", "warn"), ("2026-12-02:plug_in", "remind"),
+                          ("2026-12-02:low", "ahead"), ("ahead:2026-12-02", "ahead")):
+            self.assertEqual(message_kind(key), kind, key)
+
+    def test_kind_words_are_speaking_names(self):
+        items = [entry(i, "t", k) for i, k in enumerate(("safety", "warn", "remind", "ahead", "done", "pause", "learn", "info"))]
+        de, _ = charts.chart_messages(items, "de", NOW)
+        en, _ = charts.chart_messages(items, "en", NOW)
+        for words, svg in (("Sicherheit Warnung Erinnerung Vorschau Fertig Pause Lernen Hinweis", de),
+                           ("Safety Warning Reminder Preview Done Pause Learning Note", en)):
+            for w in words.split():
+                self.assertIn(f">{w}</text>", svg)
+
+    def test_no_title_in_the_graphic(self):
+        for lang, title in (("de", "Letzte Hinweise"), ("en", "Latest messages")):
+            svg, _ = charts.chart_messages([entry(5, "Text", "info")], lang, NOW)
+            self.assertNotIn(title, svg)
+
+    def test_big_enough_for_a_phone(self):
+        svg, _ = charts.chart_messages([entry(5, "Ladung fertig: 0,5 kWh, 50 % Sonne", "done"), entry(50, "x", "info", days_ago=2)], "de", NOW)
+        vb = [float(v) for v in re.search(r"viewBox='([^']+)'", svg).group(1).split()]
+        self.assertEqual(vb[2], charts.ui.BREITE)   # the width of every graphic of the dashboard
+        for tag in re.findall(r"<text [^>]*>", svg):
+            if "class='tx'" in tag or "class='day'" in tag or "class='tm'" in tag:
+                self.assertGreaterEqual(int(re.search(r"font-size='(\d+)'", tag).group(1)), 15, tag)
+        self.assertRegex(svg, r"class='tm'[^>]*font-weight='700' font-size='15'>\d\d:\d\d<")      # the time, bold
+        self.assertRegex(svg, r"class='day'[^>]*font-weight='700' font-size='16'")
+
+    def test_the_height_grows_with_the_content(self):
+        def height(n, text="Kurz"):
+            svg, _ = charts.chart_messages([entry(i, text, "info") for i in range(n)], "de", NOW)
+            return float(re.search(r"viewBox='0 0 [\d.]+ ([\d.]+)'", svg).group(1))
+        self.assertLess(height(1), height(5))
+        self.assertLess(height(5), height(10))
+        self.assertLess(height(3), height(3, "Wort " * 30))
 
     def test_newest_on_top_and_up_to_ten(self):
         items = [entry(i * 10, f"Meldung {i}", "info") for i in range(12)]
@@ -58,15 +122,23 @@ class ChartTests(unittest.TestCase):
         self.assertLess(svg.index("Meldung 0"), svg.index("Meldung 1<"))   # the order of the list: newest first
         self.assertEqual(len(alt.split("; ")), 10)
 
-    def test_long_text_is_cut_on_two_lines(self):
+    def test_text_wraps_on_up_to_three_lines_and_is_cut_after_that(self):
+        medium = "Wort " * 17                        # 84 characters: three lines of 37, nothing cut
+        svg, _ = charts.chart_messages([entry(5, medium, "ahead")], "de", NOW)
+        self.assertEqual(count(svg, "tx"), 3)
+        self.assertNotIn("…", svg)
         long = "Wort " * 80
         svg, alt = charts.chart_messages([entry(5, long, "ahead")], "de", NOW)
         self.assertIn("…", svg)
-        self.assertEqual(len(re.findall(r"class='tx'", svg)), 2)
+        self.assertEqual(count(svg, "tx"), 3)
+        for line in re.findall(r"class='tx'[^>]*>([^<]*)<", svg):
+            self.assertLessEqual(len(line), 37)
         self.assertIn(long.strip()[:200], alt)           # the alternative keeps the whole text
         short, _ = charts.chart_messages([entry(5, "Kurz", "ahead")], "de", NOW)
-        self.assertEqual(len(re.findall(r"class='tx'", short)), 1)
+        self.assertEqual(count(short, "tx"), 1)
         self.assertNotIn("…", short)
+        two, _ = charts.chart_messages([entry(5, "Wort " * 10, "ahead")], "de", NOW)
+        self.assertEqual(count(two, "tx"), 2)
 
     def test_day_separators(self):
         items = [entry(5, "a", "info"), entry(5, "b", "info", days_ago=1), entry(5, "c", "info", days_ago=3)]
@@ -109,9 +181,10 @@ class ChartTests(unittest.TestCase):
         items = [entry(5, "Eins", "safety"), entry(500, "Zwei", "done")]
         de, alt_de = charts.chart_messages(items, "de", NOW)
         en, alt_en = charts.chart_messages(items, "en", NOW)
-        self.assertIn("Letzte Hinweise", de)
-        self.assertIn("Latest messages", en)
+        self.assertNotIn("Letzte Hinweise", de)
+        self.assertNotIn("Latest messages", en)
         self.assertIn("Sicherheit", alt_de)
+        self.assertIn("Fertig", alt_de)
         self.assertIn("Safety", alt_en)
         self.assertNotIn("Safety", de)
         self.assertTrue(alt_de.startswith("Heute 21:25"))
@@ -126,7 +199,7 @@ class ChartTests(unittest.TestCase):
         self.assertIn("a &lt; b &amp;", svg)
         import xml.dom.minidom
         xml.dom.minidom.parseString(svg)
-        self.assertIn(charts.ui.TEXT_LEISE, svg)         # text and line in the colour scheme (light and dark), no fixed black or white
+        self.assertIn(charts.ui.TEXT_STARK, svg)       # text and line in the colour scheme (light and dark), no fixed black or white
         self.assertNotRegex(svg.replace("#ffffff", ""), r"fill='(#000000|#fff|white|black)'")
 
     def test_broken_entries_never_raise(self):

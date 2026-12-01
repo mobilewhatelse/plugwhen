@@ -15,7 +15,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from custom_components.plugwhen import coordinator as co  # noqa: E402
-from custom_components.plugwhen.charts import chart_messages  # noqa: E402
+from custom_components.plugwhen.charts import ORANGE, chart_messages  # noqa: E402
 from custom_components.plugwhen.messages import message_kind  # noqa: E402
 from custom_components.plugwhen.pause import Pause  # noqa: E402
 
@@ -37,7 +37,7 @@ def plugwhen() -> co.Plugwhen:
 
 KEYS = {
     "ahead:2026-12-02": "ahead", "2026-12-02:plug_in": "remind", "2026-12-02:plug_evening": "remind",
-    "2026-12-02:not_reachable": "ahead", "safety-2026-12-02-x": "safety", "safety-2026-12-02-x-failed": "safety",
+    "2026-12-02:not_reachable": "warn", "2026-12-02:too_late": "warn", "safety-2026-12-02-x": "safety", "safety-2026-12-02-x-failed": "safety",
     "done:2026-12-01T20:00": "done", "pause-2026-12-01T23:00-2026-12-02T05:00": "pause", "switch_ready": "learn",
     "route:2026-12-02T08:00:Termin": "info", "unknown": "info", "": "info",
 }
@@ -77,6 +77,9 @@ class KindTest(unittest.TestCase):
         svg, alt = chart_messages(recent, "de")
         self.assertIsNotNone(svg)
         self.assertIn("alt", alt)
+        p._messages["sub"] = [{"t": "2026-12-01T20:00+01:00", "text": "Mercedes wird bis 12:00 nicht mehr voll: x"}]
+        warn, _ = chart_messages(p.recent_messages(v), "de")
+        self.assertIn(f"fill='{ORANGE}'", warn)   # read as a warning from its text
 
 
 if __name__ == "__main__":

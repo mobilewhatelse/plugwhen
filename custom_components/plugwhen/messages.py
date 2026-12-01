@@ -241,12 +241,40 @@ def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tup
 
 
 def message_kind(key: str | None) -> str:
-    """The kind of a message for the timeline of "Latest messages", from its sent key: ahead (heads-up, warning that the car will not
+    """The kind of a message for the timeline of "Latest messages", from its sent key: ahead (heads-up), warn (the car will not
     be ready), remind (plug in), safety, done, pause, learn (learn mode through); anything else info."""
     k = str(key or "")
     for prefix, kind in (("ahead:", "ahead"), ("safety-", "safety"), ("done:", "done"), ("pause-", "pause"), ("switch_ready", "learn")):
         if k.startswith(prefix):
             return kind
     if len(k) > 11 and k[4] == "-" and k[10] == ":":   # "YYYY-MM-DD:<notice kind>" (notice.dedupe_key, reminder_key)
+        if k[11:] in ("too_late", "not_reachable"):
+            return "warn"
         return "remind" if "plug" in k[11:] else "ahead"
+    return "info"
+
+
+# The kind of an old stored message that has no `k` (kept before 0.11.0), read from its text (German and English). First match wins.
+_TEXT_KINDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("done", ("ladung fertig", "charge done")),
+    ("safety", ("sicherheitsprüfung", "jetzt laden", "safety check", "charge now")),
+    ("warn", ("nicht erreichbar", "nicht mehr voll", "nicht bereit", "reicht auch ein voller akku nicht", "cannot be reached",
+              "will not be full", "will not be ready", "not be ready", "does not cover the whole reserve")),
+    ("remind", ("bitte anstecken", "erinnerung", "nicht angesteckt", "not plugged in", "please plug in", "reminder")),
+    ("ahead", ("morgen (", "wird laden nötig", "lohnt vorladen", "wird schon vorher geladen", "vorschau", "charging will be needed",
+               "it pays to charge ahead", "charging beforehand", "tomorrow (")),
+    ("pause", ("pause",)),
+    ("learn", ("lernmodus", "learn mode")),
+)
+
+
+def kind_from_text(text: str | None) -> str:
+    """The kind (done, safety, warn, remind, ahead, pause, learn, otherwise info) of a message read from its text; for old entries."""
+    low = " ".join(str(text or "").split()).lower()
+    for kind, needles in _TEXT_KINDS:
+        if kind == "pause":
+            if low.startswith("pause"):
+                return kind
+        elif any(n in low for n in needles):
+            return kind
     return "info"

@@ -633,7 +633,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
                          "tap_action": {"action": "perform-action", "perform_action": "button.press",
                                         "target": {"entity_id": ids["boost"]}}}}] if ids.get("boost") else []),
         ]},
-        {"type": "grid", "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
+        {"type": "grid", "columns": 1, "cards": [   # the messages to the phone, readable after they were swiped away (field 17.11.2026)
             {"type": "heading", "heading": head(t["msg_h"]), "icon": "mdi:message-text-clock-outline"},
             # the timeline (charts.chart_messages); nothing while there is no message; the text list is only the alternative (messages_alt)
             {"type": "markdown", "show_empty": False, "content": _chart(ids["notice_enabled"], "messages_chart", "messages_alt")},
