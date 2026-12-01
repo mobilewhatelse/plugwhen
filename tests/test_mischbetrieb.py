@@ -1,0 +1,230 @@
+"""Mixed mode of a next-trip wallbox (E, docs: KONZEPT_SONNENAUSBAU_E_H): sun quarter hours in the sun mode (Eco), grid quarter
+hours in the grid mode (Default), at the latest start the next-trip mode as the safety net, and next trip as the base setting in
+between. Pure module, no Home Assistant."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
+
+import mischbetrieb as mb  # noqa: E402
+from direct import trip_settings  # noqa: E402
+
+TZ = timezone(timedelta(hours=2))
+Q = timedelta(minutes=15)
+DEP = datetime(2027, 4, 16, 7, 0, tzinfo=TZ)
+NOW = datetime(2027, 4, 15, 9, 0, tzinfo=TZ)
+
+
+def at(h: int, m: int = 0, s: int = 0, day: int = 15) -> datetime:
+    return datetime(2027, 4, day, h, m, s, tzinfo=TZ)
+
+
+def decide(**kw):
+    args = dict(trip_due=True, mix_net=False, charging=False, wb_mode="Eco", mode_trip="Next Trip", now=NOW, flip=at(3, 59, day=16),
+                kind=None, status="planned")
+    args.update(kw)
+    return mb.wanted_mode(**args)
+
+
+def spring_plan() -> dict:
+    """The example of E 3: sun 10:15-15:00, one grid quarter hour at 02:15 in the night."""
+    kinds = {at(10, 15) + i * Q: "sun" for i in range(19)}
+    kinds[at(2, 15, day=16)] = "grid"
+    return {"status": "planned", "quarter_kinds": kinds}
+
+
+class DecisionTests(unittest.TestCase):
+    """E 3: the chain of decisions, the first that applies wins (step 0, pause and "charge now", is before it in the coordinator)."""
+
+    def test_1_no_trip(self):
+        self.assertEqual(decide(trip_due=False, mix_net=True, kind="grid"), ("off", "no_trip"))
+
+    def test_3_one_way(self):
+        self.assertEqual(decide(mix_net=True, kind="sun"), ("net", "latched"))
+
+    def test_4_the_wallbox_charges_in_next_trip(self):
+        self.assertEqual(decide(charging=True, wb_mode="Next Trip", kind="sun"), ("net", "wallbox_trip"))
+        self.assertEqual(decide(charging=True, wb_mode="Eco", kind="sun"), ("sun", "sun"))      # in Eco: the sun
+
+    def test_5_latest_start(self):
+        self.assertEqual(decide(now=at(3, 59, day=16), kind="grid"), ("net", "flip"))
+        self.assertEqual(decide(now=at(3, 58, day=16), kind="grid"), ("grid", "grid"))
+
+    def test_6_grid(self):
+        self.assertEqual(decide(kind="grid"), ("grid", "grid"))
+        self.assertEqual(decide(kind="grid", status="not_needed"), ("base", "gap"))
+
+    def test_7_sun(self):
+        self.assertEqual(decide(kind="sun"), ("sun", "sun"))
+
+    def test_8_gap(self):
+        self.assertEqual(decide(kind=None), ("base", "gap"))
+
+    def test_infeasible_safety_net_first(self):
+        self.assertEqual(decide(kind="grid", status="infeasible"), ("net", "infeasible"))
+
+    def test_order(self):
+        self.assertEqual(decide(mix_net=True, kind="sun")[0], "net")                  # one way beats the sun
+        self.assertEqual(decide(now=at(4, 30, day=16), kind="grid")[0], "net")        # the latest start beats the grid
+        self.assertEqual(decide(trip_due=False, charging=True, wb_mode="Next Trip")[0], "off")
+        self.assertEqual(decide(flip=None, kind="sun")[0], "sun")
+
+
+class FlipTests(unittest.TestCase):
+    def test_the_spring_example(self):
+        # E 3: departure Fri 07:00, 29.3 kWh, 11 kW: 07:00 - 2 h 39.8 min - 20 min (the concept rounds it to 03:59)
+        self.assertEqual(mb.flip_at(DEP, 29.3, 11.0), datetime(2027, 4, 16, 4, 0, 10, 909091, tzinfo=TZ))
+        self.assertEqual(mb.flip_at(DEP, 29.3, 11.0).strftime("%H:%M"), "04:00")
+
+    def test_with_the_start_lead_and_the_learned_start(self):
+        # case 01.12.: departure 06:00, lead 75 min (written 04:45), 39 kWh at 11 kW
+        dep = datetime(2026, 12, 1, 6, 0, tzinfo=timezone(timedelta(hours=1)))
+        now = dep - timedelta(hours=8)
+        dep_w = mb.departure_written(dep, 75, now)
+        self.assertEqual(dep_w.strftime("%H:%M"), "04:45")
+        self.assertEqual(dep_w.strftime("%H:%M:00"), trip_settings(39.0, dep, now, "kWh", 75)["time"])   # what the wallbox got
+        flip = mb.flip_at(dep_w, 39.0, 11.0)
+        self.assertEqual(flip.strftime("%H:%M"), "00:52")                     # 04:45 - 3 h 32.7 min - 20 min
+        learned = dep.replace(hour=0, minute=30) - timedelta(days=0)
+        self.assertEqual(mb.flip_at(dep_w, 39.0, 11.0, learned).strftime("%H:%M"), "00:10")   # the wallbox starts earlier
+        late = dep.replace(hour=2)
+        self.assertEqual(mb.flip_at(dep_w, 39.0, 11.0, late), flip)          # a later learned start does not move it
+
+    def test_nothing_to_flip(self):
+        self.assertIsNone(mb.flip_at(None, 10.0, 11.0))
+        self.assertIsNone(mb.flip_at(DEP, None, 11.0))
+        self.assertIsNone(mb.flip_at(DEP, 10.0, 0.0))
+
+    def test_a_lead_that_would_be_past_writes_the_departure(self):
+        self.assertEqual(mb.departure_written(DEP, 90, DEP - timedelta(minutes=30)), DEP)
+        self.assertEqual(mb.departure_written(DEP, 0, NOW), DEP)
+        self.assertIsNone(mb.departure_written(None, 30, NOW))
+
+
+class DstTests(unittest.TestCase):
+    """E 4 case 12: the change of the clock (Sun 28.03.2027 and Sun 31.10.2027, Europe/Vienna): real hours, not wall hours."""
+
+    VIE = ZoneInfo("Europe/Vienna")
+
+    def test_spring_forward(self):
+        dep = datetime(2027, 3, 28, 4, 0, tzinfo=self.VIE)                    # 04:00 CEST = 02:00 UTC
+        flip = mb.flip_at(dep, 22.0, 11.0)                                    # 2 h + 20 min before: 23:40 UTC = 00:40 CET
+        self.assertEqual(flip.astimezone(timezone.utc), datetime(2027, 3, 27, 23, 40, tzinfo=timezone.utc))
+        self.assertFalse(mb.reached(datetime(2027, 3, 28, 0, 39, tzinfo=self.VIE), flip))
+        self.assertTrue(mb.reached(datetime(2027, 3, 28, 0, 40, tzinfo=self.VIE), flip))
+        self.assertEqual(mb.departure_written(dep, 90, dep - timedelta(hours=6)).astimezone(timezone.utc),
+                         datetime(2027, 3, 28, 0, 30, tzinfo=timezone.utc))   # 01:30 CET, not 02:30 (a time that does not exist)
+
+    def test_fall_back(self):
+        dep = datetime(2027, 10, 31, 4, 0, tzinfo=self.VIE)                   # 04:00 CET = 03:00 UTC
+        flip = mb.flip_at(dep, 22.0, 11.0)                                    # 00:40 UTC = 02:40 CEST (the first 02:40)
+        self.assertEqual(flip.astimezone(timezone.utc), datetime(2027, 10, 31, 0, 40, tzinfo=timezone.utc))
+        second = datetime(2027, 10, 31, 2, 30, fold=1, tzinfo=self.VIE)       # the second 02:30 (CET), after the flip
+        self.assertTrue(mb.reached(second, flip))
+        self.assertFalse(mb.reached(datetime(2027, 10, 31, 2, 30, tzinfo=self.VIE), flip))   # the first 02:30 (CEST)
+
+    def test_trip_time_on_the_wallbox(self):
+        dep = datetime(2027, 3, 28, 4, 0, tzinfo=self.VIE)
+        self.assertEqual(trip_settings(22.0, dep, dep - timedelta(hours=6), "kWh", 90)["time"], "01:30:00")
+
+
+class SettleTests(unittest.TestCase):
+    """The minimum time between two switches (E10, against clouds) and a running window that ends only at its end."""
+
+    def test_dwell(self):
+        mem: dict = {}
+        self.assertEqual(mb.settle(mem, "sun", at(10, 15), at(15, 0)), "sun")
+        mem["mix_switched"] = at(10, 15).isoformat()
+        self.assertEqual(mb.settle(mem, "base", at(10, 19), None), "sun")          # 4 minutes: suppressed (and the window runs)
+        mem["mix_until"] = None
+        self.assertEqual(mb.settle(mem, "grid", at(10, 19), at(10, 30)), "sun")    # 4 minutes: suppressed
+        self.assertEqual(mb.settle(mem, "grid", at(10, 26), at(10, 30)), "grid")   # 11 minutes: allowed
+        mem["mix_switched"] = at(10, 26).isoformat()
+        self.assertEqual(mb.settle(mem, "net", at(10, 27), None), "net")           # next trip is not held back
+        self.assertTrue(mem["mix_net"])
+
+    def test_a_running_window_ends_at_its_end(self):
+        mem: dict = {}
+        mb.settle(mem, "grid", at(2, 15, day=16), at(2, 30, day=16))
+        self.assertEqual(mb.settle(mem, "base", at(2, 20, day=16), None), "grid")   # the plan flickers: grid until 02:30
+        self.assertEqual(mb.settle(mem, "sun", at(2, 25, day=16), None), "grid")
+        self.assertEqual(mb.settle(mem, "base", at(2, 30, day=16), None), "base")
+
+    def test_a_restart_has_no_lock(self):
+        mem = {"mix_state": "sun", "mix_net": False}   # kept without mix_since/mix_switched (an older store or lost)
+        self.assertEqual(mb.settle(mem, "grid", at(12), at(13)), "grid")
+
+    def test_off_clears_everything(self):
+        mem = {"mix_net": True, "mix_state": "net", "mix_since": "x", "mix_until": "y", "mix_switched": "z", "trip_written": {"kwh": 1}}
+        self.assertEqual(mb.settle(mem, "off", NOW, None), "off")
+        self.assertEqual(mem, {"trip_written": {"kwh": 1}})   # only the mixed mode's own keys
+
+
+class PlanReadingTests(unittest.TestCase):
+    def test_kind_until_and_next_grid(self):
+        p = spring_plan()
+        self.assertEqual(mb.kind_until(p, at(10, 20)), at(15, 0))
+        self.assertIsNone(mb.kind_until(p, at(9, 0)))
+        self.assertEqual(mb.next_grid(p, at(9, 0)), at(2, 15, day=16))
+        self.assertEqual(mb.next_grid(p, at(2, 20, day=16)), at(2, 15, day=16))   # running now
+        self.assertIsNone(mb.next_grid(p, at(2, 30, day=16)))
+        self.assertIsNone(mb.next_grid(None, NOW))
+
+    def test_the_spring_day(self):
+        """E 3, the example as a sequence: 09:00 base, 10:15 Eco, 15:00 base, 02:15 Default, 02:30 base, 04:00 next trip."""
+        p, mem, flip = spring_plan(), {}, mb.flip_at(DEP, 29.3, 11.0)
+        seen = []
+        t = at(9, 0)
+        while t < DEP:
+            from direct import quarter_kind
+            state, _ = mb.wanted_mode(trip_due=True, mix_net=bool(mem.get("mix_net")), charging=False, wb_mode="Eco",
+                                      mode_trip="Next Trip", now=t, flip=flip, kind=quarter_kind(p, t), status="planned")
+            state = mb.settle(mem, state, t, mb.kind_until(p, t))
+            if not seen or seen[-1][1] != state:
+                seen.append((t.strftime("%H:%M"), state))
+                mem["mix_switched"] = t.isoformat()
+            t += timedelta(minutes=5)
+        self.assertEqual(seen, [("09:00", "base"), ("10:15", "sun"), ("15:00", "base"), ("02:15", "grid"), ("02:30", "base"),
+                                ("04:05", "net")])
+
+
+class SafetyTests(unittest.TestCase):
+    """E 3 "Sicherheitspruefung": a stall counts only in grid quarter hours; trip only while the wallbox is in next trip."""
+
+    def test_stall_only_in_grid_quarters(self):
+        self.assertEqual(mb.safety_view("grid", "Default", "Next Trip"), (True, False))
+        self.assertEqual(mb.safety_view("sun", "Eco", "Next Trip"), (False, False))   # a cloud in the sun window is normal
+        self.assertEqual(mb.safety_view(None, "Eco", "Next Trip"), (False, False))
+
+    def test_trip_only_in_next_trip(self):
+        self.assertEqual(mb.safety_view(None, "Next Trip", "Next Trip"), (False, True))
+        self.assertEqual(mb.safety_view("sun", None, "Next Trip"), (False, True))     # not readable: as before
+
+
+class ViewTests(unittest.TestCase):
+    def test_the_attribute(self):
+        mem = {"mix_state": "sun", "mix_since": at(10, 15).isoformat(), "mix_until": at(15).isoformat(),
+               "mix_switched": at(10, 15).isoformat()}
+        modes = {"sun": "Eco", "grid": "Default", "trip": "Next Trip"}
+        v = mb.view(mem, "sun", at(10, 20), mb.flip_at(DEP, 29.3, 11.0), spring_plan(), modes)
+        self.assertEqual(v["state"], "sun")
+        self.assertEqual(v["since"], at(10, 15).isoformat())
+        self.assertEqual(v["sun_until"], at(15).isoformat())
+        self.assertEqual(v["grid_from"], at(2, 15, day=16).isoformat())
+        self.assertEqual(v["dwell_until"], at(10, 25).isoformat())
+        self.assertTrue(v["flip_at"].startswith("2027-04-16T04:00"))
+        self.assertEqual(v["modes"], modes)
+        self.assertIsNone(mb.view(mem, "sun", at(10, 26), None, spring_plan(), modes)["dwell_until"])
+        net = mb.view({"mix_state": "net"}, "net", at(4, 5, day=16), None, spring_plan(), modes)
+        self.assertIsNone(net["grid_from"])
+        self.assertEqual(mb.view({}, "off", NOW, None, None, modes), {"state": "off"})
+
+
+if __name__ == "__main__":
+    unittest.main()

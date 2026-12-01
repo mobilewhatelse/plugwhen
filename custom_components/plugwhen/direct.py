@@ -17,7 +17,7 @@ The capabilities are found on the wallbox's device (no settings needed): `detect
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 TRIP_HORIZON = timedelta(hours=24)   # a wallbox's "next trip" is a time of day: only for a departure within 24 hours
@@ -105,7 +105,8 @@ def trip_settings(charge_kwh: float | None, departure: datetime | None, now: dat
     if not charge_kwh or charge_kwh < MIN_KWH or departure is None or not (now < departure <= now + TRIP_HORIZON):
         return None
     energy = round(charge_kwh * 1000) if (unit or "").lower() == "wh" else round(charge_kwh, 1)
-    moved = departure - timedelta(minutes=max(0, int(lead_min or 0)))
+    # in real minutes (UTC): on the night the clock changes a wall-clock difference is an hour off (Sonnenausbau E 4, case 12)
+    moved = (departure.astimezone(timezone.utc) - timedelta(minutes=max(0, int(lead_min or 0)))).astimezone(departure.tzinfo)
     if moved < now + LEAD_MIN_AHEAD:
         moved = departure
     return {"time": moved.strftime("%H:%M:00"), "energy": energy}

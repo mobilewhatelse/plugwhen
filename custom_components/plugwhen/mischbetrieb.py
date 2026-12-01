@@ -1,0 +1,187 @@
+"""Mixed mode of a next-trip wallbox (pure Python, no Home Assistant imports; docs: KONZEPT_SONNENAUSBAU_E_H, E).
+
+A wallbox with its own "next trip" mode (the Fronius Wattpilot) gets the departure and the energy as before. In addition Plugwhen
+uses the sun on purpose and puts the grid part into the quiet quarter hours it planned:
+
+* sun quarter hours of the plan in the wallbox's sun mode (Eco), grid quarter hours in its grid mode (Default);
+* from the latest start on (`flip_at`) the next-trip mode as the safety net: the wallbox keeps its promise for the departure even if
+  the sun fails or Home Assistant stops;
+* in between (no planned quarter hour) the base setting, next trip (decision of 01.12.2026).
+
+One way: once next trip was switched on for a departure (the latest start, or the wallbox charges in next trip by itself), it stays
+until the departure or the unplugging - every change of the mode in the middle of its own planning makes the wallbox stop and plan
+again (field test 16.11.2026). A change between the other modes waits `MIN_DWELL` after the last switch (clouds), and a running
+window ends at its end, not when the plan reads differently for a moment.
+
+The memory lives with the other values of the mode 'direct' (persistent, keys without a "."): `mix_net`, `mix_state`, `mix_since`,
+`mix_until`, `mix_switched`.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from .direct import LEAD_MIN_AHEAD, quarter_kind
+except ImportError:  # pragma: no cover
+    from direct import LEAD_MIN_AHEAD, quarter_kind
+
+MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base waits this long after the last switch
+SAFETY_MARGIN = timedelta(minutes=20)    # next trip this much before the latest start
+QUARTER = timedelta(minutes=15)
+KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched")
+MODE_KEY = {"sun": "mode_sun", "grid": "mode_grid", "net": "mode_trip", "base": "mode_trip"}   # state -> option of the wallbox
+STATES = ("sun", "grid", "net", "base", "off")
+
+
+def _utc(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc)
+
+
+def _parse(x: Any) -> datetime | None:
+    if isinstance(x, datetime):
+        return x
+    try:
+        return datetime.fromisoformat(str(x)) if x else None
+    except ValueError:
+        return None
+
+
+def reached(now: datetime, t: datetime | None) -> bool:
+    """now >= t, as real time (two times of the same zone compare by the clock: on the night the clock goes back that is wrong)."""
+    return t is not None and _utc(now) >= _utc(t)
+
+
+def _in_zone(t_utc: datetime, like: datetime) -> datetime:
+    return t_utc.astimezone(like.tzinfo) if like.tzinfo is not None else t_utc
+
+
+def departure_written(by: datetime | None, lead_min: int | None, now: datetime) -> datetime | None:
+    """The departure the wallbox was given: earlier by the start lead (vorhalt.py), but never a time that has passed (the same
+    rule as `direct.trip_settings`). In real minutes, also on the nights the clock changes."""
+    if by is None:
+        return None
+    moved = _in_zone(_utc(by) - timedelta(minutes=max(0, int(lead_min or 0))), by)
+    return by if _utc(moved) < _utc(now + LEAD_MIN_AHEAD) else moved
+
+
+def flip_at(dep_w: datetime | None, energy_kwh: float | None, max_kw: float, expected_start: datetime | None = None,
+            margin: timedelta = SAFETY_MARGIN) -> datetime | None:
+    """When next trip takes over: the latest start for the energy at the wallbox's power before the departure it was given (with
+    the start lead), or the start the wallbox itself is expected at (learned, `wallbox_start`) if that is earlier - less a margin."""
+    if dep_w is None or not energy_kwh or energy_kwh <= 0 or not max_kw or max_kw <= 0:
+        return None
+    latest = _utc(dep_w) - timedelta(hours=float(energy_kwh) / float(max_kw))
+    if expected_start is not None:
+        latest = min(latest, _utc(expected_start))
+    return _in_zone(latest - margin, dep_w)
+
+
+def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, mode_trip: Any, now: datetime,
+                flip: datetime | None, kind: str | None, status: str | None) -> tuple[str, str]:
+    """(state, why) - the first decision that applies wins (E 3; pause, "charge now" and a short gap of the state of charge come
+    before it in the coordinator):
+
+    1. no trip in the next 24 hours (or too little energy): off - the sun mode as before, the memory is cleared;
+    3. next trip was switched on for this departure already: net (one way);
+    4. the wallbox charges in next trip by itself: net;
+    5. the latest start is reached (or the plan cannot make it): net;
+    6. a grid quarter hour of a planned plan: grid;
+    7. a sun quarter hour: sun;
+    8. otherwise (between the windows, nothing planned): base, next trip."""
+    if not trip_due:
+        return "off", "no_trip"
+    if mix_net:
+        return "net", "latched"
+    if charging and wb_mode is not None and wb_mode == mode_trip:
+        return "net", "wallbox_trip"
+    if reached(now, flip):
+        return "net", "flip"
+    if status == "infeasible":
+        return "net", "infeasible"
+    if kind == "grid" and status == "planned":
+        return "grid", "grid"
+    if kind == "sun" and status == "planned":
+        return "sun", "sun"
+    return "base", "gap"
+
+
+def clear(mem: dict[str, Any]) -> None:
+    for k in KEYS:
+        mem.pop(k, None)
+
+
+def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None) -> str:
+    """The state to switch to, from the wanted one and the memory `mem` (changed in place). Next trip is never held back. A
+    window that runs (sun or grid) keeps its state until its end (`until` of when it began), and a change between sun, grid and
+    base waits `MIN_DWELL` after the last switch Plugwhen made (`mix_switched`, set by the caller when the mode was written).
+    Without a time in the memory (a restart, an older store) nothing is held."""
+    cur, asked = mem.get("mix_state"), wanted
+    if wanted == "off":
+        clear(mem)
+        return "off"
+    if wanted == "net":
+        if cur != "net":
+            mem["mix_since"] = now.isoformat()
+        mem.update(mix_net=True, mix_state="net")
+        mem.pop("mix_until", None)
+        return "net"
+    if cur in ("sun", "grid") and wanted != cur:
+        held = _parse(mem.get("mix_until"))
+        if held is not None and not reached(now, held):
+            wanted = cur   # the running window ends at its end
+    if cur in ("sun", "grid", "base") and wanted != cur:
+        switched = _parse(mem.get("mix_switched"))
+        if switched is not None and _utc(now) - _utc(switched) < MIN_DWELL:
+            wanted = cur   # clouds: not again within a few minutes
+    if wanted != cur:
+        mem["mix_state"], mem["mix_since"] = wanted, now.isoformat()
+        mem.pop("mix_until", None)
+    if wanted == asked and wanted in ("sun", "grid") and until is not None:
+        held = _parse(mem.get("mix_until"))
+        if held is None or _utc(until) > _utc(held):
+            mem["mix_until"] = until.isoformat()   # the window may grow, never shrink while it runs
+    mem.setdefault("mix_net", False)
+    return wanted
+
+
+def kind_until(plan: dict[str, Any] | None, now: datetime) -> datetime | None:
+    """The end of the run of quarter hours of the same kind as now (sun or grid), None if nothing is planned now."""
+    kind = quarter_kind(plan, now)
+    if kind is None:
+        return None
+    kinds = (plan or {}).get("quarter_kinds")
+    if kinds is None:   # an older plan: the window that runs
+        return next((w["end"] for w in (plan or {}).get("windows") or [] if w["start"] <= now < w["end"]), None)
+    t = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+    while kinds.get(t) == kind:
+        t += QUARTER
+    return t
+
+
+def next_grid(plan: dict[str, Any] | None, now: datetime) -> datetime | None:
+    """The start of the first grid quarter hour that has not ended yet (the running one counts), None without one."""
+    kinds = (plan or {}).get("quarter_kinds") or {}
+    starts = [t for t, k in kinds.items() if k == "grid" and _utc(t + QUARTER) > _utc(now)]
+    return min(starts, key=_utc) if starts else None
+
+
+def safety_view(kind: str | None, wb_mode: Any, mode_trip: Any) -> tuple[bool, bool]:
+    """(a planned window counts for a stall, the wallbox decides itself) for the safety check: a stall only in a grid quarter hour
+    (a cloud in a sun window is normal), and "trip" only while the wallbox is in next trip (or its mode cannot be read, as before)."""
+    return kind == "grid", wb_mode is None or wb_mode == mode_trip
+
+
+def view(mem: dict[str, Any], state: str, now: datetime, flip: datetime | None, plan: dict[str, Any] | None,
+         modes: dict[str, Any]) -> dict[str, Any]:
+    """The attribute `mix` of the plan sensor (only shown)."""
+    if state == "off":
+        return {"state": "off"}
+    switched = _parse(mem.get("mix_switched"))
+    dwell = switched + MIN_DWELL if switched is not None and _utc(switched + MIN_DWELL) > _utc(now) else None
+    grid = next_grid(plan, now) if state != "net" else None
+    return {"state": state, "since": mem.get("mix_since"), "flip_at": flip.isoformat() if flip else None,
+            "dwell_until": dwell.isoformat() if dwell else None,
+            "sun_until": mem.get("mix_until") if state == "sun" else None,
+            "grid_from": grid.isoformat() if grid else None, "modes": dict(modes)}
