@@ -23,6 +23,7 @@ ENTITY_KEYS = {
     "boost": "button", "notify_done": "switch",   # 0.11.0: "Charge now" and the message "charge done"
     "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
     "current_plan": "switch",   # 0.11.0: charging current to the planned power (ladestrom.py)
+    "sun_charge": "select",   # L11 (J): only sun / sun plus minimum current
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -111,6 +112,8 @@ TEXT = {
         ep_expired="der alte Plan ist abgelaufen", ep_written="In evcc geschrieben.", ep_write_off="Geschrieben wird erst in der Betriebsart „Über evcc“ (oben); dann lädt evcc nach diesem Plan.",
         ep_write_err="Schreiben fehlgeschlagen", ep_mine="von Plugwhen geschrieben",
         ep_lp_off="Der evcc-Ladepunkt {n} steht auf „Aus“: dort lädt dein Plan nicht. Stell ihn in evcc auf PV (Plugwhen ändert das nicht).",
+        ep_sun_minpv="Du hast „Sonne plus Mindeststrom“ gewählt, der evcc-Ladepunkt {n} steht auf PV. Stell ihn in evcc auf Min+PV (Plugwhen ändert das nicht).",
+        ep_sun_pv="Du hast „Nur Sonne“ gewählt, der evcc-Ladepunkt {n} steht auf Min+PV. Stell ihn in evcc auf PV, wenn du bei Wolken keinen Netzstrom willst (Plugwhen ändert das nicht).",
         ep_limit="Die Ladegrenze {x} % ({src}) liegt unter dem Ziel {t} %: evcc hört vorher auf. Die Grenze änderst du dort (Plugwhen ändert sie nicht).",
         ep_src_evcc="in evcc", ep_src_vehicle="im Auto", ep_start="evcc plant den Start", ep_grid_from="Plugwhen: Netz frühestens ab",
         tr_h="Eingetragene Fahrten", tr_none="Keine Fahrten im Kalender.", tr_nocal="Kein Kalender eingetragen. Fahrten kannst du in einem Kalender von Home Assistant eintragen (Titel z. B. „Linz 200 km“).",
@@ -166,7 +169,7 @@ TEXT = {
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
-        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", current_plan="Ladestrom zur Planung",
+        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", current_plan="Ladestrom zur Planung", sun_charge="Sonnenladen",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -260,6 +263,8 @@ TEXT = {
         ep_expired="the old plan has expired", ep_written="Written into evcc.", ep_write_off="It is written only in the mode \u201cVia evcc\u201d (above); evcc then charges by this plan.",
         ep_write_err="Writing failed", ep_mine="written by Plugwhen",
         ep_lp_off="evcc loadpoint {n} is off: your plan does not charge there. Set it to PV in evcc (Plugwhen does not change it).",
+        ep_sun_minpv="You chose “sun plus minimum current”, evcc loadpoint {n} is on PV. Set it to Min+PV in evcc (Plugwhen does not change it).",
+        ep_sun_pv="You chose “only sun”, evcc loadpoint {n} is on Min+PV. Set it to PV in evcc if you want no grid power under clouds (Plugwhen does not change it).",
         ep_limit="The charge limit {x} % ({src}) is below the target {t} %: evcc stops before it. You change the limit there (Plugwhen does not change it).",
         ep_src_evcc="in evcc", ep_src_vehicle="in the car", ep_start="evcc plans to start", ep_grid_from="Plugwhen: grid not before",
         tr_h="Planned trips", tr_none="No trips in the calendar.", tr_nocal="No calendar set. Trips can be entered in a calendar of Home Assistant (title e.g. \u201cLinz 200 km\u201d).",
@@ -315,7 +320,7 @@ TEXT = {
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
-        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", current_plan="Charging current to plan",
+        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", current_plan="Charging current to plan", sun_charge="Sun charging",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -470,6 +475,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         # KONZEPT_ALLE_WALLBOXEN L7: only read and told, never changed
         "{% set ck = e.get('checks') %}{% if ck %}"
         "{% if ck.mode_off %}⚠️ " + t["ep_lp_off"].replace("{n}", "{{ ck.loadpoint }}") + "\n\n{% endif %}"
+        "{% if ck.sun_hint == 'minpv' %}ℹ️ " + t["ep_sun_minpv"].replace("{n}", "{{ ck.loadpoint }}") + "\n\n"
+        "{% elif ck.sun_hint == 'pv' %}ℹ️ " + t["ep_sun_pv"].replace("{n}", "{{ ck.loadpoint }}") + "\n\n{% endif %}"
         "{% if ck.limit_below %}⚠️ " + t["ep_limit"].replace("{x}", "{{ ck.limit_soc }}").replace("{t}", "{{ ck.target_soc }}")
         .replace("{src}", "{{ '" + t["ep_src_vehicle"] + "' if ck.limit_source == 'vehicle' else '" + t["ep_src_evcc"] + "' }}") + "\n\n{% endif %}"
         "{% if ck.planned_start %}{% set ps = ck.planned_start | as_datetime | as_local %}**" + t["ep_start"] + ":** "
@@ -694,6 +701,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             *([_setting(ids["notify_done"], t["notify_done"])] if ids.get("notify_done") else []),
             *([_setting(ids["mix_mode"], t["mix_mode"])] if ids.get("mix_mode") else []),
             *([_setting(ids["current_plan"], t["current_plan"])] if ids.get("current_plan") else []),
+            *([_setting(ids["sun_charge"], t["sun_charge"])] if ids.get("sun_charge") else []),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
         ]},
         {"type": "grid", "cards": [

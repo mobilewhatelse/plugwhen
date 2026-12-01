@@ -224,5 +224,36 @@ class LoadpointCheckTest(unittest.TestCase):
         self.assertIsNone(evcc_plan(None, "db:3", self.AHEAD, WEEK, NOW)["checks"])
 
 
+
+
+class SunChargeHintTest(unittest.TestCase):
+    """L11 (KONZEPT_ALLE_WALLBOXEN, J): the choice "only sun / sun plus minimum current" is told for evcc as a hint, the mode of the
+    loadpoint is never changed (the evcc path stays as it is)."""
+
+    @staticmethod
+    def state(mode):
+        return {"loadpoints": [{"vehicleName": "db:3", "mode": mode}]}
+
+    def test_sun_plus_minimum_wants_minpv(self):
+        from evcc_plan import loadpoint_checks
+        self.assertEqual(loadpoint_checks(self.state("pv"), "db:3", 80, sun_charge="sun_min")["sun_hint"], "minpv")
+        self.assertIsNone(loadpoint_checks(self.state("minpv"), "db:3", 80, sun_charge="sun_min")["sun_hint"])
+
+    def test_only_sun_wants_pv(self):
+        from evcc_plan import loadpoint_checks
+        self.assertEqual(loadpoint_checks(self.state("minpv"), "db:3", 80, sun_charge="sun_only")["sun_hint"], "pv")
+        self.assertIsNone(loadpoint_checks(self.state("pv"), "db:3", 80, sun_charge="sun_only")["sun_hint"])
+
+    def test_now_off_and_no_choice_no_hint(self):
+        from evcc_plan import loadpoint_checks
+        for mode in ("now", "off"):
+            self.assertIsNone(loadpoint_checks(self.state(mode), "db:3", 80, sun_charge="sun_min")["sun_hint"])
+        self.assertIsNone(loadpoint_checks(self.state("pv"), "db:3", 80)["sun_hint"])
+
+    def test_passed_through_evcc_plan(self):
+        out = evcc_plan(self.state("pv"), "db:3", None, [], NOW, sun_charge="sun_min")
+        self.assertEqual(out["checks"]["sun_hint"], "minpv")
+
+
 if __name__ == "__main__":
     unittest.main()

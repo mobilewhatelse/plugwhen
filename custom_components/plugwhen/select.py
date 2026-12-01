@@ -11,13 +11,14 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from . import PlugwhenEntry
 from .const import DEFAULT_MODE, MODES
 from .entity import PlugwhenEntity, PlugwhenMainEntity
+from .mischbetrieb import SUN_CHOICES, SUN_DEFAULT
 from .pause import OPTIONS as PAUSE_OPTIONS
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([ModeSelect(plug, v)], config_subentry_id=sub_id)
+        add([ModeSelect(plug, v), SunChargeSelect(plug, v)], config_subentry_id=sub_id)
     add([PauseSelect(plug)])
 
 
@@ -66,6 +67,37 @@ class ModeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
         else:
             await self.plug.async_recompute(self.vehicle)
 
+class SunChargeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
+    """*Sun charging* (KONZEPT_ALLE_WALLBOXEN L11, J): "only sun" (default) or "sun plus minimum current". In the mode direct the
+    second charges the sun quarter hours with the wallbox's minimum current in its grid mode (also when the sun is gone for a
+    moment); offered only with a current setting on the wallbox. With evcc only a hint (`pv`/`minpv`), the loadpoint is not
+    changed. The last choice is restored after a restart."""
+
+    _attr_icon = "mdi:solar-power-variant-outline"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "sun_charge")
+
+    @property
+    def options(self) -> list[str]:
+        v = self.vehicle
+        if v.sun_charge == "sun_min" or self.plug.sun_min_offered(v):
+            return list(SUN_CHOICES)
+        return [SUN_DEFAULT]
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.sun_charge = last.state if last is not None and last.state in SUN_CHOICES else SUN_DEFAULT
+
+    @property
+    def current_option(self) -> str:
+        return self.vehicle.sun_charge
+
+    async def async_select_option(self, option: str) -> None:
+        self.vehicle.sun_charge = option if option in self.options else SUN_DEFAULT
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
 
 
 class PauseSelect(PlugwhenMainEntity, SelectEntity):

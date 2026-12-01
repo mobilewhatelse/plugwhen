@@ -123,6 +123,16 @@ nie zur Next-Trip-Energie, er nimmt nur, was die Sonne ohnehin bringt. Keine neu
 Schalter *Einmal pro Woche voll laden* und am Ladeplan (Art `weekly_full`) zeigt die Frist, der Fehlerbericht „bis Mo (Sa, So)“. Die
 bekannte Abweichung des Sonnenladeplans (oben) gilt hier genauso.
 
+**Sonnenladen: nur Sonne oder Sonne plus Mindeststrom (ab 0.11.0).** Die Auswahl *Sonnenladen* je Auto hat *Nur Sonne* (Standard,
+wie bisher) und *Sonne plus Mindeststrom*. Die zweite gibt es nur mit einer Stromeinstellung an der Wallbox (oder mit evcc). In der
+Betriebsart *Direkt* lädt die Wallbox dann im Netzmodus mit ihrem Mindeststrom, wo sie sonst nur mit der Sonne laden würde (gut für
+Autos, die bei jeder Pause die Ladung abbrechen; unter einer Wolke nimmt sie Netzstrom): an einer Wallbox mit Abfahrtsmodus oder
+Moduswechsel in den geplanten Sonnenviertelstunden (Default statt Eco), bei *nur Start/Stopp* und einem Schalter (ohne eigenen
+Sonnenmodus) bei Sonne zwischen den Fenstern, solange etwas zu laden ist. Nicht, wo die Prognose gerade unter 1 kW liegt, nicht,
+wenn du den Modus der Wallbox selbst hältst, nicht an einer Wallbox für zwei Autos. Den Schalter *Ladestrom zur Planung* brauchst du
+dafür nicht; der Strom geht danach zurück. Bei evcc gibt Plugwhen nur einen Hinweis in *Plan für evcc* (Ladepunkt auf Min+PV stellen
+oder zurück auf PV); den Ladepunkt ändert es nie.
+
 **Ladestrom zur geplanten Leistung (ab 0.11.0).** Mit dem Schalter *Ladestrom zur Planung* (je Auto, standardmäßig aus) stellt
 Plugwhen den Strom der Wallbox auf die Leistung, die es für die Viertelstunde geplant hat, in der Betriebsart *Direkt* und nur,
 solange es die Wallbox selbst aus dem Netz laden lässt: bei *Moduswechsel* in den Netz-Viertelstunden, bei *nur Start/Stopp* zwischen

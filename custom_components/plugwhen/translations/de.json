@@ -543,6 +543,13 @@
           "8h": "8 Stunden",
           "24h": "24 Stunden"
         }
+      },
+      "sun_charge": {
+        "name": "Sonnenladen",
+        "state": {
+          "sun_only": "Nur Sonne",
+          "sun_min": "Sonne plus Mindeststrom"
+        }
       }
     },
     "text": {

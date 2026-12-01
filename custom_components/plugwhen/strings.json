@@ -543,6 +543,13 @@
           "8h": "8 hours",
           "24h": "24 hours"
         }
+      },
+      "sun_charge": {
+        "name": "Sun charging",
+        "state": {
+          "sun_only": "Only sun",
+          "sun_min": "Sun plus minimum current"
+        }
       }
     },
     "text": {

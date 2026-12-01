@@ -120,7 +120,19 @@ def decide_write(would: dict[str, Any] | None, current: dict[str, Any] | None, l
     return None, "nothing"
 
 
-def loadpoint_checks(state: dict[str, Any] | None, key: str, target_soc: Any, grid_from: str | None = None) -> dict[str, Any] | None:
+def sun_hint(mode: Any, sun_charge: str | None) -> str | None:
+    """L11 (J): the evcc mode the choice "only sun" (`pv`) or "sun plus minimum current" (`minpv`) asks for, where the loadpoint is in
+    the other one of the two; None otherwise (now and off are the user's, without a choice nothing is said). Only a hint: Plugwhen
+    never changes the loadpoint's mode for it."""
+    if sun_charge == "sun_min" and mode == "pv":
+        return "minpv"
+    if sun_charge == "sun_only" and mode == "minpv":
+        return "pv"
+    return None
+
+
+def loadpoint_checks(state: dict[str, Any] | None, key: str, target_soc: Any, grid_from: str | None = None,
+                     sun_charge: str | None = None) -> dict[str, Any] | None:
     """What Plugwhen reads (never changes) at evcc's loadpoint of vehicle `key` (KONZEPT_ALLE_WALLBOXEN L7), or None when evcc has
     the vehicle at no loadpoint: `mode_off` - the loadpoint is off, the plan does not charge there (evcc 0.319: the plan stays
     active, nothing charges); `limit_soc`/`limit_below` - the lowest charge limit set in evcc (loadpoint) or reported by the car,
@@ -144,13 +156,14 @@ def loadpoint_checks(state: dict[str, Any] | None, key: str, target_soc: Any, gr
     return {"loadpoint": number, "mode": mode, "mode_off": mode == "off",
             "limit_soc": limit[0] if limit else None, "limit_source": limit[1] if limit else None,
             "limit_below": bool(limit and target is not None and limit[0] < target), "target_soc": target,
-            "planned_start": lp.get("planProjectedStart") if lp.get("planActive") else None, "grid_from": grid_from}
+            "planned_start": lp.get("planProjectedStart") if lp.get("planActive") else None, "grid_from": grid_from,
+            "sun_hint": sun_hint(mode, sun_charge)}
 
 
 def evcc_plan(state: dict[str, Any] | None, key: str | None, ahead: dict[str, Any] | None, week: list[dict[str, Any]],
               now: datetime, reason: str = "planned", lasts_until: str | None = None, written: bool = False,
               last_written: dict[str, Any] | None = None, write_enabled: bool = False,
-              grid_from: str | None = None) -> dict[str, Any] | None:
+              grid_from: str | None = None, sun_charge: str | None = None) -> dict[str, Any] | None:
     """The comparison for the dashboard, or None without an evcc car.
 
     `ahead` = {"departure": datetime, "target_soc": float} for the first departure of the look-ahead that needs charging, or None (then
@@ -191,5 +204,6 @@ def evcc_plan(state: dict[str, Any] | None, key: str | None, ahead: dict[str, An
         "weekly_current": weekly_cur,
         "weekly_same": same_weekly(weekly, weekly_cur),
         "written": bool(written) or (mine and match),
-        "checks": loadpoint_checks(state, key, (would or cur or {}).get("soc"), grid_from) if state is not None else None,
+        "checks": (loadpoint_checks(state, key, (would or cur or {}).get("soc"), grid_from, sun_charge)
+                   if state is not None else None),
     }

@@ -115,6 +115,15 @@ counts as need and never as next-trip energy; it only takes what the sun brings 
 *Once a week full* and of the charge plan (kind `weekly_full`) shows the deadline, the bug report "bis Mo (Sa, So)". The known
 difference of the sun charging plan (above) applies here too.
 
+**Sun charging: only sun or sun plus minimum current (from 0.11.0).** The select *Sun charging* per car has *Only sun* (default,
+as before) and *Sun plus minimum current*. The second is offered only with a current setting on the wallbox (or with evcc). In the
+mode *Direct* the wallbox then charges in its grid mode with its minimum current where it would otherwise charge only with the sun
+(good for cars that break off a charge at every pause; under a cloud it takes grid power): at a next-trip or mode-change wallbox in
+the planned sun quarter hours (Default instead of Eco), at *Start/stop only* and a switch (no solar mode of their own) with sun
+between the windows while something is to be charged. Not where the forecast now is below 1 kW, not when you hold the wallbox's mode
+yourself, not at a wallbox two cars use. The switch *Charging current to plan* is not needed for it; the current goes back afterwards.
+With evcc Plugwhen only gives a hint in *Plan for evcc* (set the loadpoint to Min+PV, or back to PV); it never changes the loadpoint.
+
 **Charging current to the planned power (from 0.11.0).** With the switch *Charging current to plan* (per car, default off)
 Plugwhen sets the wallbox's current to the power it planned for the quarter hour, in the mode *Direct* and only while it lets the
 wallbox charge from the grid itself: with *Mode change* in the grid quarter hours, with *Start/stop only* between start and stop, at a

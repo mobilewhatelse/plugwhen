@@ -34,7 +34,10 @@ MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base w
 MIN_DWELL_TO_SUN = timedelta(minutes=30)  # grid back to sun waits longer: more than a quarter hour (review fund 8, E10 clouds)
 SAFETY_MARGIN = timedelta(minutes=20)    # next trip this much before the latest start
 QUARTER = timedelta(minutes=15)
-GRID_SLACK_KWH = 0.05                    # a grid window counts as delivered this close to its planned energy
+MIN_SUN_KW = 1.0                         # a quarter hour with real sun (horizon.MIN_SUN_KW)
+SUN_CHOICES = ("sun_only", "sun_min")    # L11 (J): only sun / sun plus minimum current, per car
+SUN_DEFAULT = "sun_only"
+GRID_SLACK_KWH = 0.05                   # a grid window counts as delivered this close to its planned energy
 GRID_KEYS = ("mix_grid_kwh", "mix_grid_c0", "mix_grid_s0", "mix_grid_until", "mix_grid_done")
 KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for") + GRID_KEYS
 MODE_KEY = {"sun": "mode_sun", "grid": "mode_grid", "net": "mode_trip", "base": "mode_trip"}   # state -> option of the wallbox
@@ -136,6 +139,19 @@ def kernel_due(want: float | None, by: datetime | None, now: datetime, plan: dic
     if want is not None and by is not None:
         return float(want) >= MIN_KWH and not reached(now, by)
     return next_grid(plan, now) is not None or quarter_kind(plan, now) is not None   # an older plan: its window now
+
+
+def sun_min_on(choice: str | None, variant: str | None, state: str, sun_kw_now: float | None, possible: bool) -> bool:
+    """L11 (KONZEPT_ALLE_WALLBOXEN, J): does the choice "sun plus minimum current" apply now? Then the wallbox charges with its
+    minimum current instead of only with the sun: a next-trip or mode wallbox in its grid mode in a sun quarter hour (state sun), a
+    wallbox without a sun mode of its own (start/stop, switch) started between the windows (state base or sun) - also when the
+    sun is gone for a moment, not where the forecast now is below `MIN_SUN_KW`. Only with a current setting (`possible`: H can
+    set the minimum), never in place of grid, next trip or when nothing is to be charged (off). Default: only sun."""
+    if choice != "sun_min" or not possible or sun_kw_now is None or float(sun_kw_now) < MIN_SUN_KW:
+        return False
+    if variant in ("trip", "mode"):
+        return state == "sun"
+    return state in ("base", "sun")
 
 
 def clear(mem: dict[str, Any]) -> None:

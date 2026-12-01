@@ -187,6 +187,8 @@ class Vehicle:
     mix: dict | None = None                  # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py), only shown: state, since, flip_at
     current_plan: bool = False               # 0.11.0: switch "charging current to plan" (ladestrom.py, mode direct; default off)
     amps: dict | None = None                 # 0.11.0: the current Plugwhen set (ladestrom.py), only shown: entity, written_a, orig_a
+    sun_charge: str = "sun_only"             # L11 (J): select "sun charging": sun_only (default) or sun_min (sun plus minimum current)
+    sun_kw_now: float | None = None          # the usable forecast in the quarter hour now (L11, only read by the execution core)
 
 
 def weekly_text(v: Vehicle, now: datetime) -> str | None:
@@ -1856,10 +1858,10 @@ class Plugwhen:
             n = None
         return n or la.phases_guess(float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), caps.get("current_max"))
 
-    async def _amps_step(self, v: Vehicle, caps: dict[str, Any], now: datetime, active: bool) -> str | None:
+    async def _amps_step(self, v: Vehicle, caps: dict[str, Any], now: datetime, active: bool, amps: Any = None) -> str | None:
         """Set the charging current to the planned power (`active`: Plugwhen lets the wallbox charge from the grid itself now), or
         give back what Plugwhen set (ladestrom.py, H). Only what Plugwhen set itself is given back, never guessed; a wallbox that
-        is not reachable keeps everything for later."""
+        is not reachable keeps everything for later. `amps`: this current instead of the planned power (L11, the minimum)."""
         rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
         if not isinstance(rec, dict):
             rec = None
@@ -1883,7 +1885,8 @@ class Plugwhen:
             if caps.get("current_kind") == "select":
                 opts = caps.get("current_options") or (st.attributes.get("options") if st is not None else None) or []
                 steps = [x for x in (la.amps_of(o) for o in opts) if x is not None]
-            a = la.amps_for(p_kw, self._amps_phases(v, caps, now), caps.get("current_min"), caps["current_max"], steps)
+            a = (amps if amps is not None
+                 else la.amps_for(p_kw, self._amps_phases(v, caps, now), caps.get("current_min"), caps["current_max"], steps))
         work = dict(rec or {})
         action, value = la.decide(work, active=active, a=a, current=current, current_max=caps.get("current_max"), now=now,
                                   window_until=mb.kind_until(plan, now) if active else None)
@@ -1907,6 +1910,27 @@ class Plugwhen:
         v.amps = la.view(work, "set", eid)
         return f"{eid}={value}"
 
+    def _sun_min(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], state: str | None) -> bool:
+        """L11 (J): does "sun plus minimum current" apply now (mischbetrieb.sun_min_on)? Only with one sure current setting with a
+        known minimum and maximum, the car plugged in, one car at the wallbox and the setting not held by the user."""
+        held = caps.get("mode") if caps.get("variant") in ("trip", "mode") else caps.get("switch")
+        possible = (bool(caps.get("current")) and not caps.get("current_ambiguous") and caps.get("current_max") is not None
+                    and caps.get("current_min") is not None and v.plugged is not False and self._kernel_applies(v)
+                    and not (mine.get(held or "", {}) or {}).get("user"))
+        return mb.sun_min_on(getattr(v, "sun_charge", None), caps.get("variant"), str(state or ""), getattr(v, "sun_kw_now", None),
+                             possible)
+
+    def sun_min_offered(self, v: Vehicle) -> bool:
+        """Is the choice "sun plus minimum current" offered (KONZEPT_ALLE_WALLBOXEN L11)? With evcc always (only a hint there); in
+        the other modes only with a current setting on the wallbox with a known minimum."""
+        if v.cfg.get(V_EVCC_VEHICLE):
+            return True
+        try:
+            caps = self.wallbox_control(v)
+        except Exception:  # noqa: BLE001 - without the detection the choice is not offered
+            return False
+        return bool(caps.get("current")) and caps.get("current_min") is not None and caps.get("current_max") is not None
+
     def _amps_mode_ok(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any]) -> bool:
         """H for a wallbox with a mode select: allowed, and the mode is not held by the user (Plugwhen switches it itself)."""
         held = caps.get("mode") if caps.get("variant") in ("trip", "mode") else caps.get("switch")   # the switch too (L6)
@@ -1917,12 +1941,13 @@ class Plugwhen:
         return st is not None and st.state not in _BAD
 
     async def _amps_around(self, v: Vehicle, caps: dict[str, Any], now: datetime, on: bool, switch, done: list[str],
-                           reachable: bool = True) -> Any:
+                           reachable: bool = True, amps: Any = None) -> Any:
         """H 3 step 5: at a window's beginning the current first, then the mode or start (the car must not begin with 16 A); at
         its end first the mode or stop, then the current back (no jump to full power in the last moment). `switch` makes the
-        coroutine of the mode or the buttons; its result is returned. A mode that is not reachable leaves the current alone."""
+        coroutine of the mode or the buttons; its result is returned. A mode that is not reachable leaves the current alone.
+        `amps`: this current instead of the planned power (L11, "sun plus minimum current")."""
         if on and reachable:
-            r = await self._amps_step(v, caps, now, True)
+            r = await self._amps_step(v, caps, now, True, amps)
             done += [r] if r else []
         res = await switch()
         done += [x for x in (res if isinstance(res, list) else [res]) if x]
@@ -2043,12 +2068,18 @@ class Plugwhen:
                     else:   # the switch "mixed mode" off (or a shared wallbox): next trip for the whole time, as before
                         mb.clear(mine_trip)
                         v.mix = {"state": "off"}
+                    # L11 (J): "sun plus minimum current" - a sun quarter hour in Default with the minimum current instead of Eco
+                    sun_min = mixing and bool(caps.get("mode_grid")) and self._sun_min(v, caps, mine_trip, (v.mix or {}).get("state"))
+                    if sun_min:
+                        wanted = caps["mode_grid"]
+                        v.mix = {**(v.mix or {}), "sun_min": True}
                     # H: the current only in the mixed mode's grid state (Default); in Eco and next trip the original value
                     # (next trip plans its start with it)
-                    amps_on = (mixing and wanted == caps.get("mode_grid") and (v.mix or {}).get("state") == "grid"
-                               and self._amps_mode_ok(v, caps, mine_trip))
+                    amps_on = sun_min or (mixing and wanted == caps.get("mode_grid") and (v.mix or {}).get("state") == "grid"
+                                          and self._amps_mode_ok(v, caps, mine_trip))
                     r = await self._amps_around(v, caps, now, amps_on, lambda: self._own(v, caps["mode"], wanted, now), done,
-                                                reachable=self._reachable(caps.get("mode")))
+                                                reachable=self._reachable(caps.get("mode")),
+                                                amps=caps.get("current_min") if sun_min else None)
                     if r and mixing:
                         self._kernel_switched(v, mine_trip, now)
                 elif variant in ("mode", "buttons", "switch"):
@@ -2065,17 +2096,24 @@ class Plugwhen:
                         grid = quarter_kind(v.charge_plan, now) == "grid"
                         state = "grid" if grid else "base"
                     target = mb.exec_target(variant, state, caps)
+                    # L11 (J): "sun plus minimum current" - the grid mode, start or on with the minimum current in a sun
+                    # quarter hour (mode) or between the windows (start/stop, switch: no sun mode of their own)
+                    sun_min = kernel and mb.kernel_due(want, by, now, v.charge_plan) and self._sun_min(v, caps, mine_trip, state)
+                    if sun_min:
+                        target = mb.exec_target(variant, "grid", caps)
+                        v.mix = {**(v.mix or {}), "sun_min": True}
+                    low = caps.get("current_min") if sun_min else None
                     if variant == "mode":
-                        r = await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
+                        r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
                                                     lambda: self._own(v, caps["mode"], target, now), done,
-                                                    reachable=self._reachable(caps.get("mode")))
+                                                    reachable=self._reachable(caps.get("mode")), amps=low)
                     elif variant == "switch":   # L5/L6: on in grid and the safety net, else off; the current as for start/stop
-                        r = await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
+                        r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
                                                     lambda: self._own(v, caps["switch"], "on" if target else "off", now), done,
-                                                    reachable=self._reachable(caps.get("switch")))
+                                                    reachable=self._reachable(caps.get("switch")), amps=low)
                     else:
-                        r = await self._amps_around(v, caps, now, grid and self._amps_allowed(v, caps),
-                                                    lambda: self._buttons(v, caps, mine_trip, now, bool(target)), done)
+                        r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_allowed(v, caps)),
+                                                    lambda: self._buttons(v, caps, mine_trip, now, bool(target)), done, amps=low)
                     if r and kernel:
                         self._kernel_switched(v, mine_trip, now)
                 # evcc's loadpoint is left alone: "off" in evcc means charging blocked, not "evcc keeps out". For 'direct' evcc must
@@ -2232,7 +2270,8 @@ class Plugwhen:
         # only shown next to evcc's own planned start (L7): the plan for evcc is written early as always, never from grid_from
         grid_from = ((v.charge_plan or {}).get("deadline") or {}).get("grid_from")
         return evcc_plan(self.evcc_state, key, ahead, week, now, reason, lasts, last_written=self._written.get(key),
-                         write_enabled=v.mode == "evcc", grid_from=grid_from)
+                         write_enabled=v.mode == "evcc", grid_from=grid_from,
+                         sun_charge=getattr(v, "sun_charge", None))   # L11: only a hint, the loadpoint's mode is not touched
 
     async def _write_evcc(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """Write the plan for the next needed departure into evcc (only when switched on, only plans Plugwhen wrote itself).
@@ -3066,10 +3105,12 @@ class Plugwhen:
             v.sun_plan = None
             v.load_used = v.availability_used = False
             v.throttle = None
+            v.sun_kw_now = None
             return
         load, target_kw = self._load_inputs(now)
         avail, v.availability_source = self._availability(now)
         v.load_used, v.availability_used = load is not None, avail is not None
+        v.sun_kw_now = (avail or {}).get(now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)) if avail else None
         self._weekly_full(v, now, avail)
         v.need_must = v.need   # the next trip alone (with the weekly full charge): what is promised and warned about
         self._look_ahead(v, now, avail, max_kw)

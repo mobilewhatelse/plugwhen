@@ -359,5 +359,50 @@ class SwitchTests(unittest.TestCase):
             sw_mod.MixModeSwitch = saved
 
 
+class SunMinTests(unittest.TestCase):
+    """L11 (KONZEPT_ALLE_WALLBOXEN, J): "sun plus minimum current" - also without the switch "charging current to plan" (the choice
+    is the consent); the sun quarter hours in the grid mode with the minimum current, given back afterwards."""
+
+    def sunny(self, states, caps, current=NUM, plan=None, kw=3.0):
+        p, v = plug(states, caps, current, on=False, plan=plan)
+        v.sun_charge, v.sun_kw_now = "sun_min", kw
+        return p, v
+
+    def test_mode_sun_quarters_in_default_with_6_a(self):
+        p, v = self.sunny({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        seq = drive(p, v, at(9, 45), at(13, 30))
+        # the grid quarter hours from 12:00 as before (the switch "charging current to plan" is off): the full current back
+        self.assertEqual(seq, [("10:00", AMPS, 6), ("10:00", MODE, "Default"), ("12:00", AMPS, 16), ("13:00", MODE, "Eco")])
+
+    def test_only_sun_is_as_before(self):
+        p, v = self.sunny({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        v.sun_charge = "sun_only"
+        self.assertEqual(drive(p, v, at(9, 45), at(13, 30)), [("12:00", MODE, "Default"), ("13:00", MODE, "Eco")])   # as before
+
+    def test_trip_default_in_the_sun_window(self):
+        p, v = self.sunny({**trip_states(), AMPS: "16"}, CAPS_TRIP, plan=spring())
+        seq = drive(p, v, at(9), at(15, 30), keys=(AMPS, MODE))
+        self.assertEqual(seq, [("09:00", MODE, "NextTrip"), ("10:15", AMPS, 6), ("10:15", MODE, "Default"),
+                               ("15:00", MODE, "NextTrip"), ("15:00", AMPS, 16)])
+        self.assertTrue(v.mix["state"] in ("base", "net"))
+
+    def test_little_sun_no_minimum(self):
+        p, v = self.sunny({MODE: "Eco", AMPS: "16"}, CAPS_MODE, kw=0.5)
+        self.assertEqual(drive(p, v, at(9, 45), at(11)), [])
+
+    def test_buttons_start_with_6_a_between_the_windows(self):
+        p, v = self.sunny({START: "unknown", STOP: "unknown", AMPS: "16"}, CAPS_BUTTONS)
+
+        def cloud(t):
+            v.sun_kw_now = 3.0 if t < at(10, 30) else 0.5
+        seq = drive(p, v, at(9, 45), at(10, 40), each=cloud)
+        self.assertEqual(seq, [("09:45", AMPS, 6), ("09:45", START, None), ("10:30", STOP, None), ("10:30", AMPS, 16)])
+
+    def test_without_a_current_setting_nothing(self):
+        p, v = self.sunny({START: "unknown", STOP: "unknown"}, CAPS_BUTTONS, current={})
+        self.assertEqual(drive(p, v, at(9, 45), at(11)), [])
+        self.assertFalse(p.sun_min_offered(v))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

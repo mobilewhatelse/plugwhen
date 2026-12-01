@@ -425,5 +425,36 @@ class KernelTests(unittest.TestCase):
                                         flip=at(3, 59, day=16), kind=None, status="planned"), ("base", "gap"))
 
 
+
+
+class SunMinTests(unittest.TestCase):
+    """L11 (J): "sun plus minimum current" - in sun quarter hours (trip, mode) or, without a sun mode of their own, between the
+    windows (buttons, switch) the wallbox charges with the minimum current, also when the sun is gone for a moment; not where the
+    forecast now is below MIN_SUN_KW, not without a current setting, never in place of grid or next trip."""
+
+    def test_trip_and_mode_only_in_sun_quarters(self):
+        for variant in ("trip", "mode"):
+            self.assertTrue(mb.sun_min_on("sun_min", variant, "sun", 2.0, True))
+            for state in ("base", "grid", "net", "off"):
+                self.assertFalse(mb.sun_min_on("sun_min", variant, state, 2.0, True), (variant, state))
+
+    def test_buttons_and_switch_between_the_windows(self):
+        for variant in ("buttons", "switch"):
+            self.assertTrue(mb.sun_min_on("sun_min", variant, "base", 2.0, True))
+            self.assertTrue(mb.sun_min_on("sun_min", variant, "sun", 2.0, True))
+            self.assertFalse(mb.sun_min_on("sun_min", variant, "off", 2.0, True))   # nothing to charge
+
+    def test_not_without_sun_a_current_or_the_choice(self):
+        self.assertFalse(mb.sun_min_on("sun_min", "trip", "sun", mb.MIN_SUN_KW - 0.1, True))
+        self.assertFalse(mb.sun_min_on("sun_min", "trip", "sun", None, True))
+        self.assertFalse(mb.sun_min_on("sun_min", "trip", "sun", 2.0, False))
+        self.assertFalse(mb.sun_min_on("sun_only", "trip", "sun", 2.0, True))
+        self.assertFalse(mb.sun_min_on(None, "trip", "sun", 2.0, True))
+
+    def test_the_default_is_only_sun(self):
+        self.assertEqual(mb.SUN_CHOICES, ("sun_only", "sun_min"))
+        self.assertEqual(mb.SUN_DEFAULT, "sun_only")
+
+
 if __name__ == "__main__":
     unittest.main()
