@@ -1637,13 +1637,14 @@ class Plugwhen:
         return want, by
 
     @staticmethod
-    def _trip_lead(v: Vehicle, mine: dict[str, Any]) -> int:
-        """The start lead (minutes) the departure goes to the wallbox earlier by. Once the car charges in this plug-in it stays as
-        written: the wallbox does not move a running start, and every new time only makes it stop and plan again. Unplugging
-        (or no trip ahead) lets it be computed again."""
+    def _trip_lead(v: Vehicle, mine: dict[str, Any], in_trip: bool = True) -> int:
+        """The start lead (minutes) the departure goes to the wallbox earlier by. Once the car charges in next trip in this
+        plug-in it stays as written: the wallbox does not move a running start, and every new time only makes it stop and plan
+        again. A charge in the sun or grid mode of the mixed mode (`in_trip` False) does not keep it (review 01.12.2026: a noon
+        with sun froze the lead for the night). Unplugging (or no trip ahead) lets it be computed again."""
         if v.plugged is False:
             mine.pop("lead_hold", None)
-        if v.charging:
+        if v.charging and in_trip:
             mine["lead_hold"] = True
         if mine.get("lead_hold") and "lead_min" in mine:
             return int(mine["lead_min"])
@@ -1951,7 +1952,8 @@ class Plugwhen:
                     pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
                 elif variant == "trip":
                     want, by = self._trip_target(v)
-                    lead = self._trip_lead(v, mine_trip)
+                    wb = self.hass.states.get(caps["mode"])   # a mode that cannot be read counts as next trip, as before
+                    lead = self._trip_lead(v, mine_trip, wb is None or wb.state in _BAD or wb.state == caps.get("mode_trip"))
                     ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), lead)
                     if ts:
                         mine = self._direct.setdefault(v.sub_id, {})

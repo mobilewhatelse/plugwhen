@@ -144,6 +144,23 @@ class DirectLeadTests(unittest.TestCase):
         run(p._direct_step(v, T0 + timedelta(minutes=30)))
         self.assertEqual(times(p), ["05:15:00"])
 
+    def test_charging_in_eco_does_not_freeze_the_lead(self):
+        # review 01.12.2026 (Opus 3, Fable B1): the car charges at noon with the sun in Eco (mixed mode). Only a charge in next
+        # trip keeps its time (the wallbox plans its start itself then); after the sun the lead of the night must still count.
+        p, v = plugwhen(self.states()), car()
+        kinds = {T0 + i * Q: "sun" for i in range(8)}             # sun 22:00-24:00 (only the kind matters here)
+        v.charge_plan = {"status": "planned", "quarter_kinds": kinds, "windows": []}
+        v.throttle = lead(0)
+        run(p._direct_step(v, T0))
+        self.assertEqual(p.states[MODE], "Eco")
+        v.charging = True                                        # charging with the sun in Eco
+        run(p._direct_step(v, T0 + timedelta(minutes=5)))
+        v.charging = False
+        v.throttle = lead(45)                                    # the guard expects a throttling in the night
+        run(p._direct_step(v, T0 + timedelta(minutes=150)))      # 00:30, after the sun: next trip
+        self.assertEqual(p.states[MODE], "NextTrip")
+        self.assertEqual(times(p), ["06:00:00", "05:15:00"])
+
     def test_after_unplugging_the_lead_is_computed_again(self):
         p, v = plugwhen(self.states()), car()
         v.throttle = lead(45)
