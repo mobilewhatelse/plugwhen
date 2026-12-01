@@ -155,5 +155,74 @@ class CurrentTest(unittest.TestCase):
         self.assertFalse(same(a, None))
 
 
+def with_loadpoint(**lp) -> dict:
+    """STATE with the loadpoint of "db:3" (field names as evcc 0.319 shows them in /api/state, seen in its demo 01.12.2026)."""
+    base = {"vehicleName": "db:3", "mode": "pv", "limitSoc": 0, "effectiveLimitSoc": 100, "vehicleLimitSoc": 0,
+            "planActive": False, "planProjectedStart": None}
+    return {**STATE, "loadpoints": [{"vehicleName": "golf", "mode": "off"}, {**base, **lp}]}
+
+
+class LoadpointCheckTest(unittest.TestCase):
+    """KONZEPT_ALLE_WALLBOXEN L7: evcc carries out the plan itself; Plugwhen only reads and shows (never changes) whether its
+    loadpoint is off, whether evcc's or the car's charge limit lies below the target, and when evcc plans to start."""
+
+    AHEAD = {"departure": FRI, "target_soc": 100.0}
+
+    def checks(self, **lp) -> dict | None:
+        return evcc_plan(with_loadpoint(**lp), "db:3", self.AHEAD, WEEK, NOW)["checks"]
+
+    def test_loadpoint_off_is_told(self):
+        self.assertTrue(self.checks(mode="off")["mode_off"])
+        for mode in ("pv", "minpv", "smart", "now"):
+            self.assertFalse(self.checks(mode=mode)["mode_off"], mode)
+        self.assertEqual(self.checks(mode="off")["loadpoint"], 2)
+
+    def test_a_charge_limit_below_the_target(self):
+        c = self.checks(limitSoc=80, effectiveLimitSoc=80)
+        self.assertEqual((c["limit_soc"], c["limit_below"], c["limit_source"]), (80, True, "evcc"))
+        c = self.checks(vehicleLimitSoc=90)
+        self.assertEqual((c["limit_soc"], c["limit_below"], c["limit_source"]), (90, True, "vehicle"))
+        c = self.checks()                                   # no limit set (0), the effective one is 100
+        self.assertEqual((c["limit_soc"], c["limit_below"]), (None, False))
+        out = evcc_plan(with_loadpoint(limitSoc=80, effectiveLimitSoc=80), "db:3", {"departure": FRI, "target_soc": 70.0}, WEEK, NOW)
+        self.assertFalse(out["checks"]["limit_below"])      # 70 % fits below 80 %
+
+    def test_evccs_planned_start_and_plugwhens_grid_start(self):
+        c = evcc_plan(with_loadpoint(planActive=True, planProjectedStart="2026-11-13T03:10:00+01:00"), "db:3", self.AHEAD, WEEK,
+                      NOW, grid_from="2026-11-13T02:40:00+01:00")["checks"]
+        self.assertEqual((c["planned_start"], c["grid_from"]), ("2026-11-13T03:10:00+01:00", "2026-11-13T02:40:00+01:00"))
+        self.assertIsNone(self.checks(planActive=False, planProjectedStart="2026-11-13T03:10:00+01:00")["planned_start"])
+
+    def test_shown_in_plan_for_evcc(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from dashboard import ENTITY_KEYS, build_views
+        from test_dashboard_pause import cards
+        from test_vorhalt_anzeige import render
+
+        car = [{"name": "Car", "ids": {k: f"{d}.car_{k}" for k, d in ENTITY_KEYS.items()}}]
+        bad = evcc_plan(with_loadpoint(mode="off", limitSoc=80, effectiveLimitSoc=80, planActive=True,
+                                       planProjectedStart="2026-11-13T03:10:00+01:00"), "db:3", self.AHEAD, WEEK, NOW,
+                        grid_from="2026-11-13T02:40:00+01:00")
+        good = evcc_plan(with_loadpoint(), "db:3", self.AHEAD, WEEK, NOW)
+        bad["last_write"] = good["last_write"] = None              # the plan sensor adds it (sensor._evcc_plan)
+        want = {"de": ("Ladepunkt 2 steht auf „Aus“", "Ladegrenze 80 % (in evcc) liegt unter dem Ziel 100 %",
+                       "evcc plant den Start:** Fr 13.11. 03:10 · Plugwhen: Netz frühestens ab Fr 13.11. 02:40"),
+                "en": ("loadpoint 2 is off", "charge limit 80 % (in evcc) is below the target 100 %",
+                       "evcc plans to start:** Fri 13.11. 03:10 · Plugwhen: grid not before Fri 13.11. 02:40")}
+        for lang, texts in want.items():
+            found = [c["content"] for c in cards(build_views(car, lang)) if c["type"] == "markdown"
+                     and "state_attr('sensor.car_charge_plan', 'evcc_plan')" in c["content"]]
+            self.assertTrue(found, lang)
+            shown = render(found[0], {"evcc_plan": bad})
+            for text in texts:
+                self.assertIn(text, shown, lang)
+            quiet = render(found[0], {"evcc_plan": good})
+            self.assertNotIn("⚠️", quiet, lang)
+
+    def test_no_loadpoint_no_checks(self):
+        self.assertIsNone(evcc_plan(STATE, "db:3", self.AHEAD, WEEK, NOW)["checks"])
+        self.assertIsNone(evcc_plan(None, "db:3", self.AHEAD, WEEK, NOW)["checks"])
+
+
 if __name__ == "__main__":
     unittest.main()

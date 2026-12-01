@@ -2156,8 +2156,10 @@ class Plugwhen:
             return None
         ahead, week, reason, lasts = self.evcc_plan_inputs(v, now)
         key = v.cfg[V_EVCC_VEHICLE]
+        # only shown next to evcc's own planned start (L7): the plan for evcc is written early as always, never from grid_from
+        grid_from = ((v.charge_plan or {}).get("deadline") or {}).get("grid_from")
         return evcc_plan(self.evcc_state, key, ahead, week, now, reason, lasts, last_written=self._written.get(key),
-                         write_enabled=v.mode == "evcc")
+                         write_enabled=v.mode == "evcc", grid_from=grid_from)
 
     async def _write_evcc(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """Write the plan for the next needed departure into evcc (only when switched on, only plans Plugwhen wrote itself).

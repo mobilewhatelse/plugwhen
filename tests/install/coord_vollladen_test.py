@@ -151,6 +151,24 @@ class WeeklyFullTests(unittest.TestCase):
         self.assertEqual(reason, "planned")
         self.assertEqual(ahead["target_soc"], 100.0)
 
+    def test_evcc_checks_limit_mode_and_start_only_read(self):
+        # KONZEPT_ALLE_WALLBOXEN L7: full charge 100 % for Monday, evcc's loadpoint limit 80 % and the loadpoint off: both told
+        # in "Plan for evcc", nothing written; evcc's planned start next to Plugwhen's latest grid start (weekend, F)
+        v = car(50.0)
+        v.mode, v.cfg[co.V_EVCC_VEHICLE] = "evcc", "db:1"
+        v.departure_source, v.trips, v.consumption = "entity", [], 0.2
+        bare()._weekly_full(v, FRI_EVENING, None)
+        v.horizon = {"status": "ok", "first_need": {"departure": MON_MORNING.isoformat()}}
+        v.charge_plan = {"status": "planned", "deadline": {"kind": "weekend", "grid_from": "2026-11-23T02:40:00+01:00"}}
+        p = bare()
+        p._written, p.evcc_state = {}, {"vehicles": {"db:1": {"title": "Auto"}}, "loadpoints": [
+            {"vehicleName": "db:1", "mode": "off", "limitSoc": 80, "effectiveLimitSoc": 80, "planActive": True,
+             "planProjectedStart": "2026-11-23T01:30:00+01:00"}]}
+        c = p.evcc_plan_for(v, FRI_EVENING)["checks"]
+        self.assertEqual((c["mode_off"], c["limit_soc"], c["limit_below"]), (True, 80, True))
+        self.assertEqual((c["planned_start"], c["grid_from"]), ("2026-11-23T01:30:00+01:00", "2026-11-23T02:40:00+01:00"))
+        self.assertEqual(p.evcc_state["loadpoints"][0]["mode"], "off")      # nothing changed, only read
+
     def test_evcc_plan_normal_when_off(self):
         v = car(50.0)
         v.weekly_full = False

@@ -110,6 +110,9 @@ TEXT = {
         ep_follow="Der Plan wird laufend angepasst (mehr Kilometer, Sonne, nächste Abfahrt).",
         ep_expired="der alte Plan ist abgelaufen", ep_written="In evcc geschrieben.", ep_write_off="Geschrieben wird erst in der Betriebsart „Über evcc“ (oben); dann lädt evcc nach diesem Plan.",
         ep_write_err="Schreiben fehlgeschlagen", ep_mine="von Plugwhen geschrieben",
+        ep_lp_off="Der evcc-Ladepunkt {n} steht auf „Aus“: dort lädt dein Plan nicht. Stell ihn in evcc auf PV (Plugwhen ändert das nicht).",
+        ep_limit="Die Ladegrenze {x} % ({src}) liegt unter dem Ziel {t} %: evcc hört vorher auf. Die Grenze änderst du dort (Plugwhen ändert sie nicht).",
+        ep_src_evcc="in evcc", ep_src_vehicle="im Auto", ep_start="evcc plant den Start", ep_grid_from="Plugwhen: Netz frühestens ab",
         tr_h="Eingetragene Fahrten", tr_none="Keine Fahrten im Kalender.", tr_nocal="Kein Kalender eingetragen. Fahrten kannst du in einem Kalender von Home Assistant eintragen (Titel z. B. „Linz 200 km“).",
         tr_km_event="aus dem Termin", tr_km_route="Strecke über Waze, hin und zurück", tr_km_route1="Strecke über Waze, einfach", tr_km_none="Kilometer unbekannt, gelernter Tag zählt",
         tr_miss_not_found="Strecke nicht gefunden: Ort prüfen oder Kilometer in den Titel schreiben (z. B. „Büro 60 km“).",
@@ -255,6 +258,9 @@ TEXT = {
         ep_follow="The plan follows what happens (more kilometres, sun, the next departure).",
         ep_expired="the old plan has expired", ep_written="Written into evcc.", ep_write_off="It is written only in the mode \u201cVia evcc\u201d (above); evcc then charges by this plan.",
         ep_write_err="Writing failed", ep_mine="written by Plugwhen",
+        ep_lp_off="evcc loadpoint {n} is off: your plan does not charge there. Set it to PV in evcc (Plugwhen does not change it).",
+        ep_limit="The charge limit {x} % ({src}) is below the target {t} %: evcc stops before it. You change the limit there (Plugwhen does not change it).",
+        ep_src_evcc="in evcc", ep_src_vehicle="in the car", ep_start="evcc plans to start", ep_grid_from="Plugwhen: grid not before",
         tr_h="Planned trips", tr_none="No trips in the calendar.", tr_nocal="No calendar set. Trips can be entered in a calendar of Home Assistant (title e.g. \u201cLinz 200 km\u201d).",
         tr_km_event="from the event", tr_km_route="route via Waze, there and back", tr_km_route1="route via Waze, one way", tr_km_none="kilometres unknown, the learned day counts",
         tr_miss_not_found="Route not found: check the location or write the kilometres into the title (e.g. “Office 60 km”).",
@@ -459,6 +465,16 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         "{{ e.current.soc }} % " + t["ep_until"] + " {{ wd[c.weekday()] }} {{ c.strftime('%H:%M') }}"
         "{% elif e.evcc_known %}" + t["ep_none"] + "{% if e.expired %} (" + t["ep_expired"] + "){% endif %}{% else %}" + t["ep_unreach"] + "{% endif %}"
         "{% if e.by_plugwhen %} · " + t["ep_mine"] + "{% elif e.same %} · " + t["ep_same"] + "{% elif e.own_plan %} · " + t["ep_own"] + "{% endif %}\n\n"
+        # KONZEPT_ALLE_WALLBOXEN L7: only read and told, never changed
+        "{% set ck = e.get('checks') %}{% if ck %}"
+        "{% if ck.mode_off %}⚠️ " + t["ep_lp_off"].replace("{n}", "{{ ck.loadpoint }}") + "\n\n{% endif %}"
+        "{% if ck.limit_below %}⚠️ " + t["ep_limit"].replace("{x}", "{{ ck.limit_soc }}").replace("{t}", "{{ ck.target_soc }}")
+        .replace("{src}", "{{ '" + t["ep_src_vehicle"] + "' if ck.limit_source == 'vehicle' else '" + t["ep_src_evcc"] + "' }}") + "\n\n{% endif %}"
+        "{% if ck.planned_start %}{% set ps = ck.planned_start | as_datetime | as_local %}**" + t["ep_start"] + ":** "
+        "{{ wd[ps.weekday()] }} {{ ps.strftime('%d.%m. %H:%M') }}"
+        "{% if ck.grid_from %}{% set gf = ck.grid_from | as_datetime | as_local %} · " + t["ep_grid_from"]
+        + " {{ wd[gf.weekday()] }} {{ gf.strftime('%d.%m. %H:%M') }}{% endif %}\n\n{% endif %}"
+        "{% endif %}"
         "**" + t["ep_week"] + ":** {% if e.weekly %}" + week_tpl.replace("@LIST@", "e.weekly") + "{% else %}" + t["ep_week_none"] + "{% endif %}\n\n"
         "{% if e.evcc_known %}**" + t["ep_week_now"] + ":** {% if e.weekly_current %}" + week_tpl.replace("@LIST@", "e.weekly_current")
         + "{% else %}" + t["ep_none"] + "{% endif %}{% if e.weekly_same %} · " + t["ep_week_same"] + "{% endif %}\n\n{% endif %}"

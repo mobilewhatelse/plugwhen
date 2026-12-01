@@ -120,9 +120,37 @@ def decide_write(would: dict[str, Any] | None, current: dict[str, Any] | None, l
     return None, "nothing"
 
 
+def loadpoint_checks(state: dict[str, Any] | None, key: str, target_soc: Any, grid_from: str | None = None) -> dict[str, Any] | None:
+    """What Plugwhen reads (never changes) at evcc's loadpoint of vehicle `key` (KONZEPT_ALLE_WALLBOXEN L7), or None when evcc has
+    the vehicle at no loadpoint: `mode_off` - the loadpoint is off, the plan does not charge there (evcc 0.319: the plan stays
+    active, nothing charges); `limit_soc`/`limit_below` - the lowest charge limit set in evcc (loadpoint) or reported by the car,
+    below the target (the full charge would stop there; the limit belongs to the user); `planned_start` - evcc's own projected
+    start of its plan (`planProjectedStart`, only while a plan is active), next to Plugwhen's `grid_from` (the weekend's latest
+    grid start). Field names as evcc 0.319 shows them in /api/state."""
+    lps = (state or {}).get("loadpoints")
+    lps = [lp for lp in lps if isinstance(lp, dict)] if isinstance(lps, list) else []
+    found = next(((i, lp) for i, lp in enumerate(lps, 1) if str(lp.get("vehicleName") or "") == key), None)
+    if found is None:
+        return None
+    number, lp = found
+    limits = []
+    for field, source in (("limitSoc", "evcc"), ("effectiveLimitSoc", "evcc"), ("vehicleLimitSoc", "vehicle")):
+        x = _soc(lp.get(field))
+        if x is not None and x < 100:
+            limits.append((x, source))
+    limit = min(limits) if limits else None
+    target = _soc(target_soc)
+    mode = lp.get("mode")
+    return {"loadpoint": number, "mode": mode, "mode_off": mode == "off",
+            "limit_soc": limit[0] if limit else None, "limit_source": limit[1] if limit else None,
+            "limit_below": bool(limit and target is not None and limit[0] < target), "target_soc": target,
+            "planned_start": lp.get("planProjectedStart") if lp.get("planActive") else None, "grid_from": grid_from}
+
+
 def evcc_plan(state: dict[str, Any] | None, key: str | None, ahead: dict[str, Any] | None, week: list[dict[str, Any]],
               now: datetime, reason: str = "planned", lasts_until: str | None = None, written: bool = False,
-              last_written: dict[str, Any] | None = None, write_enabled: bool = False) -> dict[str, Any] | None:
+              last_written: dict[str, Any] | None = None, write_enabled: bool = False,
+              grid_from: str | None = None) -> dict[str, Any] | None:
     """The comparison for the dashboard, or None without an evcc car.
 
     `ahead` = {"departure": datetime, "target_soc": float} for the first departure of the look-ahead that needs charging, or None (then
@@ -163,4 +191,5 @@ def evcc_plan(state: dict[str, Any] | None, key: str | None, ahead: dict[str, An
         "weekly_current": weekly_cur,
         "weekly_same": same_weekly(weekly, weekly_cur),
         "written": bool(written) or (mine and match),
+        "checks": loadpoint_checks(state, key, (would or cur or {}).get("soc"), grid_from) if state is not None else None,
     }
