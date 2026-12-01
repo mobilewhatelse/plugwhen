@@ -3124,7 +3124,11 @@ class Plugwhen:
                     x = self.vehicles[sid]
                     mine = set(self.wallboxes(x))
                     others, blocked = taken_by_others(done, mine)
-                    self._compute_plan(x, now, others or None, blocked or None)
+                    try:
+                        self._compute_plan(x, now, others or None, blocked or None)
+                    except Exception as err:  # noqa: BLE001 - review fund 7: one car's error never stops the others' plans
+                        _LOGGER.warning("Plugwhen: plan of %s not computed: %s", x.name, err)
+                        continue
                     cp = x.charge_plan or {}
                     if cp.get("status") in ("planned", "infeasible") and cp.get("quarters"):
                         done.append((mine, cp["quarters"]))
@@ -3233,7 +3237,14 @@ class Plugwhen:
         avail, v.availability_source = self._availability(now)
         v.load_used, v.availability_used = load is not None, avail is not None
         v.sun_kw_now = (avail or {}).get(now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)) if avail else None
-        self._weekly_full(v, now, avail)
+        before = v.need
+        try:
+            self._weekly_full(v, now, avail)
+        except Exception as err:  # noqa: BLE001 - review 01.12.2026, fund 7: as without the weekly full charge, never no plan
+            v.need = before
+            v.weekly_deadline = v.weekly_last_day = None
+            v.weekly_active = False
+            _LOGGER.warning("Plugwhen: weekly full charge of %s not computed: %s", v.name, err)
         v.need_must = v.need   # the next trip alone (with the weekly full charge): what is promised and warned about
         self._look_ahead(v, now, avail, max_kw)
         v.horizon = self._horizon(v, now, avail, max_kw)
@@ -3295,7 +3306,12 @@ class Plugwhen:
             state = (v.mix or {}).get("state")
             if state not in (None, "off"):
                 # the safety net of mode/buttons is the grid mode or start (L4): the car should charge; next trip decides itself
-                return state == "grid" or (state == "net" and self.wallbox_control(v).get("variant") != "trip")
+                if state != "net":
+                    return state == "grid"
+                try:
+                    return self.wallbox_control(v).get("variant") != "trip"
+                except Exception:  # noqa: BLE001 - review fund 7: no stall known, the plans of all cars go on
+                    return False
             return mb.safety_view(quarter_kind(v.charge_plan, now), None, None)[0]
         return any(w["start"] <= now < w["end"] for w in (v.charge_plan or {}).get("windows") or [])
 

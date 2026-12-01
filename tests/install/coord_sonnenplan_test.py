@@ -230,5 +230,49 @@ class WeekWithSunTests(wk.Checks, unittest.TestCase):
         self.check_week(week(sunny()).run(), weekly_weeks=2)
 
 
+class RobustnessTests(unittest.TestCase):
+    """Review 01.12.2026, fund 7: the new paths of the plan computation (the weekly full charge with its deadline, the safety
+    check's stall window) never stop the plan, and an error in one car's plan never stops the plans of the other cars."""
+
+    def test_an_error_in_the_weekly_deadline_keeps_the_plan(self):
+        saved = co.sf.full_deadline
+
+        def broken(*a, **k):
+            raise ValueError("broken departure")
+        co.sf.full_deadline = broken
+        try:
+            w = week(sunny())
+            w.p._compute_plan(w.v, wk.START)                         # before: the ValueError stopped the plans of all cars
+            self.assertIn(w.v.charge_plan["status"], ("planned", "not_needed", "infeasible"))
+            self.assertIsNone(w.v.weekly_deadline)                   # as without the weekly full charge
+        finally:
+            co.sf.full_deadline = saved
+
+    def test_an_error_in_the_wallbox_detection_is_no_stall(self):
+        w = week(sunny())
+        w.v.mix = {"state": "net"}
+
+        def broken(v):
+            raise RuntimeError("registry gone")
+        w.p.wallbox_control = broken
+        self.assertFalse(w.p._stall_window(w.v, wk.START))
+
+    def test_an_error_in_one_cars_plan_leaves_the_others(self):
+        w = week(sunny())
+        v2 = co.Vehicle("sub2", "Zweitauto", dict(w.v.cfg))
+        w.p.vehicles = {"sub": w.v, "sub2": v2}
+        w.p._shadow_step = lambda v, now: None
+        done = []
+
+        def plan(v, now, others=None, blocked=None):
+            if v.sub_id == "sub":
+                raise RuntimeError("one car broken")
+            done.append(v.sub_id)
+            v.charge_plan = {"status": "planned", "quarters": {}}
+        w.p._compute_plan = plan
+        w.p._compute(None, wk.START)
+        self.assertIn("sub2", done)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
