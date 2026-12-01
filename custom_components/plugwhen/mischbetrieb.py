@@ -14,7 +14,8 @@ again (field test 16.11.2026). A change between the other modes waits `MIN_DWELL
 window ends at its end, not when the plan reads differently for a moment.
 
 The memory lives with the other values of the mode 'direct' (persistent, keys without a "."): `mix_net`, `mix_state`, `mix_since`,
-`mix_until`, `mix_switched`.
+`mix_until`, `mix_switched`, `mix_net_for` (the departure the one way was set for: it ends there, also when the car stays plugged
+in - review 01.12.2026).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ except ImportError:  # pragma: no cover
 MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base waits this long after the last switch
 SAFETY_MARGIN = timedelta(minutes=20)    # next trip this much before the latest start
 QUARTER = timedelta(minutes=15)
-KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched")
+KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for")
 MODE_KEY = {"sun": "mode_sun", "grid": "mode_grid", "net": "mode_trip", "base": "mode_trip"}   # state -> option of the wallbox
 STATES = ("sun", "grid", "net", "base", "off")
 
@@ -116,7 +117,17 @@ def clear(mem: dict[str, Any]) -> None:
         mem.pop(k, None)
 
 
-def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None) -> str:
+def release(mem: dict[str, Any], now: datetime) -> bool:
+    """End the one way at the departure it was set for (`mix_net_for`): the car stayed plugged in, the next departure is planned
+    afresh. True if the memory was cleared. A one way without its departure (an older store) stays as before."""
+    dep = _parse(mem.get("mix_net_for"))
+    if mem.get("mix_net") and dep is not None and reached(now, dep):
+        clear(mem)
+        return True
+    return False
+
+
+def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None, dep: datetime | None = None) -> str:
     """The state to switch to, from the wanted one and the memory `mem` (changed in place). Next trip is never held back. A
     window that runs (sun or grid) keeps its state until its end (`until` of when it began; a sun window never against the
     grid), and a change between sun, grid and
@@ -130,6 +141,8 @@ def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | No
         if cur != "net":
             mem["mix_since"] = now.isoformat()
         mem.update(mix_net=True, mix_state="net")
+        if dep is not None and not mem.get("mix_net_for"):
+            mem["mix_net_for"] = dep.isoformat()   # the departure this one way is for (`release`)
         mem.pop("mix_until", None)
         return "net"
     # a running window ends at its end - except a sun window when the plan wants the grid now: holding Eco against it would leave

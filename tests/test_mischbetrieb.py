@@ -191,6 +191,25 @@ class SettleTests(unittest.TestCase):
         mem = {"mix_state": "sun", "mix_net": False}   # kept without mix_since/mix_switched (an older store or lost)
         self.assertEqual(mb.settle(mem, "grid", at(12), at(13)), "grid")
 
+    def test_the_one_way_ends_at_its_departure(self):
+        # review 01.12.2026 (Opus 7, Fable B4): next trip latched for Friday 07:00; the car stays plugged in (no trip that day):
+        # the next day's sun must be used again, not next trip for good
+        mem: dict = {}
+        self.assertEqual(mb.settle(mem, "net", at(4, 5, day=16), None, dep=DEP), "net")
+        self.assertEqual(mem["mix_net_for"], DEP.isoformat())
+        mb.settle(mem, "net", at(5, 0, day=16), None, dep=DEP + timedelta(days=1))   # kept for the departure it was set for
+        self.assertEqual(mem["mix_net_for"], DEP.isoformat())
+        self.assertFalse(mb.release(mem, DEP - timedelta(minutes=1)))
+        self.assertTrue(mem["mix_net"])
+        self.assertTrue(mb.release(mem, DEP))
+        self.assertNotIn("mix_net", mem)
+        self.assertNotIn("mix_net_for", mem)
+
+    def test_an_older_latch_without_its_departure_stays(self):
+        mem = {"mix_net": True, "mix_state": "net"}
+        self.assertFalse(mb.release(mem, DEP + timedelta(days=1)))
+        self.assertTrue(mem["mix_net"])
+
     def test_off_clears_everything(self):
         mem = {"mix_net": True, "mix_state": "net", "mix_since": "x", "mix_until": "y", "mix_switched": "z", "trip_written": {"kwh": 1}}
         self.assertEqual(mb.settle(mem, "off", NOW, None), "off")

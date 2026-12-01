@@ -1744,6 +1744,7 @@ class Plugwhen:
             mb.clear(mine)
             state = "base" if trip_due else "off"
         else:
+            mb.release(mine, now)   # the one way ends at the departure it was set for (the car may stay plugged in)
             state, _why = mb.wanted_mode(
                 trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging), wb_mode=st.state,
                 mode_trip=caps.get("mode_trip"), now=now, flip=flip, kind=quarter_kind(plan, now), status=plan.get("status"),
@@ -1751,7 +1752,7 @@ class Plugwhen:
             until = mb.kind_until(plan, now)
             if state == "sun" and until is None:   # the sun bonus (G): one quarter hour at a time, decided again at its end
                 until = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + mb.QUARTER
-            state = mb.settle(mine, state, now, until)
+            state = mb.settle(mine, state, now, until, dep=by)
         v.mix = mb.view(mine, state, now, flip, plan, modes)
         if state == "off":
             return caps.get("mode_sun")

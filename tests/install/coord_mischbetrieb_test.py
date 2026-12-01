@@ -268,6 +268,18 @@ class MixedModeTests(unittest.TestCase):
         self.assertEqual(p.states[MODE], "NextTrip")
         self.assertEqual(v.mix["state"], "net")
 
+    def test_the_one_way_ends_at_the_departure(self):
+        # review 01.12.2026 (Opus 7, Fable B4): next trip since 04:05 for Friday 07:00; the car is not driven and stays plugged
+        # in, the next departure is Saturday 07:00 (within 24 hours). Friday's sun goes into Eco again.
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(9), at(4, 30, FRI))
+        self.assertTrue(p._direct["sub"]["mix_net"])
+        sat = DEP + timedelta(days=1)
+        v.departure = sat
+        v.charge_plan = {"status": "planned", "quarter_kinds": {at(10, 15, FRI) + i * Q: "sun" for i in range(8)}, "windows": []}
+        self.assertEqual(drive(p, v, at(7, 5, FRI), at(10, 30, FRI)), [("10:15", "Eco")])
+        self.assertEqual(v.mix["state"], "sun")
+
     def test_charging_in_eco_is_no_reason_for_next_trip(self):
         p, v = plugwhen(trip_states()), car(plan=spring())
         drive(p, v, at(10, 15), at(10, 30))
