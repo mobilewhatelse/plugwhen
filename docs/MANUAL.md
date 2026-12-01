@@ -556,6 +556,9 @@ link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the ca
 
 ## Pause and Charge now (0.11.0)
 
+**Where are the messages?** Every Plugwhen message (warnings, reminders, pause, "Charge done") is in the card *Latest messages* (the last 10) and in the Home Assistant *Logbook* (entry "Plugwhen · car"), even if you swiped it away on the phone.
+
+
 **Guests or a party: how do I pause Plugwhen?** Choose a time at *Pause* (settings of the dashboard, 1 to 24 hours). Plugwhen then
 switches nothing and gives back what it set itself; with evcc set up it also gives back its plan and loadpoint mode, and evcc charges by
 its own settings. The mode stays, the plan is only shown, reminders rest. At the end Plugwhen goes on as before by itself; *off* ends it

@@ -633,6 +633,9 @@ Entitäts-IDs, Adressen und Uhrzeiten sind entfernt. Danach zeigt eine Benachric
 
 ## Pause und Jetzt laden (0.11.0)
 
+**Wo stehen die Meldungen?** Jede Meldung von Plugwhen (Warnungen, Erinnerungen, Pause, „Ladung fertig“) steht in der Karte *Letzte Hinweise* (die letzten 10) und im Home-Assistant-*Protokoll* (Eintrag „Plugwhen · Auto“), auch wenn du sie am Handy weggewischt hast.
+
+
 **Gäste oder Party: wie pausiere ich Plugwhen?** Bei *Pause* (Einstellungen im Dashboard) eine Zeit wählen, 1 bis 24 Stunden. Plugwhen
 schaltet dann nichts und gibt zurück, was es selbst gesetzt hat; ist evcc eingerichtet, gibt es auch seinen Plan und Ladepunkt-Modus
 zurück, und evcc lädt nach seinen eigenen Einstellungen. Die Betriebsart bleibt, der Plan wird nur angezeigt, Erinnerungen ruhen. Am Ende

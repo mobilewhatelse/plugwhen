@@ -242,6 +242,10 @@ class PauseTests(Patched):
         texts = [m["text"] for m in p.recent_messages(v)]
         self.assertTrue(any("Pause bis" in x for x in texts), texts)
         self.assertTrue(any("Pause beendet" in x for x in texts), texts)
+        logbook = [d for dom, n, d in p.hass.services.calls if (dom, n) == ("logbook", "log")]   # also into the HA logbook ("Protokoll")
+        self.assertTrue(any("Pause bis" in d["message"] for d in logbook), logbook)
+        self.assertTrue(any("Pause beendet" in d["message"] for d in logbook), logbook)
+        self.assertTrue(all(d["name"].startswith("Plugwhen") and d["domain"] == "plugwhen" for d in logbook), logbook)
 
     def test_messages_only_with_warnings_on_and_a_service(self):
         p = plugwhen({MODE: "Eco"})

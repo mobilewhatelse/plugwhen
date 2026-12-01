@@ -3824,6 +3824,18 @@ class Plugwhen:
         kept = self._messages.setdefault(v.sub_id, [])
         kept.insert(0, {"t": dt_util.now().isoformat(timespec="minutes"), "text": message})
         del kept[MESSAGES_KEEP:]
+        coro = self._logbook_write(v, message)
+        try:   # and into the Home Assistant logbook ("Protokoll"): every message there too (field find 01.12.2026)
+            self.entry.async_create_background_task(self.hass, coro, f"{DOMAIN} logbook")
+        except Exception:  # noqa: BLE001 - never a reason to lose a message (no entry yet, a fake in a test)
+            coro.close()
+
+    async def _logbook_write(self, v: Vehicle, message: str) -> None:
+        try:
+            await self.hass.services.async_call("logbook", "log", {"name": f"Plugwhen · {v.name}", "message": message,
+                                                                    "domain": DOMAIN}, blocking=False)
+        except Exception as err:  # noqa: BLE001 - no logbook (not loaded) must not stop anything
+            _LOGGER.debug("Plugwhen: the logbook entry could not be written: %s", err)
 
     def recent_messages(self, v: Vehicle) -> list[dict[str, str]]:
         return list(self._messages.get(v.sub_id, []))
