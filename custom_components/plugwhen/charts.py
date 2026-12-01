@@ -9,6 +9,8 @@
 * `chart_plugs`: the last 14 days, when the car was plugged in (one strip per day, 0 to 24 h).
 * `chart_habit`: when the car is charged, per weekday: energy during the day, at night and in between.
 * `chart_horizon`: the next departures: where the energy comes from (sun in the same window, sun charged in advance, grid) and the latest start.
+* `chart_sun_plan` (0.11.0): the sun charging plan of the next days (sonnenplan.py): per day the sun planned, the sun not used and
+  the grid, the state of charge at the departure and a mark where much sun does not reach the car. A graphic, no table.
 
 The sensors hand the SVG over as an attribute; a markdown card shows it with `![](data:image/svg+xml;utf8,...)`, so no custom card
 is needed. The greys follow the option "Colour scheme of the graphics" (ui_bausteine: mid tones by default, as before).
@@ -53,6 +55,11 @@ T = {
         sw_title="Sonnenfenster: wann das Anstecken bei Sonne Sinn macht", sw_home="Auto zu Hause", sw_sun="Sonne verfügbar", sw_rec="empfohlen: Anstecken lohnt",
         sw_nosun="Ohne Solarprognose gibt es keine Sonnenfenster", sw_none="Keine Sonne in den Zeiten, in denen das Auto zu Hause ist",
         sw_best="Am sinnvollsten: {d} {a}–{b}, bis zu {k} kWh", sw_only="Sonne da, aber nichts zu laden: {d} {a}–{b}",
+        sp_title="Sonnenladeplan: Sonne und Netz je Tag", sp_planned="Sonne eingeplant", sp_unused="Sonne ungenutzt", sp_grid="Netz",
+        sp_soc="Abfahrt {p} %", sp_unknown="Prognose fehlt", sp_flag="viel Sonne, die das Auto nicht erreicht",
+        sp_away="Auto meist weg, wenn die Sonne scheint", sp_not_plugged="Auto zu Hause, aber dann meist nicht angesteckt",
+        sp_no_habit="noch keine Ansteckzeiten gelernt (14 Tage nötig)",
+        sp_basis_none="Sonne zählt erst, wenn 14 Tage Ansteckzeiten gelernt sind: bis dahin wird ohne Sonne geplant",
     ),
     "en": dict(
         cover="Days on which the range would have been enough", only_reserve="fixed reserve only ({km} km)", with_learning="reserve plus learned",
@@ -76,6 +83,11 @@ T = {
         sw_title="Sun windows: when plugging in with the sun makes sense", sw_home="car at home", sw_sun="sun available", sw_rec="recommended: worth plugging in",
         sw_nosun="Without a solar forecast there are no sun windows", sw_none="No sun at the times the car is at home",
         sw_best="Best: {d} {a}-{b}, up to {k} kWh", sw_only="Sun, but nothing to charge: {d} {a}-{b}",
+        sp_title="Sun charging plan: sun and grid per day", sp_planned="sun planned", sp_unused="sun not used", sp_grid="grid",
+        sp_soc="departure {p} %", sp_unknown="no forecast", sp_flag="much sun that does not reach the car",
+        sp_away="car mostly away while the sun shines", sp_not_plugged="car at home, but usually not plugged in then",
+        sp_no_habit="no plug-in times learned yet (14 days needed)",
+        sp_basis_none="The sun counts once 14 days of plug-in times are learned: until then the plan does without it",
     ),
 }
 
@@ -561,3 +573,64 @@ def chart_sun_windows(horizon: dict[str, Any] | None, now: datetime, lang: str |
             a, b = _as_dt(w0["from"]), _as_dt(w0["to"])
             body.append(_text(L - 30, H - 8, t["sw_only"].format(d=t["wd"][a.weekday()], a=f"{a:%H:%M}", b=f"{b:%H:%M}"), size=11))
     return _svg(W, H, "".join(body))
+
+
+def chart_sun_plan(plan: dict[str, Any] | None, lang: str | None = None) -> tuple[str | None, str]:
+    """The sun charging plan (sonnenplan.sun_plan) as one stacked bar per day: sun planned (yellow), sun not used (pale yellow),
+    grid (blue); below the day the state of charge at the departure; an orange "!" above a day with much sun that does not reach
+    the car, its reason in a line below the chart. (None, "") without a forecast: then the dashboard shows nothing."""
+    t = _t(lang)
+    if not plan or plan.get("status") != "ok" or not plan.get("days"):
+        return None, ""
+    days = plan["days"]
+    flagged = [d for d in days if d.get("flag")]
+    reasons = list(dict.fromkeys(str(d.get("reason")) for d in flagged))
+    none_basis = plan.get("sun_basis") == "none"
+    W, L, R, top, ph = 640, 40, 16, 44, 150
+    H = top + ph + 62 + 16 * len(reasons) + (16 if none_basis else 0)
+    vals = [float(d.get("sun_kwh") or 0) + float(d.get("grid_kwh") or 0) for d in days]
+    vmax = float(int(max(4.0, max(vals))) + 1)
+    step = max(1, int(vmax) // 4)
+    body = [_text(10, 20, t["sp_title"], weight="700", size=13)]
+    for k in range(0, int(vmax) + 1, step):
+        y = top + ph - ph * k / vmax
+        body.append(f"<line x1='{L}' y1='{y:.1f}' x2='{W - R}' y2='{y:.1f}' stroke='{_fl()}' stroke-opacity='0.2'/>")
+        body.append(_text(L - 6, y + 4, f"{k}", "end", size=10))
+    bw = (W - L - R) / len(days)
+    alt = []
+    for i, d in enumerate(days):
+        x, base = L + i * bw, top + ph
+        day = date.fromisoformat(d["date"])
+        for key, colour, opacity in (("planned_kwh", SUN, "1"), ("unused_kwh", SUN, "0.35"), ("grid_kwh", BLUE, "1")):
+            h = ph * float(d.get(key) or 0) / vmax
+            if h > 0.5:
+                base -= h
+                body.append(f"<rect x='{x + 12:.1f}' y='{base:.1f}' width='{bw - 24:.1f}' height='{h:.1f}' fill='{colour}' fill-opacity='{opacity}'/>")
+        if not d.get("sun_known"):
+            body.append(_text(x + bw / 2, base - 5, t["sp_unknown"], "middle", size=10))
+        if d.get("flag"):
+            cy = base - 14
+            body.append(f"<circle cx='{x + bw / 2:.1f}' cy='{cy:.1f}' r='8' fill='{ORANGE}'/>"
+                        + _text(x + bw / 2, cy + 4, "!", "middle", fill="#ffffff", weight="700", size=12))
+        body.append(_text(x + bw / 2, top + ph + 16, f"{t['wd'][day.weekday()]} {day:%d.%m.}", "middle"))
+        if d.get("soc_departure_pct") is not None:
+            body.append(_text(x + bw / 2, top + ph + 30, t["sp_soc"].format(p=f"{float(d['soc_departure_pct']):.0f}"), "middle", size=10))
+        parts = [f"{t['wd'][day.weekday()]} {day:%d.%m.}"]
+        if d.get("sun_known"):
+            parts.append(f"{t['sun']} {float(d.get('sun_kwh') or 0):.0f} kWh, {t['sp_planned']} {float(d.get('planned_kwh') or 0):.0f} kWh")
+        if d.get("grid_kwh") is not None:
+            parts.append(f"{t['sp_grid']} {float(d['grid_kwh']):.0f} kWh")
+        if d.get("flag"):
+            parts.append(t["sp_" + str(d.get("reason"))])
+        alt.append(", ".join(parts))
+    ly = top + ph + 50
+    for j, (key, colour, opacity) in enumerate((("sp_planned", SUN, "1"), ("sp_unused", SUN, "0.35"), ("sp_grid", BLUE, "1"))):
+        xx = L + j * 190
+        body.append(f"<rect x='{xx}' y='{ly - 9}' width='10' height='10' fill='{colour}' fill-opacity='{opacity}'/>" + _text(xx + 15, ly, t[key], size=11))
+    y = ly + 16
+    for r in reasons:
+        body.append(f"<circle cx='{L + 5}' cy='{y - 4}' r='5' fill='{ORANGE}'/>" + _text(L + 15, y, f"{t['sp_flag']}: {t['sp_' + r]}", size=11))
+        y += 16
+    if none_basis:
+        body.append(_text(L, y, t["sp_basis_none"], size=11))
+    return _svg(W, H, "".join(body)), "; ".join(alt)
