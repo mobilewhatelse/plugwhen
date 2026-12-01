@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from . import PlugwhenEntry
 from . import ui_bausteine as ui
-from .charts import (chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
+from .charts import (chart_costs, chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_plan, chart_sun_windows)
 from .evcc_plan import evcc_plan
 from .heute import chart_checks, chart_next, chart_sun_share, today_view
@@ -496,7 +496,8 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
     the latest sun windows (forecast against measured surplus) and how many days the local log covers. From the local log only;
     nothing of it is sent."""
 
-    _unrecorded_attributes = frozenset({"last", "week", "month", "windows", "chart", "chart_alt"})
+    _unrecorded_attributes = frozenset({"last", "week", "month", "windows", "chart", "chart_alt", "costs", "cost_chart",
+                                        "cost_chart_alt"})
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_suggested_display_precision = 0
     _attr_icon = "mdi:solar-power-variant"
@@ -519,7 +520,11 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
     @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._data()
-        out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days")}
+        out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days", "costs")}
+        try:   # L10: the costs in € as bars per week (only with an energy price)
+            out["cost_chart"], out["cost_chart_alt"] = chart_costs(d.get("costs"), self.hass.config.language)
+        except Exception:  # noqa: BLE001 - a display must never break the sensor
+            pass
         try:   # the same numbers as bars (0.10.2, only shown)
             out["chart"], out["chart_alt"] = chart_sun_share(d, self.hass.config.language)
         except Exception:  # noqa: BLE001 - a display must never break the sensor

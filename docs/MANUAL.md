@@ -124,6 +124,13 @@ between the windows while something is to be charged. Not where the forecast now
 yourself, not at a wallbox two cars use. The switch *Charging current to plan* is not needed for it; the current goes back afterwards.
 With evcc Plugwhen only gives a hint in *Plan for evcc* (set the loadpoint to Min+PV, or back to PV); it never changes the loadpoint.
 
+**Costs in € (from 0.11.0).** In the connections (*Configure*) you can enter *Energy price per kWh* and *Feed-in tariff per kWh*.
+With an energy price the section *Charge plan and wallbox* shows under *Sun share of charging* the costs of the last 8 weeks as bars (grid blue, sun yellow) and the
+latest charge below; the sensor *Sun share charging* has them as the attribute `costs` (per charge and per week). The rule is the
+same for every mode, from the local charge log: grid kWh times the energy price plus sun kWh times the feed-in tariff (the sun the car
+took was not sold). A charge without a sun measurement counts as grid in full. Empty energy price: no costs; empty feed-in tariff:
+the sun costs nothing. evcc's own session costs are not read.
+
 **Charging current to the planned power (from 0.11.0).** With the switch *Charging current to plan* (per car, default off)
 Plugwhen sets the wallbox's current to the power it planned for the quarter hour, in the mode *Direct* and only while it lets the
 wallbox charge from the grid itself: with *Mode change* in the grid quarter hours, with *Start/stop only* between start and stop, at a

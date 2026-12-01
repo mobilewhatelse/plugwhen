@@ -164,7 +164,9 @@
           "route_waze": "Kilometres of calendar trips via Waze",
           "direct_early": "Offer “direct” before the learn mode is through",
           "waze_hint": "Waze for calendar trips",
-          "chart_scheme": "Colour scheme of the graphics"
+          "chart_scheme": "Colour scheme of the graphics",
+          "energy_price": "Energy price per kWh",
+          "feed_in_tariff": "Feed-in tariff per kWh"
         },
         "data_description": {
           "waechter_entry": "Choose the quarter-hour peak guard and Plugwhen finds its load forecast by itself (and keeps the charging under its peak target). Suggested automatically if exactly one is installed.",
@@ -185,7 +187,9 @@
           "route_waze": "For events without kilometres Plugwhen works out the route with the integration Waze Travel Time. For this the destination goes to OpenStreetMap, home and destination go to Waze. Kilometres in the event always come first.",
           "direct_early": "For trying it out: “direct” can be chosen although “ready to switch” is not green yet.",
           "waze_hint": "Kilometres of calendar trips via Waze: add the integration “Waze Travel Time” once (no account), then the switch appears here.",
-          "chart_scheme": "The graphics of the dashboard are images and cannot follow the theme. Mid tones = readable on light and dark (as before). Dark = light text for a dark theme. Light = dark text for a light theme. The sensors draw it at once; the dashboard does not need to be created again."
+          "chart_scheme": "The graphics of the dashboard are images and cannot follow the theme. Mid tones = readable on light and dark (as before). Dark = light text for a dark theme. Light = dark text for a light theme. The sensors draw it at once; the dashboard does not need to be created again.",
+          "energy_price": "For the costs per charge and week, in your currency per kWh from the grid. Empty: no costs shown.",
+          "feed_in_tariff": "What you get for energy fed in: sun in the car counts at this amount, because it was not sold. Empty: the sun costs nothing."
         }
       }
     }

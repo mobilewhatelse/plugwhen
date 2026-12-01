@@ -133,6 +133,13 @@ wenn du den Modus der Wallbox selbst hältst, nicht an einer Wallbox für zwei A
 dafür nicht; der Strom geht danach zurück. Bei evcc gibt Plugwhen nur einen Hinweis in *Plan für evcc* (Ladepunkt auf Min+PV stellen
 oder zurück auf PV); den Ladepunkt ändert es nie.
 
+**Kosten in € (ab 0.11.0).** In den Verbindungen (*Konfigurieren*) kannst du *Strompreis je kWh* und *Einspeisevergütung je kWh*
+eintragen. Mit einem Strompreis zeigt der Abschnitt *Ladeplan und Wallbox* unter *Sonnenanteil beim Laden* die Kosten der letzten 8 Wochen als Balken (Netz blau,
+Sonne gelb) und darunter die letzte Ladung; der Sensor *Sonnenanteil Laden* hat sie als Attribut `costs` (je Ladung und je Woche). Die
+Rechnung ist für alle Betriebsarten gleich, aus dem lokalen Ladeprotokoll: Netz-kWh mal Strompreis plus Sonnen-kWh mal
+Einspeisevergütung (die Sonne im Auto wurde nicht verkauft). Eine Ladung ohne Sonnenmessung zählt ganz als Netz. Strompreis leer:
+keine Kosten; Einspeisevergütung leer: Sonne kostet nichts. evccs eigene Sitzungskosten liest Plugwhen nicht.
+
 **Ladestrom zur geplanten Leistung (ab 0.11.0).** Mit dem Schalter *Ladestrom zur Planung* (je Auto, standardmäßig aus) stellt
 Plugwhen den Strom der Wallbox auf die Leistung, die es für die Viertelstunde geplant hat, in der Betriebsart *Direkt* und nur,
 solange es die Wallbox selbst aus dem Netz laden lässt: bei *Moduswechsel* in den Netz-Viertelstunden, bei *nur Start/Stopp* zwischen

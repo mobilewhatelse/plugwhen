@@ -9,6 +9,7 @@
 * `chart_plugs`: the last 14 days, when the car was plugged in (one strip per day, 0 to 24 h).
 * `chart_habit`: when the car is charged, per weekday: energy during the day, at night and in between.
 * `chart_horizon`: the next departures: where the energy comes from (sun in the same window, sun charged in advance, grid) and the latest start.
+* `chart_costs` (0.11.0, L10): the costs in € per week (kosten.py) as stacked bars, grid and sun; the latest charge below.
 * `chart_sun_plan` (0.11.0): the sun charging plan of the next days (sonnenplan.py): per day the sun planned, the sun not used and
   the grid, the state of charge at the departure and a mark where much sun does not reach the car. A graphic, no table.
 
@@ -62,6 +63,9 @@ T = {
         sp_no_sun_mode="Wallbox nur mit Start/Stopp, ohne Sonnenmodus: Plugwhen plant hier nur Netz",
         sp_evcc="evcc lädt nach seinem eigenen Plan; die Balken zeigen Plugwhens Erwartung",
         sp_basis_none="Sonne zählt erst, wenn 14 Tage Ansteckzeiten gelernt sind: bis dahin wird ohne Sonne geplant",
+        k_title="Kosten je Woche: Netz und Sonne (entgangene Einspeisung)", k_grid="Netz", k_sun="Sonne",
+        k_none="Noch keine Ladung mit Kosten in den letzten Wochen", k_last="Letzte Ladung: {e} für {k} kWh",
+        k_est="ohne Sonnenmessung: alles als Netz gezählt", k_alt="Kosten je Woche",
     ),
     "en": dict(
         cover="Days on which the range would have been enough", only_reserve="fixed reserve only ({km} km)", with_learning="reserve plus learned",
@@ -92,6 +96,9 @@ T = {
         sp_no_sun_mode="wallbox with start/stop only, no sun mode: Plugwhen plans grid only here",
         sp_evcc="evcc charges by its own plan; the bars show what Plugwhen expects",
         sp_basis_none="The sun counts once 14 days of plug-in times are learned: until then the plan does without it",
+        k_title="Costs per week: grid and sun (feed-in given up)", k_grid="grid", k_sun="sun",
+        k_none="No charge with costs in the last weeks yet", k_last="Last charge: {e} for {k} kWh",
+        k_est="no sun measurement: all counted as grid", k_alt="Costs per week",
     ),
 }
 
@@ -642,3 +649,53 @@ def chart_sun_plan(plan: dict[str, Any] | None, lang: str | None = None) -> tupl
     if evcc:
         body.append(_text(L, y, t["sp_evcc"], size=11))
     return _svg(W, H, "".join(body)), "; ".join(alt)
+
+
+def _eur(x: float, lang: str | None) -> str:
+    """2,52 € in German, €2.52 in English."""
+    if (lang or "").lower().startswith("de"):
+        return f"{x:.2f}".replace(".", ",") + " €"
+    return f"€{x:.2f}"
+
+
+def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[str | None, str]:
+    """(SVG, alt text): the costs of the last weeks as bars (kosten.costs), grid blue and sun yellow stacked, the sum above each bar,
+    the latest charge below. (None, "") without a price: no chart."""
+    if not costs:
+        return None, ""
+    t = _t(lang)
+    weeks = costs.get("weeks") or []
+    if not any(w.get("charges") for w in weeks):
+        return _msg(t["k_none"]), t["k_none"]
+    W, H, top, ph, left = 640, 250, 40, 140, 40
+    vmax = max(1.0, max(float(w.get("eur") or 0.0) for w in weeks))
+    step = (W - left - 10) / max(1, len(weeks))
+    bw = step - 14
+    body = [_text(10, 20, t["k_title"], weight="700", size=13),
+            f"<line x1='{left}' y1='{top + ph}' x2='{W - 10}' y2='{top + ph}' stroke='{_fl()}' stroke-opacity='0.4'/>"]
+    for i, w in enumerate(weeks):
+        x = left + i * step + 7
+        g, s_ = float(w.get("grid_eur") or 0.0), float(w.get("sun_eur") or 0.0)
+        hg, hs = ph * g / vmax, ph * s_ / vmax
+        if g > 0.004:
+            body.append(f"<rect x='{x:.1f}' y='{top + ph - hg:.1f}' width='{bw:.1f}' height='{hg:.1f}' fill='{BLUE}'/>")
+        if s_ > 0.004:
+            body.append(f"<rect x='{x:.1f}' y='{top + ph - hg - hs:.1f}' width='{bw:.1f}' height='{hs:.1f}' fill='{SUN}'/>")
+        if w.get("charges"):
+            body.append(_text(x + bw / 2, top + ph - hg - hs - 5, _eur(float(w.get("eur") or 0.0), lang), "middle", size=10))
+        try:
+            d = date.fromisoformat(str(w.get("monday")))
+            body.append(_text(x + bw / 2, top + ph + 15, d.strftime("%d.%m."), "middle", size=10))
+        except ValueError:
+            pass
+    ly = H - 34
+    body.append(f"<rect x='{left}' y='{ly - 9}' width='10' height='10' fill='{BLUE}'/>" + _text(left + 15, ly, t["k_grid"], size=11))
+    body.append(f"<rect x='{left + 120}' y='{ly - 9}' width='10' height='10' fill='{SUN}'/>" + _text(left + 135, ly, t["k_sun"], size=11))
+    last = costs.get("last")
+    if last:
+        line = t["k_last"].format(e=_eur(float(last.get("eur") or 0.0), lang), k=last.get("kwh"))
+        if not last.get("measured"):
+            line += " (" + t["k_est"] + ")"
+        body.append(_text(left, H - 10, line, size=11))
+    alt = t["k_alt"] + ": " + ", ".join(f"{w.get('monday')} {_eur(float(w.get('eur') or 0.0), lang)}" for w in weeks if w.get("charges"))
+    return _svg(W, H, "".join(body)), alt

@@ -715,6 +715,8 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             {"type": "tile", "entity": ids["need_charge"], "name": t["charge"]},
             *([sub(t["ss_title"], "mdi:solar-power-variant"),
                {"type": "markdown", "show_empty": False, "content": _chart(ids["sun_share"], "chart", "chart_alt")},
+               # L10: the costs in € per week (only with an energy price in the connections)
+               {"type": "markdown", "show_empty": False, "content": _chart(ids["sun_share"], "cost_chart", "cost_chart_alt")},
                {"type": "markdown", "content": ss_md, "show_empty": True}] if ss_md else []),
         ]},
         {"type": "grid", "cards": [

@@ -164,7 +164,9 @@
           "route_waze": "Kilometer von Kalender-Fahrten über Waze",
           "direct_early": "„Direkt“ vorzeitig freigeben",
           "waze_hint": "Waze für Kalender-Fahrten",
-          "chart_scheme": "Farbschema der Grafiken"
+          "chart_scheme": "Farbschema der Grafiken",
+          "energy_price": "Strompreis je kWh",
+          "feed_in_tariff": "Einspeisevergütung je kWh"
         },
         "data_description": {
           "waechter_entry": "Wähle den Viertelstunden-Wächter, dann findet Plugwhen seine Last-Prognose selbst (und hält das Laden unter seiner Spitzengrenze). Wird automatisch vorgeschlagen, wenn genau einer installiert ist.",
@@ -185,7 +187,9 @@
           "route_waze": "Für Termine ohne Kilometer rechnet Plugwhen die Strecke über die Integration Waze Travel Time aus. Dafür geht das Ziel an OpenStreetMap, Zuhause und Ziel gehen an Waze. Kilometer im Termin gelten immer zuerst.",
           "direct_early": "Zum Ausprobieren: „Direkt“ ist wählbar, obwohl „Bereit zum Schalten“ noch nicht grün ist.",
           "waze_hint": "Kilometer von Kalender-Fahrten über Waze: dafür einmal die Integration „Waze Travel Time“ hinzufügen (ohne Konto), dann erscheint hier der Schalter.",
-          "chart_scheme": "Die Grafiken des Dashboards sind Bilder und folgen dem Thema nicht. Mittel = auf hell und dunkel lesbar (wie bisher). Dunkel = helle Schrift für ein dunkles Thema. Hell = dunkle Schrift für ein helles Thema. Die Sensoren zeichnen sofort neu; das Dashboard muss nicht neu erstellt werden."
+          "chart_scheme": "Die Grafiken des Dashboards sind Bilder und folgen dem Thema nicht. Mittel = auf hell und dunkel lesbar (wie bisher). Dunkel = helle Schrift für ein dunkles Thema. Hell = dunkle Schrift für ein helles Thema. Die Sensoren zeichnen sofort neu; das Dashboard muss nicht neu erstellt werden.",
+          "energy_price": "Für die Kosten je Ladung und Woche, in deiner Währung je kWh aus dem Netz. Leer: keine Kostenanzeige.",
+          "feed_in_tariff": "Was du für eingespeisten Strom bekommst: Sonne im Auto zählt mit diesem Betrag, weil sie nicht verkauft wurde. Leer: Sonne kostet nichts."
         }
       }
     }

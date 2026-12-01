@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DEFAULT_CHARGE_MAX, DEFAULT_CHARGE_MIN, DEFAULT_MODE, LEARNING_MODES, DEFAULT_CONSUMPTION_100, DEFAULT_NOTIFY_HOUR, DEFAULT_RESERVE_KM, DEFAULT_SOC_MAX_AGE_H, DOMAIN,
-    HISTORY_DAYS, HISTORY_INTERVAL, O_AVAIL, O_GRID_ENERGY, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW, O_PRICE_THRESHOLD,
+    HISTORY_DAYS, HISTORY_INTERVAL, O_AVAIL, O_GRID_ENERGY, O_LOAD, O_PRICE_HIGH, O_PRICE_LOW, O_PRICE_THRESHOLD, O_ENERGY_PRICE, O_FEED_IN,
     O_DIRECT_EARLY, O_EVCC_PASSWORD, O_EVCC_URL, O_ROUTE_WAZE, V_CALENDAR, V_EVCC_VEHICLE, V_STOCK, O_SOLAR, O_SOLAR_DEDUCT, DEFAULT_SOLAR_DEDUCT, SOLAR_REFRESH, O_WAECHTER, POTENTIAL_DAYS, POTENTIAL_FIXED_KW, POTENTIAL_INTERVAL, POTENTIAL_QUARTER_ADD_KW, SUBENTRY_VEHICLE, UPDATE_INTERVAL, V_CAPACITY, V_CHARGE_MAX,
     V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED, V_PRESENCE,
     V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_WALLBOX_SWITCH, V_WALLBOX_CURRENT, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
@@ -28,7 +28,7 @@ from .const import (
 )
 from dataclasses import replace
 
-from . import applied, direct_stats, fehlerbericht as fb, flotte
+from . import applied, direct_stats, fehlerbericht as fb, flotte, kosten
 from . import ladeprotokoll as lp
 from . import rueckmeldung as rm
 
@@ -885,6 +885,8 @@ class Plugwhen:
         out["windows"] = [{k: r.get(k) for k in ("d", "f", "t", "plan", "ist", "ratio", "pv", "house_kw", "cov")}
                           for r in self.protokoll.windows.rows[-5:]][::-1]
         out["log_days"] = self.protokoll.days_count(v.sub_id)
+        o = self.entry.options   # L10: costs in € per charge and week, the same rule for every mode (kosten.py)
+        out["costs"] = kosten.costs(charges.rows, dt_util.now(), o.get(O_ENERGY_PRICE), o.get(O_FEED_IN))
         return out
 
     def wallbox_start(self, v: Vehicle) -> dict[str, Any] | None:
