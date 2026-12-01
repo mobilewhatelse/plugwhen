@@ -526,6 +526,10 @@ class Plugwhen:
         """A line in the log and, with `tell` (the pause was entered here), the same text through the notify services of the cars
         whose warnings are on (each service once; without services only the log)."""
         _LOGGER.info("Plugwhen: %s", text)
+        for v in self.vehicles.values():   # every message belongs in "Latest messages", with or without a phone (field find 01.12.2026)
+            self._remember_message(v, text)
+        if self.vehicles:
+            self._store.async_delay_save(self._store_data, 10)
         if not tell:
             return
         services: list[str] = []

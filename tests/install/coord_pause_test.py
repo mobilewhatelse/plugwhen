@@ -229,6 +229,20 @@ class PauseTests(Patched):
         self.assertIn("Pause beendet", phone(p)[-1]["message"])
         self.assertFalse(p.pause.active(T0))
 
+    def test_every_pause_message_is_in_the_log_of_latest_messages(self):
+        # field find 01.12.2026: all messages belong in "Latest messages" - the pause start and end too, with or without a phone
+        # service or warnings, also when the pause is taken over from the guard (then without a message on the phone)
+        p = plugwhen({MODE: "Eco"})
+        v = car(p)
+        v.notice_enabled = False
+        run(p.async_set_pause("1h"))
+        drain(p)
+        run(p.async_set_pause("off"))
+        drain(p)
+        texts = [m["text"] for m in p.recent_messages(v)]
+        self.assertTrue(any("Pause bis" in x for x in texts), texts)
+        self.assertTrue(any("Pause beendet" in x for x in texts), texts)
+
     def test_messages_only_with_warnings_on_and_a_service(self):
         p = plugwhen({MODE: "Eco"})
         v = car(p)
