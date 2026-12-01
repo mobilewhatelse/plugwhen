@@ -153,9 +153,11 @@ end the mode or stop first, then the current back. The guard keeps the last word
 the maximum already (the guard holds it), never raises what someone else lowered, and after a change from outside keeps its hands
 off until the window ends. It gives back only its own value (at the end, with a pause, *Learn*, *Off*, *Via evcc*, unplugging and
 *Charge now*, which first gives the full current back). If the current is still lower then because the guard throttles, Plugwhen
-waits (up to 6 hours): the guard gives back to Plugwhen's value, which it took as its original, and then Plugwhen restores its own
-original. If someone raises the current meanwhile, their value stays. A current clearly below the maximum that is not Plugwhen's
-running value makes the latest start and the safety check count with its power instead of the full charging power. *Ready to
+waits (up to 6 hours): the guard gives back to Plugwhen's value, which it took as its original, and once that value stood for one
+run (5 minutes) Plugwhen restores its own original. If someone raises the current meanwhile, their value stays. A current clearly
+below the maximum that is not Plugwhen's value makes the latest start and the safety check count with its power instead of the full
+charging power: set by hand or in the wallbox's app at once, held by the guard only after an hour (a short throttle is in the start
+lead). *Ready to
 switch?* shows what Plugwhen found and whether it sets it; with several current settings and no linked guard it sets none. The
 attribute `current` of the charge plan shows the entity, the value written, the original and the window's end. Not yet checked at a
 real wallbox: whether the phases switch automatically at low currents (the power is then lower than planned; the next run plans the
@@ -463,7 +465,8 @@ what it can do (the card *Ready to switch?* shows it):
   the solar mode in between (safety net). It is computed for the energy of the next departure, not the whole wish of charging for
   several days, and with the start lead when the guard will throttle (as for next trip). Once that energy is in (the need, else the
   wallbox counter) the safety net ends and the plan's windows count again. Without a state of charge (unknown or stale) there is no
-  safety net, as in 0.10.2. Unlike next trip this safety net needs Home Assistant
+  safety net, as in 0.10.2. A gap of the state of charge under 10 minutes changes nothing, and a safety net that runs already goes
+  on without it until the wallbox counter shows its energy. Unlike next trip this safety net needs Home Assistant
   running: without a departure mode in the wallbox nothing keeps going on its own. Only at a wallbox one car uses; two cars at one
   wallbox switch by the quarter hour as before.
 

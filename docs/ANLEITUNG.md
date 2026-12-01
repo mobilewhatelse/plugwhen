@@ -164,9 +164,10 @@ Plugwhen beginnt nicht, wenn der Strom schon unter dem Maximum liegt (der Wächt
 und lässt nach einer Änderung von außen bis zum Fensterende die Finger davon. Zurückgegeben wird nur der eigene Wert (am Ende, bei
 Pause, *Lernen*, *Aus*, *Über evcc*, Abstecken und *Jetzt laden*, das zuerst den vollen Strom zurückgibt). Steht der Strom dann noch
 tiefer, weil der Wächter gerade drosselt, wartet Plugwhen (bis zu 6 Stunden): Der Wächter gibt auf Plugwhens Wert zurück, den er sich
-als Original gemerkt hat, und danach stellt Plugwhen sein eigenes Original wieder her. Hebt jemand den Strom in der Zeit an, bleibt
-dessen Wert. Steht ein Strom deutlich unter dem Maximum, der nicht Plugwhens laufender Wert ist, rechnen spätester Start und
-Sicherheitsprüfung mit der Leistung dieses Stroms statt mit der vollen Ladeleistung. „Bereit zum Schalten?“ zeigt, was Plugwhen gefunden hat und ob
+als Original gemerkt hat, und steht dieser Wert einen Lauf lang (5 Minuten), stellt Plugwhen sein eigenes Original wieder her. Hebt
+jemand den Strom in der Zeit an, bleibt dessen Wert. Steht ein Strom deutlich unter dem Maximum, der nicht Plugwhens Wert ist, rechnen
+spätester Start und Sicherheitsprüfung mit der Leistung dieses Stroms statt mit der vollen Ladeleistung: von Hand oder in der App der
+Wallbox gesetzt sofort, vom Wächter gehalten erst nach einer Stunde (eine kurze Drosselung steckt im Startvorhalt). „Bereit zum Schalten?“ zeigt, was Plugwhen gefunden hat und ob
 es ihn stellt; findet es mehrere Strom-Einstellungen und ist kein Wächter gekoppelt, stellt es keine. Das Attribut `current` am
 Ladeplan zeigt Entität, geschriebenen Wert, Original und Fensterende. An einer echten Wallbox noch nicht geprüft: ob sie bei kleinen
 Strömen von selbst auf eine Phase umschaltet (dann ist die Leistung kleiner als geplant; der nächste Lauf plant den Rest neu) und wie
@@ -292,7 +293,8 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   dazwischen nicht zurück in den Sonnenmodus (Sicherheitsnetz). Gerechnet wird mit der Energie für die nächste Abfahrt, nicht mit dem
   ganzen Wunsch beim Laden für mehrere Tage, und mit dem Startvorhalt, wenn der Wächter drosseln wird (wie beim Abfahrtsmodus). Ist
   diese Energie geladen (Bedarf, sonst Zähler der Wallbox), endet das Sicherheitsnetz, und es gelten wieder die Fenster des Plans. Ohne
-  Ladestand (unbekannt oder veraltet) gibt es kein Sicherheitsnetz, wie in 0.10.2. Anders als beim Abfahrtsmodus braucht
+  Ladestand (unbekannt oder veraltet) gibt es kein Sicherheitsnetz, wie in 0.10.2. Eine Lücke im Ladestand unter 10 Minuten ändert
+  nichts, und ein schon laufendes Sicherheitsnetz läuft ohne Ladestand weiter, bis der Zähler der Wallbox seine Energie zeigt. Anders als beim Abfahrtsmodus braucht
   dieses Sicherheitsnetz ein laufendes Home Assistant: Ohne Abfahrtsmodus in der Wallbox läuft nichts von selbst weiter. Nur an einer
   Wallbox, die ein Auto nutzt; zwei Autos an einer Wallbox schalten wie bisher je Viertelstunde.
 

@@ -154,7 +154,31 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(rec["pending"], END.isoformat())
         self.assertEqual(self.step(rec, active=False, current=8, now=END + timedelta(minutes=10)), (None, "restore_pending"))
         self.assertEqual(rec["pending"], END.isoformat())                 # the time it began, not moved
-        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=15)), ("restore", 16))
+        # review 2 (01.12.2026), C: the guard steps up and lands on Plugwhen's value by chance - one run stable first
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=15)), (None, "restore_pending"))
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=20)), ("restore", 16))
+
+    def test_a_pending_give_back_waits_one_stable_run(self):
+        # review 2 (01.12.2026), C: 7 A, the guard steps up to 10 A (Plugwhen's value) with room for 3 A only. Before, Plugwhen
+        # wrote 16 A at once (about 4.1 kW more without a check of the room); now only once 10 A stood for one run
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "pending": END.isoformat()}
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=5)), (None, "restore_pending"))
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=8)), (None, "restore_pending"))
+        self.assertEqual(self.step(dict(rec), active=False, current=13, now=END + timedelta(minutes=10)), ("drop", None))   # the guard went on
+        self.assertEqual(self.step(rec, active=False, current=9, now=END + timedelta(minutes=10)), (None, "restore_pending"))   # down again
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=15)), (None, "restore_pending"))   # anew
+        self.assertEqual(self.step(rec, active=False, current=10, now=END + timedelta(minutes=20)), ("restore", 16))
+        # without a pending give-back (the window's end with Plugwhen's own value) at once, as before
+        self.assertEqual(self.step({"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}, active=False, current=10), ("restore", 16))
+
+    def test_a_new_window_while_the_give_back_waits_keeps_its_end(self):
+        # review 2 (01.12.2026), E (guard review fund 2): window 2 starts while the guard still holds below Plugwhen's value. Before,
+        # "foreign" came back before the window's end was kept: the attribute showed the old end and the guard gave back to 16 A
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "foreign": True, "pending": END.isoformat(),
+               "until": END.isoformat()}
+        later, end2 = END + timedelta(hours=1), END + timedelta(hours=2)
+        self.assertEqual(self.step(rec, a=6, current=7, now=later, window_until=end2), (None, "foreign"))
+        self.assertEqual(rec["until"], end2.isoformat())
 
     def test_a_pending_give_back_ends(self):
         rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True, "pending": END.isoformat()}

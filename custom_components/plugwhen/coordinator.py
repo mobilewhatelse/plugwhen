@@ -1991,8 +1991,9 @@ class Plugwhen:
 
     def _charge_kw(self, v: Vehicle, caps: dict[str, Any] | None, now: datetime) -> float:
         """The power the latest start and the safety check count with (review 01.12.2026, fund 1): the car's power, less when the
-        current on the wallbox is clearly below its maximum and not Plugwhen's own value of a running window (left lower by the
-        guard, by hand, or a give-back that still waits). Only in the mode direct; anything unknown: the car's power."""
+        current on the wallbox is clearly below its maximum and not Plugwhen's own value (left lower by hand, or by the guard for
+        longer than `LOW_HOLD`; a give-back that still waits counts full, review 2, A). Only in the mode direct; anything unknown:
+        the car's power."""
         full = float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))
         if v.mode != "direct":
             return full
@@ -2002,12 +2003,25 @@ class Plugwhen:
             if not eid or caps.get("current_ambiguous") or caps.get("current_max") is None:
                 return full
             rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
-            if isinstance(rec, dict) and rec.get("set") is not None and not rec.get("pending"):
-                return full   # Plugwhen's own value: given back before next trip and at the window's end
+            if isinstance(rec, dict) and rec.get("set") is not None:
+                return full   # Plugwhen's own value: given back before next trip, at the window's end or once the guard lets go
             st = self.hass.states.get(eid)
             if st is None or st.state in _BAD:
                 return full
-            return la.capped_kw(full, st.state, caps["current_max"], self._amps_phases(v, caps, now))
+            kw = la.capped_kw(full, st.state, caps["current_max"], self._amps_phases(v, caps, now))
+            mine = self._direct.get(v.sub_id) or {}
+            if kw >= full:
+                mine.pop("amps_low", None)
+                return kw
+            if caps.get("current_source") != "guard":
+                return kw   # set by hand or by the wallbox's app: it stays
+            # review 2 (01.12.2026), A: the guard's throttle is mostly short (the start lead counts it), only a low value that
+            # stood LOW_HOLD counts (else the latest start would be reached at once and the one way held until the departure)
+            since = dt_util.parse_datetime(str(mine.get("amps_low") or ""))
+            if since is None:
+                self._direct.setdefault(v.sub_id, {})["amps_low"] = now.isoformat()
+                return full
+            return kw if now - since >= la.LOW_HOLD else full
         except Exception:  # noqa: BLE001 - only makes the latest start earlier
             return full
 
@@ -2135,9 +2149,12 @@ class Plugwhen:
                     v.safety["switched"] = switched
             elif mode == "direct" and variant:
                 mine_trip = self._direct.setdefault(v.sub_id, {})
-                if variant != "trip":
+                # review 2 (01.12.2026), B: mode/buttons/switch too, once the execution core switched (a running net or window)
+                gap = soc_gap_hold(mine_trip, v.soc, now, written=bool(mine_trip.get("trip_written")) if variant == "trip"
+                                   else bool(mine_trip.get("mix_state")) and self._kernel_applies(v))
+                if variant != "trip" and not gap:
                     v.mix = None
-                if variant == "trip" and soc_gap_hold(mine_trip, v.soc, now):
+                if gap:
                     pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
                 elif variant == "trip":
                     want, by = self._trip_target(v)
@@ -2201,6 +2218,10 @@ class Plugwhen:
                     kernel = self._kernel_applies(v)
                     if kernel:
                         want, by, must = self._kernel_target(v)   # review fund 3: the net for the departure, not the whole wish
+                        if v.soc is None and mine_trip.get("mix_net") and mine_trip.get("mix_net_c0") is not None                                 and mine_trip.get("mix_net_kwh"):
+                            # review 2, B: a running net goes on without a state of charge until the wallbox counter shows
+                            # the energy it was started for (mischbetrieb.net_limit)
+                            want = must = float(mine_trip["mix_net_kwh"])
                         lead = int((v.throttle or {}).get("lead_min") or 0)   # fund 3: the start lead for mode/buttons too
                         state = self._kind_step(v, caps, mine_trip, now, mb.kernel_due(want, by, now, v.charge_plan), want, by,
                                                 lead, must=must)

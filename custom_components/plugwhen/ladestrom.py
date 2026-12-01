@@ -15,7 +15,8 @@ Rules (H 3):
 * given back at the end, only while the value is still Plugwhen's.
 
 The memory lives with the other values of the mode 'direct' (persistent) under the key "amps" (no "." in it, so the generic
-give-back of mode entities does not touch it): {"entity", "set", "orig", "at", "seen", "foreign", "until"}.
+give-back of mode entities does not touch it): {"entity", "set", "orig", "at", "seen", "foreign", "until",
+"pending", "level"}.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ MIN_GAP = timedelta(minutes=5)      # one run between two writes
 GRACE = timedelta(seconds=120)      # a written value may take this long to show up (as OWN_GRACE_S of the coordinator)
 KEY = "amps"
 PENDING_MAX = timedelta(hours=6)    # a give-back waits this long for the guard to let go (review 01.12.2026, fund 1)
+LOW_HOLD = timedelta(minutes=60)    # a lower current of the guard counts for the power once it stood this long (review 2, A)
 
 _AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A?\s*$", re.IGNORECASE)
 
@@ -129,7 +131,16 @@ def decide(rec: dict[str, Any], *, active: bool, a: Any, current: Any, current_m
             return None, "nothing"   # nothing of Plugwhen's: never guessed
         orig = rec.get("orig")
         if same(cur, written) and orig is not None and not same(orig, cur):
+            if rec.get("pending"):
+                # review 2 (01.12.2026), C: the guard steps up and may land on Plugwhen's value by chance - only once it stood
+                # one run (MIN_GAP), else it goes on by itself (raised: "drop") with its check of the room
+                level = _parse(rec.get("level"))
+                if level is None:
+                    rec["level"] = now.isoformat()
+                if level is None or now - level < MIN_GAP:
+                    return None, "restore_pending"
             return "restore", _int(float(amps_of(orig)))
+        rec.pop("level", None)
         if amps_of(written) is not None and cur < float(amps_of(written)) - 1e-6 and (orig is None or not same(orig, cur)):
             # review 01.12.2026, fund 1: lower than Plugwhen's value - the guard still throttles and took Plugwhen's value as its
             # original; it gives back to that value, then Plugwhen gives back its own original (at most PENDING_MAX later)
@@ -140,18 +151,18 @@ def decide(rec: dict[str, Any], *, active: bool, a: Any, current: Any, current_m
                 return "drop", None
             return None, "restore_pending"
         return "drop", None          # raised from outside (it stays as it is), or the original already
+    if window_until is not None:   # review 2 (01.12.2026), E: kept first, also while a give-back waits (the guard reads it)
+        held = _parse(rec.get("until"))
+        if held is None or window_until > held:
+            rec["until"] = window_until.isoformat()   # the window may grow, never shrink while it runs
     if rec.get("pending") and written is not None:
         if cur > float(amps_of(written)) + 1e-6:
             return "drop", None      # raised from outside meanwhile: it stays as it is
         if cur < float(amps_of(written)) - 1e-6:
             return None, "foreign"   # still the guard's: hands off, the give-back stays pending
-        for k in ("pending", "foreign"):
+        for k in ("pending", "foreign", "level"):
             rec.pop(k, None)         # the guard gave back to Plugwhen's value: its own again, a new window
         rec["seen"] = True
-    if window_until is not None:
-        held = _parse(rec.get("until"))
-        if held is None or window_until > held:
-            rec["until"] = window_until.isoformat()   # the window may grow, never shrink while it runs
     if rec.get("foreign"):
         return None, "foreign"
     if written is not None:
