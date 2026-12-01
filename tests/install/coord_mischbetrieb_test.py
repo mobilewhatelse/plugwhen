@@ -190,5 +190,274 @@ class CurrentDetectTests(unittest.TestCase):
         self.assertEqual(p.hass.services.calls, [])
 
 
+FRI = DEP.replace(hour=0)
+
+
+def spring() -> dict:
+    """E 3, the example: Thursday sun 10:15-15:00, one grid quarter hour Friday 02:15, departure Friday 07:00 (29.3 kWh)."""
+    kinds = {at(10, 15) + i * Q: "sun" for i in range(19)}
+    kinds[at(2, 15, FRI)] = "grid"
+    return {"status": "planned", "quarter_kinds": kinds, "quarters": {t: 6.0 for t in kinds},
+            "windows": [{"start": at(10, 15), "end": at(15), "energy_kwh": 28.0, "available_kwh": 28.0, "peak_kw": 6.0},
+                        {"start": at(2, 15, FRI), "end": at(2, 30, FRI), "energy_kwh": 1.3, "available_kwh": 0.0, "peak_kw": 5.2}]}
+
+
+def trip_states(mode: str = "Eco") -> dict[str, str]:
+    return {MODE: mode, TIME: "07:00:00", ENERGY: "0.0"}
+
+
+def drive(p, v, start: datetime, end: datetime, step: timedelta = timedelta(minutes=5), each=None) -> list[tuple[str, str]]:
+    """Run the step every `step` minutes; the mode writes as (time, mode)."""
+    out, t = [], start
+    while t < end:
+        if each:
+            each(t)
+        n = len(p.written)
+        run(p._direct_step(v, t))
+        out += [(t.strftime("%H:%M"), x) for e, x in p.written[n:] if e == MODE]
+        t += step
+    return out
+
+
+class MixedModeTests(unittest.TestCase):
+    """E: a next-trip wallbox in the mode direct, the switch "mixed mode" on (default)."""
+
+    def test_the_spring_day(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        seq = drive(p, v, at(9), DEP)
+        self.assertEqual(seq, [("09:00", "NextTrip"), ("10:15", "Eco"), ("15:00", "NextTrip"), ("02:15", "Default"),
+                               ("02:30", "NextTrip")])
+        self.assertEqual(v.mix["state"], "net")                       # since 04:05 the safety net, one way
+        self.assertTrue(p._direct["sub"]["mix_net"])
+        self.assertEqual([x for e, x in p.written if e == TIME], [])   # 07:00 was there already
+        self.assertEqual([x for e, x in p.written if e == ENERGY], [29.3])   # written once, at 09:00
+
+    def test_default_eco_next_trip(self):
+        # RELEASEPLAN line 105: the sequence Default, Eco, Next Trip with the wallbox (grid 08:00-08:30, sun 10:00-12:00, dep 15:00)
+        day = at(0)
+        kinds = {**{at(8) + i * Q: "grid" for i in range(2)}, **{at(10) + i * Q: "sun" for i in range(8)}}
+        plan = {"status": "planned", "quarter_kinds": kinds, "windows": []}
+        p, v = plugwhen(trip_states()), car(charge_kwh=20.0, plan=plan)
+        v.departure = day.replace(hour=15)
+        seq = drive(p, v, at(8), at(15))
+        self.assertEqual(seq, [("08:00", "Default"), ("08:30", "NextTrip"), ("10:00", "Eco"), ("12:00", "NextTrip")])
+        self.assertEqual(v.mix["state"], "net")                       # flip 15:00 - 1 h 49 min - 20 min = 12:51
+
+    def test_time_and_energy_are_written_also_in_eco(self):
+        p, v = plugwhen(trip_states("Eco")), car(plan=spring())
+        run(p._direct_step(v, at(10, 20)))
+        self.assertIn((ENERGY, 29.3), p.written)
+        self.assertEqual(p.states[MODE], "Eco")
+        self.assertEqual(modes(p), [])                                 # Eco already: nothing to switch
+
+    def test_switch_off_next_trip_as_before(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        v.mix_mode = False
+        self.assertEqual(drive(p, v, at(9), DEP), [("09:00", "NextTrip")])
+        self.assertEqual(v.mix, {"state": "off"})
+        self.assertNotIn("mix_state", p._direct["sub"])
+
+    def test_one_way_after_next_trip(self):
+        # the wallbox charged in next trip by itself (the base setting at 09:00): it stays next trip, also in the sun later
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        run(p._direct_step(v, at(9)))
+        v.charging = True
+        run(p._direct_step(v, at(9, 5)))
+        v.charging = False
+        self.assertEqual(drive(p, v, at(9, 10), DEP), [])
+        self.assertEqual(p.states[MODE], "NextTrip")
+        self.assertEqual(v.mix["state"], "net")
+
+    def test_charging_in_eco_is_no_reason_for_next_trip(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(10, 15), at(10, 30))
+        v.charging = True
+        drive(p, v, at(10, 30), at(11))
+        self.assertEqual(p.states[MODE], "Eco")
+        self.assertEqual(v.mix["state"], "sun")
+
+    def test_infeasible_safety_net_at_once(self):
+        plan = spring()
+        plan["status"] = "infeasible"
+        p, v = plugwhen(trip_states()), car(plan=plan)
+        self.assertEqual(drive(p, v, at(10, 20), at(11)), [("10:20", "NextTrip")])
+
+    def test_without_a_forecast_only_grid_quarters(self):
+        kinds = {at(1, 0, FRI) + i * Q: "grid" for i in range(12)}   # no sun: the plan has grid quarter hours only (E 4 case 8)
+        p, v = plugwhen(trip_states()), car(plan={"status": "planned", "quarter_kinds": kinds, "windows": []})
+        self.assertEqual(drive(p, v, at(20), DEP), [("20:00", "NextTrip"), ("01:00", "Default"), ("04:00", "NextTrip")])
+
+    def test_a_shared_wallbox_as_before(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        w = co.Vehicle("sub2", "Zweitauto", {co.V_WALLBOX_ENERGY: "sensor.wb_energy"})
+        v.cfg[co.V_WALLBOX_ENERGY] = "sensor.wb_energy"
+        p.vehicles = {"sub": v, "sub2": w}
+        self.assertEqual(drive(p, v, at(10), at(12)), [("10:00", "NextTrip")])
+
+    def test_a_flickering_plan_waits_the_minimum_time(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(14, 50), at(15, 5))                             # 15:00 base (next trip)
+        self.assertEqual(p.states[MODE], "NextTrip")
+        v.charge_plan["quarter_kinds"][at(15)] = "sun"                  # the next run reads 15:00 as sun again
+        v.charge_plan["quarter_kinds"][at(15, 15)] = "sun"
+        n = len(modes(p))
+        run(p._direct_step(v, at(15, 4)))
+        self.assertEqual(len(modes(p)), n)                             # 4 minutes after the switch: not yet
+        run(p._direct_step(v, at(15, 15)))
+        self.assertEqual(p.states[MODE], "Eco")                        # 15 minutes: allowed
+        self.assertEqual(v.mix["dwell_until"], at(15, 25).isoformat())
+
+
+class MixedModeEdgeTests(unittest.TestCase):
+    """E 4: hand change, restart, pause, unplugging, a wallbox that is not reachable; evcc, mode and buttons are left alone."""
+
+    def test_a_hand_change_is_respected(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(9), at(10, 25))                                 # Plugwhen set next trip, then Eco
+        p.states[MODE] = "Default"                                     # the user
+        self.assertEqual(drive(p, v, at(10, 25), DEP), [])
+        self.assertEqual(p.states[MODE], "Default")
+        self.assertEqual(v.mix["state"], "net")                        # the memory goes on, nothing is written
+
+    def test_restart_in_the_sun_window(self):
+        import json
+
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(9), at(10, 25))
+        stored = json.loads(json.dumps(p._direct))                     # what the store keeps
+        q, w = plugwhen(dict(p.states)), car(plan=spring())
+        q._direct = stored
+        self.assertEqual(drive(q, w, at(10, 25), at(15, 5)), [("15:00", "NextTrip")])
+        self.assertEqual(q._direct["sub"][MODE]["orig"], "Eco")          # the mode before Plugwhen is not lost
+
+    def test_an_older_store_triggers_nothing(self):
+        # a store of an older version (next trip set by Plugwhen, no mix_*): between the windows nothing is written
+        p, v = plugwhen(trip_states("NextTrip")), car(plan=spring())
+        p._direct = {"sub": {MODE: {"set": "NextTrip", "orig": "Eco", "at": at(8).isoformat(), "seen": True},
+                             "trip_written": {"kwh": 29.3, "soc": 40.0}}}
+        p.states[ENERGY] = "29.3"
+        run(p._direct_step(v, at(9)))
+        self.assertEqual(p.written, [])
+        self.assertEqual(drive(p, v, at(10, 15), at(10, 20)), [("10:15", "Eco")])   # the first sun quarter hour, no lock
+
+    def test_pause_in_the_grid_window(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(9), at(2, 20, FRI))
+        self.assertEqual(p.states[MODE], "Default")
+        run(p._direct_step(v, at(2, 20, FRI), hold=True))
+        self.assertEqual(p.states[MODE], "Eco")                        # given back
+        self.assertNotIn("mix_state", p._direct.get("sub", {}))
+        self.assertIsNone(v.mix)
+        self.assertEqual(drive(p, v, at(4, 10, FRI), at(4, 15, FRI)), [("04:10", "NextTrip")])   # after it: the latest start is past
+
+    def test_unplugged(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(10, 15), at(10, 25))
+        v.plugged = False
+        self.assertEqual(drive(p, v, at(10, 25), at(10, 35)), [("10:25", "NextTrip")])   # the base setting, at once
+        self.assertEqual(v.mix["state"], "base")
+        self.assertNotIn("mix_state", p._direct["sub"])
+        v.plugged = True
+        self.assertEqual(drive(p, v, at(10, 35), at(10, 40)), [("10:35", "Eco")])
+
+    def test_a_wallbox_that_is_not_reachable(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(10, 15), at(10, 25))
+        mem = dict(p._direct["sub"])
+        p.states[MODE] = "unavailable"
+        self.assertEqual(drive(p, v, at(10, 25), at(4, 30, FRI)), [])
+        self.assertEqual({k: p._direct["sub"].get(k) for k in mem if k.startswith("mix")}, {k: mem[k] for k in mem if k.startswith("mix")})
+        p.states[MODE] = "Eco"
+        self.assertEqual(drive(p, v, at(4, 30, FRI), at(4, 35, FRI)), [("04:30", "NextTrip")])   # made up for
+
+    def test_evcc_mode_and_buttons_do_not_ask(self):
+        from custom_components.plugwhen import mischbetrieb as mb
+
+        saved, asked = mb.wanted_mode, []
+        mb.wanted_mode = lambda **kw: asked.append(kw) or saved(**kw)   # an exception would be caught by the step itself
+        try:
+            for mode, caps in (("evcc", CAPS_TRIP), ("direct", CAPS_MODE), ("direct", CAPS_BUTTONS), ("learn", CAPS_TRIP), ("off", CAPS_TRIP)):
+                p, v = plugwhen({**trip_states(), START: "x", STOP: "x"}, caps), car(mode, plan=spring())
+                run(p._direct_step(v, at(10, 20)))
+                self.assertIsNone(v.mix, mode)
+            p, v = plugwhen(trip_states(), CAPS_TRIP), car(plan=spring())
+            run(p._direct_step(v, at(10, 20), hold=True))              # a pause
+            self.assertEqual(asked, [])
+        finally:
+            mb.wanted_mode = saved
+
+    def test_mode_and_buttons_only_v1(self):
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())
+        self.assertEqual(drive(p, v, at(9), DEP), [("02:15", "Default"), ("02:30", "Eco")])   # no next trip, no flip
+
+
+class MixedModeSafetyTests(unittest.TestCase):
+    """E 3 "Sicherheitspruefung": trip only in next trip; a stall only in a grid quarter hour (the mode direct); evcc as before."""
+
+    def test_trip_only_while_in_next_trip(self):
+        for mode, want in (("NextTrip", True), ("Eco", False), ("Default", False), ("unavailable", True)):
+            p, v = plugwhen(trip_states(mode)), car(plan=spring())
+            self.assertEqual(p._wallbox_decides_now(v), want, mode)
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())
+        self.assertFalse(p._wallbox_decides_now(v))
+
+    def test_stall_only_in_grid_quarters(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        self.assertFalse(p._stall_window(v, at(11)))                    # a cloud in the sun window
+        self.assertTrue(p._stall_window(v, at(2, 20, FRI)))
+        self.assertFalse(p._stall_window(v, at(20)))
+        v.mode = "evcc"
+        self.assertTrue(p._stall_window(v, at(11)))                     # evcc: every window, as before
+
+    def test_the_check_gets_trip_false_in_eco(self):
+        from custom_components.plugwhen import sicherheit
+
+        seen = {}
+        saved = sicherheit.check
+        sicherheit.check = lambda *a, **kw: seen.update(kw) or None
+        try:
+            p, v = plugwhen(trip_states("Eco")), car(plan=spring())
+            p.can_charge_now = lambda v: True
+            p._speed_up_possible = lambda v: True
+            v.promise = SimpleNamespace(departure=DEP, target=80.0)
+            run(p._safety_step(v, at(11)))
+            self.assertIs(seen["trip"], False)
+            p.states[MODE] = "NextTrip"
+            run(p._safety_step(v, at(11)))
+            self.assertIs(seen["trip"], True)
+        finally:
+            sicherheit.check = saved
+
+
+class MixedModeTimerTests(unittest.TestCase):
+    """E 3 "Takt": while a sun or grid state is active, one run right after the next quarter-hour border."""
+
+    def test_scheduled_at_the_border(self):
+        calls, cancelled = [], []
+        saved = co.async_call_later
+
+        def later(hass, delay, job):
+            calls.append(delay)
+            return lambda: cancelled.append(delay)
+        co.async_call_later = later
+        try:
+            p, v = plugwhen(trip_states()), car(plan=spring())
+            p.vehicles = {"sub": v}
+            p._unsub_mix, p._mix_at = None, None
+            v.mix = {"state": "sun"}
+            p._mix_schedule(at(10, 20))
+            self.assertEqual(calls, [602.0])                            # 10:30:02
+            p._mix_schedule(at(10, 25))
+            self.assertEqual(calls, [602.0])                            # the same border: not again
+            p._mix_schedule(at(10, 31))
+            self.assertEqual(calls, [602.0, 842.0])                     # 10:45:02
+            v.mix = {"state": "base"}
+            p._mix_schedule(at(10, 32))
+            self.assertEqual((len(calls), cancelled), (2, [602.0, 842.0]))     # nothing active: the timer goes
+            self.assertIsNone(p._unsub_mix)
+        finally:
+            co.async_call_later = saved
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

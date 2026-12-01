@@ -205,5 +205,87 @@ class WeekTests(Checks, unittest.TestCase):
         self.assertLessEqual(end, w.cap + 1.0)
 
 
+class WattpilotWeek(Week):
+    """The same week with a next-trip wallbox in the mode direct and the mixed mode on (0.11.0, mischbetrieb.py): the coordinator's
+    wallbox step runs every quarter hour after the plan, against a Wattpilot stand-in (mode select, departure time, energy). Sun
+    only on the Saturdays in `sunny` (6 kW from 10:00 to 15:00), none on the other days. Eleven days: two weekends."""
+
+    MODE, TIME, ENERGY = "select.wb_mode", "time.wb_trip", "number.wb_energy"
+    CAPS = {"variant": "trip", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco", "mode_trip": "NextTrip",
+            "trip_time": TIME, "trip_energy": ENERGY, "trip_energy_unit": "kWh"}
+
+    def __init__(self, soc: float, sunny: set[date], **kw):
+        super().__init__(soc, **kw)
+        import asyncio
+
+        from custom_components.plugwhen.pause import Pause
+
+        self._run = asyncio.run
+        self.states = {self.MODE: "Eco", self.TIME: "07:00:00", self.ENERGY: "0.0"}
+        self.modes: list[tuple[datetime, str]] = []
+        p, states = self.p, self.states
+        sun = {}
+        t = START.replace(hour=0, minute=0)
+        while t < START + timedelta(days=13):
+            if t.date() in sunny and 10 <= t.hour < 15:
+                sun[t] = 6.0
+            t += Q
+        p._availability = lambda now: (sun, "solar")
+        p.hass = SimpleNamespace(
+            config=SimpleNamespace(language="de"), config_entries=SimpleNamespace(async_get_entry=lambda eid: None),
+            states=SimpleNamespace(get=lambda e: SimpleNamespace(state=states[e], attributes={}) if e in states else None),
+            services=SimpleNamespace(async_call=None))
+        p.wallbox_control = lambda v: self.CAPS
+        p._diag_action = lambda v, now, text: None
+        p.pause, p.protokoll, p.evcc_connection = Pause(), None, lambda: None
+        p._guard_view = lambda now: None
+
+        async def set_entity(eid, value):
+            if value is not None:
+                states[eid] = str(value)
+        p._set_entity = set_entity
+
+    @staticmethod
+    def _departures(calendar) -> list[tuple[datetime, float]]:
+        out, d = [], START.date()
+        while d <= (START + timedelta(days=12)).date():
+            s, kt, kh, ds, h = WEEK[d.weekday()]
+            if ds >= 0.5:
+                out.append((datetime(d.year, d.month, d.day, int(h), int(round((h % 1) * 60)), tzinfo=TZ), kt))
+            d += timedelta(days=1)
+        out += [(datetime.fromisoformat(t["departure"]), float(t["km"])) for t in calendar]
+        return sorted(out)
+
+    def _look(self, t: datetime) -> float:
+        kw = super()._look(t)
+        self._run(self.p._direct_step(self.v, t))
+        if not self.modes or self.modes[-1][1] != self.states[self.MODE]:
+            self.modes.append((t, self.states[self.MODE]))
+        return kw
+
+    def day(self, d: date) -> list[str]:
+        """The mode changes of a day, as HH:MM mode."""
+        return [f"{t:%H:%M} {m}" for t, m in self.modes if t.date() == d]
+
+
+class WattpilotWeekTests(Checks, unittest.TestCase):
+    """E 6: one weekend with sun on Saturday, one without; the sequence of the modes per day."""
+
+    SAT1, SAT2 = date(2026, 11, 21), date(2026, 11, 28)
+
+    def test_two_weekends(self):
+        w = WattpilotWeek(35.0, {self.SAT1}, weekly_days=frozenset({5})).run(days=11)
+        self.check_week(w, weekly_weeks=2)
+        sunny, cloudy = w.day(self.SAT1), w.day(self.SAT2)   # the weekly full charge on Saturday, departure 13:00
+
+        def before_departure(day: list[str], mode: str) -> bool:
+            return any(x.endswith(mode) and "10:00" <= x[:5] < "13:00" for x in day)
+        self.assertTrue(before_departure(sunny, "Eco"), sunny)            # the sun in Eco
+        self.assertFalse(before_departure(cloudy, "Eco"), cloudy)         # no sun: no Eco before the departure ...
+        self.assertTrue(any(x.endswith("Default") and x[:5] < "13:00" for x in cloudy), cloudy)   # ... the grid in Default
+        self.assertTrue(any(x.endswith("NextTrip") for x in sunny + cloudy))
+        for t, m in w.modes:
+            self.assertIn(m, ("Eco", "Default", "NextTrip"), t)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

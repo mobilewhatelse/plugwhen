@@ -62,6 +62,7 @@ from .plan import make_plan
 from .pause import Pause, follow
 from .vorhalt import throttle_lead
 from . import vollladen as vl
+from . import mischbetrieb as mb
 from . import sicherheit
 from . import sonnenplan
 from . import unterwegs as uw
@@ -177,6 +178,7 @@ class Vehicle:
     notify_done: bool = False                # 0.11.0: message "charge done" (switch, default off)
     done_pending: list = field(default_factory=list)   # charges that just ended, still to be told: (row, state of charge then)
     throttle: dict | None = None             # start lead for an expected throttling (vorhalt.py): lead_min, p_eff_kw, reason
+    mix_mode: bool = True                    # 0.11.0: switch "mixed mode" (next-trip wallbox, mode direct; default on)
     mix: dict | None = None                  # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py), only shown: state, since, flip_at
 
 
@@ -210,6 +212,8 @@ class Plugwhen:
         self._unsub_states = None
         self._watches: dict[str, Any] = {}   # entity_id -> cancel function of the open reply watch (direct_stats)
         self._pending = None
+        self._unsub_mix = None   # the mixed mode's run at the next quarter-hour border (0.11.0)
+        self._mix_at: datetime | None = None
         self.diag_calls = fb.Calls()   # how the wallbox settings answer (only in memory, only sent with a bug report)
         self._diag_actions: dict[str, Any] = {}   # per car the last 10 actions of the mode 'direct' (only in memory)
         self._diag_lines = fb.Lines()  # the last warnings of Plugwhen (only in memory)
@@ -334,13 +338,14 @@ class Plugwhen:
         if self._evcc_session is not None and not self._evcc_session.closed:
             self._evcc_session.detach()   # released with detach() (Home Assistant 2026.10+ warns about close())
         self._evcc_session = None
-        for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None), self._unsub_partner):
+        for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None), self._unsub_partner,
+                      getattr(self, "_unsub_mix", None)):
             if unsub:
                 unsub()
         for cancel in list(self._watches.values()):   # open reply watches must not write after unloading
             cancel()
         self._watches.clear()
-        self._unsub = self._unsub_states = self._pending = self._unsub_meter = self._unsub_partner = None
+        self._unsub = self._unsub_states = self._pending = self._unsub_meter = self._unsub_partner = self._unsub_mix = None
         self._partner_id = None
         # a reload loads the stores at once: a delayed save still waiting (e.g. the plan just written into evcc, a pause just set)
         # would be missing, and the new run would take Plugwhen's own evcc plan for the user's
@@ -408,6 +413,7 @@ class Plugwhen:
                 await self._direct_step(v, now)
                 await self._safety_tell(v, now)
             acted = acted or before != (v.evcc_write, v.direct_last)
+        self._mix_schedule(now)
         if acted:   # show at once what was written into evcc or set on the wallbox, not only at the next run
             async_dispatcher_send(self.hass, self.signal)
 
@@ -1682,6 +1688,72 @@ class Plugwhen:
             v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "error", "source": None}
             _LOGGER.debug("Plugwhen: start lead of %s not computed: %s", v.name, err)
 
+    def _mix_applies(self, v: Vehicle, caps: dict[str, Any]) -> bool:
+        """The mixed mode (0.11.0) runs for a next-trip wallbox with the switch on, and only at a wallbox one car uses (two cars
+        would switch the same mode against each other)."""
+        if not v.mix_mode or not caps.get("mode_trip") or not caps.get("mode_sun"):
+            return False
+        cars = getattr(self, "vehicles", None) or {}
+        return not (set(self.wallboxes(v)) & shared({x.sub_id: self.wallboxes(x) for x in cars.values()}))
+
+    def _mix_expected_start(self, v: Vehicle) -> datetime | None:
+        """When the wallbox is expected to start by itself for the coming departure (learned, `wallbox_start`), else None."""
+        try:
+            ws = self.wallbox_start(v)
+            return dt_util.parse_datetime(str(ws["expected_start"])) if ws and ws.get("expected_start") else None
+        except Exception:  # noqa: BLE001 - only makes the safety net earlier; without it the latest start counts
+            return None
+
+    def _mix_step(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, trip_due: bool,
+                  want: float | None, by: datetime | None, lead: int) -> str | None:
+        """The mode the mixed mode wants now (mischbetrieb.py), and the attribute `mix`. None: nothing to change (the wallbox is
+        not reachable - nothing is forgotten, a latest start that passed meanwhile is made up for at the next run)."""
+        modes = {"sun": caps.get("mode_sun"), "grid": caps.get("mode_grid"), "trip": caps.get("mode_trip")}
+        st = self.hass.states.get(caps["mode"])
+        if st is None or st.state in _BAD:
+            v.mix = mb.view(mine, str(mine.get("mix_state") or "base"), now, None, v.charge_plan, modes)
+            return None
+        plan = v.charge_plan or {}
+        dep_w = mb.departure_written(by, lead, now) if trip_due else None
+        flip = mb.flip_at(dep_w, want, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), self._mix_expected_start(v))
+        if v.plugged is False:   # unplugged: the memory goes, the base setting (next trip) until the car is back
+            mb.clear(mine)
+            state = "base" if trip_due else "off"
+        else:
+            state, _why = mb.wanted_mode(
+                trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging), wb_mode=st.state,
+                mode_trip=caps.get("mode_trip"), now=now, flip=flip, kind=quarter_kind(plan, now), status=plan.get("status"))
+            state = mb.settle(mine, state, now, mb.kind_until(plan, now))
+        v.mix = mb.view(mine, state, now, flip, plan, modes)
+        if state == "off":
+            return caps.get("mode_sun")
+        return caps.get(mb.MODE_KEY[state]) or caps.get("mode_trip")
+
+    def _mix_schedule(self, now: datetime) -> None:
+        """While a car is in a sun or grid quarter hour of the mixed mode, run again right after the next quarter-hour border (2 s
+        later): a window must not end up to five minutes late (in a grid window up to ~0.9 kWh more from the grid)."""
+        active = any((v.mix or {}).get("state") in ("sun", "grid") for v in self.vehicles.values())
+        unsub = getattr(self, "_unsub_mix", None)
+        if not active:
+            if unsub:
+                unsub()
+            self._unsub_mix, self._mix_at = None, None
+            return
+        border = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + timedelta(minutes=15, seconds=2)
+        if unsub and getattr(self, "_mix_at", None) == border:
+            return
+        if unsub:
+            unsub()
+        self._mix_at = border
+        self._unsub_mix = async_call_later(self.hass, max(1.0, (border - now).total_seconds()), self._mix_tick)
+
+    async def _mix_tick(self, _now: datetime) -> None:
+        self._unsub_mix, self._mix_at = None, None
+        now = dt_util.now()
+        self._compute(None, now)
+        async_dispatcher_send(self.hass, self.signal)
+        await self._send_and_act(now)
+
     async def _direct_step(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """The mode decides who controls, and Plugwhen sets what belongs to it (only what it set itself is given back):
         direct - the wallbox's base mode is its sun mode (e.g. Eco), before a departure the next-trip mode or the grid mode (evcc must
@@ -1722,11 +1794,14 @@ class Plugwhen:
                     v.safety["switched"] = switched
             elif mode == "direct" and variant:
                 mine_trip = self._direct.setdefault(v.sub_id, {})
+                if variant != "trip":
+                    v.mix = None
                 if variant == "trip" and soc_gap_hold(mine_trip, v.soc, now):
                     pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
                 elif variant == "trip":
                     want, by = self._trip_target(v)
-                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), self._trip_lead(v, mine_trip))
+                    lead = self._trip_lead(v, mine_trip)
+                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), lead)
                     if ts:
                         mine = self._direct.setdefault(v.sub_id, {})
                         kwh, soc = want, v.soc   # as planned now: a computation during a slow command must not mix in
@@ -1750,7 +1825,18 @@ class Plugwhen:
                     else:   # no trip ahead: the next one is written fresh
                         for key in ("trip_written", "trip_soc0", "lead_min", "lead_hold"):
                             self._direct.get(v.sub_id, {}).pop(key, None)
-                    r = await self._own(v, caps["mode"], caps["mode_trip"] if ts else caps.get("mode_sun"), now)
+                    wanted = caps["mode_trip"] if ts else caps.get("mode_sun")
+                    mixing = self._mix_applies(v, caps)
+                    if mixing:   # 0.11.0: sun in Eco, grid in Default, next trip at the latest start and in between (mischbetrieb.py)
+                        wanted = self._mix_step(v, caps, mine_trip, now, ts is not None, want, by, lead) or wanted
+                    else:   # the switch "mixed mode" off (or a shared wallbox): next trip for the whole time, as before
+                        mb.clear(mine_trip)
+                        v.mix = {"state": "off"}
+                    r = await self._own(v, caps["mode"], wanted, now)
+                    if r and mixing:
+                        mine_trip["mix_switched"] = now.isoformat()   # the minimum time to the next switch counts from here
+                        if v.mix:
+                            v.mix["dwell_until"] = (now + mb.MIN_DWELL).isoformat()
                     done += [r] if r else []
                 elif variant == "mode":
                     # the kind of the quarter hour now (V1): sun and grid next to each other are one window of the plan, and
@@ -1774,12 +1860,16 @@ class Plugwhen:
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
             elif mode == "evcc":
+                mb.clear(self._direct.get(v.sub_id, {}))
+                v.mix = None
                 if caps.get("mode") and caps.get("mode_grid"):   # evcc regulates: the wallbox charges when evcc lets it
                     r = await self._own(v, caps["mode"], caps["mode_grid"], now)
                     done += [r] if r else []
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
-            else:   # off / learn: give back everything Plugwhen set
+            else:   # off / learn (and a pause): give back everything Plugwhen set; the mixed mode starts afresh afterwards
+                mb.clear(self._direct.get(v.sub_id, {}))
+                v.mix = None
                 for eid in [e for e in self._direct.get(v.sub_id, {}) if "." in e]:
                     r = await self._own(v, eid, None, now)
                     done += [r] if r else []
@@ -1829,6 +1919,15 @@ class Plugwhen:
             return not self._direct.get(v.sub_id, {}).get("started")
         return True
 
+    def _wallbox_decides_now(self, v: Vehicle) -> bool:
+        """For the safety check: a next-trip wallbox decides itself only while it is in next trip (the mixed mode puts it into Eco
+        and Default too, 0.11.0); a mode that cannot be read counts as next trip, as before."""
+        caps = self.wallbox_control(v)
+        if v.mode != "direct" or caps.get("variant") != "trip":
+            return False
+        st = self.hass.states.get(caps.get("mode") or "")
+        return mb.safety_view(None, st.state if st is not None and st.state not in _BAD else None, caps.get("mode_trip"))[1]
+
     async def _safety_step(self, v: Vehicle, now: datetime) -> None:
         """Safety check before every departure: from three hours before, compare the promise with reality; if the car would not
         be charged, switch to "charge now" (when Plugwhen controls the wallbox) and tell the user why."""
@@ -1843,7 +1942,7 @@ class Plugwhen:
             stalled_min=stalled, capacity_kwh=float(v.cfg.get(V_CAPACITY) or 60.0),
             efficiency=self.efficiency_of(v), max_kw=float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
             can_speed_up=self._speed_up_possible(v),
-            trip=v.mode == "direct" and self.wallbox_control(v).get("variant") == "trip")
+            trip=self._wallbox_decides_now(v))
         if alarm is None:
             return
         departure = v.promise.departure
@@ -2764,10 +2863,18 @@ class Plugwhen:
         if promise is None or v.promise is None or promise.departure != v.promise.departure:
             v.promise_source = v.departure_source if promise is not None else None
         v.promise = promise
-        running = any(w["start"] <= now < w["end"] for w in v.charge_plan.get("windows") or [])
+        running = self._stall_window(v, now)
         # only a wallbox that says it does not charge counts: one that is not reachable (Wi-Fi restart at night) says nothing
         known = (self._is_on(v.cfg.get(V_CHARGING)) is not None) if v.cfg.get(V_CHARGING) else v.evcc_live is not None
         v.stall_since = sicherheit.stall_start(v.stall_since, now, running, v.plugged, known, v.charging)
+
+    def _stall_window(self, v: Vehicle, now: datetime) -> bool:
+        """Does a planned window run in which the car should charge (for the safety check's stall)? In the mode direct only a grid
+        quarter hour (0.11.0): in a sun quarter hour the wallbox is in its sun mode, and a cloud there is normal. Otherwise (evcc)
+        every planned window, as before."""
+        if v.mode == "direct":
+            return mb.safety_view(quarter_kind(v.charge_plan, now), None, None)[0]
+        return any(w["start"] <= now < w["end"] for w in (v.charge_plan or {}).get("windows") or [])
 
     def _peak_matters(self) -> bool:
         """Does the height of the grid import cost anything here? Only with a peak guard, a load forecast or a demand charge
