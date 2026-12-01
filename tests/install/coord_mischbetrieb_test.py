@@ -297,6 +297,30 @@ class MixedModeTests(unittest.TestCase):
         self.assertEqual(drive(p, v, at(7, 5, FRI), at(10, 30, FRI)), [("10:15", "Eco")])
         self.assertEqual(v.mix["state"], "sun")
 
+    def test_a_noon_surplus_in_the_base_setting_is_no_one_way(self):
+        # review 01.12.2026, fund 5 (rest of B1): a gap between two sun windows at noon, Plugwhen's base setting is next trip,
+        # and the Wattpilot charges there with the sun's surplus. Before, that started the one way (no more Eco until the
+        # departure) and froze the start lead at the noon value
+        kinds = {**{at(10) + i * Q: "sun" for i in range(4)}, **{at(13) + i * Q: "sun" for i in range(4)}}
+        kinds[at(2, 15, FRI)] = "grid"
+        p, v = plugwhen(trip_states()), car(plan={"status": "planned", "quarter_kinds": kinds, "windows": []})
+        v.sun_kw_now = 3.0
+        drive(p, v, at(10), at(11, 30))
+        self.assertEqual(p.states[MODE], "NextTrip")                   # the gap: base
+        v.charging = True                                              # the surplus
+        drive(p, v, at(11, 30), at(12, 30))
+        v.charging = False
+        self.assertEqual(drive(p, v, at(12, 30), at(13, 10)), [("13:00", "Eco")])
+        self.assertFalse(p._direct["sub"].get("mix_net"))
+        self.assertFalse(p._direct["sub"].get("lead_hold"))
+
+    def test_a_charge_in_next_trip_at_night_is_the_one_way_as_before(self):
+        p, v = plugwhen(trip_states()), car(plan=spring())
+        drive(p, v, at(22), at(23))
+        v.charging, v.sun_kw_now = True, None                          # no sun: the wallbox's own start
+        drive(p, v, at(23), at(23, 10))
+        self.assertTrue(p._direct["sub"]["mix_net"])
+
     def test_charging_in_eco_is_no_reason_for_next_trip(self):
         p, v = plugwhen(trip_states()), car(plan=spring())
         drive(p, v, at(10, 15), at(10, 30))
@@ -504,6 +528,65 @@ class KernelTests(unittest.TestCase):
         run(p._direct_step(v, at(6, 0, FRI)))
         self.assertEqual(p.written[-1], (STOP, None))                  # the target is reached: stop, the memory goes
         self.assertNotIn("mix_net", p._direct["sub"])
+
+    def test_the_safety_net_counts_the_departure_not_the_whole_wish(self):
+        # review 01.12.2026, fund 3a: a fill for several days, the wish 70 kWh, the plan fits 30, the departure needs 11 kWh.
+        # Before, the latest start was computed for the 70 kWh (07:00 - 6.4 h - 20 min = 00:18): full power all night
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(charge_kwh=30.0, plan=spring())
+        v.ahead = {"wanted_kwh": 70.0, "cut_to_fit": True}
+        v.need_must = Need(km=100, kwh=8.8, target_soc=55.0, charge_kwh=11.0, reachable=True, source="learned")
+        seq = drive(p, v, at(22), at(5, 35, FRI))
+        self.assertEqual(seq, [("02:15", "Default"), ("02:30", "Eco")])  # the latest start for 11 kWh: 07:00 - 1 h - 20 min
+        self.assertEqual(drive(p, v, at(5, 35, FRI), at(5, 45, FRI)), [("05:40", "Default")])
+
+    def test_no_safety_net_without_a_state_of_charge(self):
+        # fund 3b: no (or a stale) state of charge - the need counts the whole target (53 kWh), the plan is "unknown_soc".
+        # Before, the grid mode from 01:49 until the departure, and with no state of charge nothing ended it. As 0.10.2: nothing
+        for caps, states in ((CAPS_MODE, {MODE: "Eco"}), (CAPS_BUTTONS, {START: "x", STOP: "x"})):
+            p, v = plugwhen(states, caps), car(charge_kwh=53.0, plan={"status": "unknown_soc", "windows": []})
+            v.soc = None
+            drive(p, v, at(22), DEP)
+            self.assertEqual(p.written, [], caps["variant"])
+
+    def test_the_safety_net_ends_once_the_departure_is_in(self):
+        # fund 3c: the net for the departure's 11 kWh; once they are in, the plan's windows count again (no full power for the
+        # rest of the wish until the departure)
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(charge_kwh=30.0, plan=spring())
+        v.ahead = {"wanted_kwh": 70.0, "cut_to_fit": True}
+        v.need_must = Need(km=100, kwh=8.8, target_soc=55.0, charge_kwh=11.0, reachable=True, source="learned")
+        drive(p, v, at(5, 40, FRI), at(5, 50, FRI))
+        self.assertEqual(p.states[MODE], "Default")
+        v.need_must = Need(km=100, kwh=8.8, target_soc=55.0, charge_kwh=0.2, reachable=True, source="learned")
+        self.assertEqual(drive(p, v, at(6, 0, FRI), at(6, 10, FRI)), [("06:00", "Eco")])
+        self.assertNotEqual(v.mix["state"], "net")
+
+    def test_the_safety_net_ends_by_the_wallbox_counter(self):
+        states = {START: "x", STOP: "x", "sensor.wb_energy": "100.0"}
+        p, v = plugwhen(states, CAPS_BUTTONS), car(charge_kwh=11.0, plan={"status": "planned", "quarter_kinds": {}, "windows": []})
+        p.wallbox_now = lambda v_: "sensor.wb_energy"
+        v.need_must = v.need
+
+        def meter(t):                                                  # 11 kW from 05:40; the state of charge is not reported
+            states["sensor.wb_energy"] = str(100.0 + max(0.0, (t - at(5, 40, FRI)).total_seconds() / 3600.0) * 11.0)
+        drive(p, v, at(5, 30, FRI), DEP, each=meter)
+        self.assertEqual(p.written, [(START, None), (STOP, None)])     # 11 kWh in at 06:40: stop, not at 07:00
+        self.assertEqual(v.mix["state"], "base")
+
+    def test_the_start_lead_also_for_mode(self):
+        # fund 3c: the guard throttles - the start lead (vorhalt.py) now also moves the safety net of mode, buttons and switch
+        saved = co.throttle_lead
+        co.throttle_lead = lambda *a, **k: {"lead_min": 60, "p_eff_kw": 8.2, "reason": "lead", "source": "plan"}
+        try:
+            p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())
+            p.vehicles = {"sub": v}
+            p.pause = Pause()
+            p._guard_view = lambda now: None
+            p._throttle_step(v, at(1, 0, FRI), None, None, None)
+            self.assertEqual(v.throttle["lead_min"], 60)
+            seq = drive(p, v, at(2, 40, FRI), DEP)
+            self.assertEqual(seq[0], ("03:05", "Default"))             # 03:00:11 - one hour earlier (before: 04:05)
+        finally:
+            co.throttle_lead = saved
 
     def test_a_charge_that_runs_is_not_started_again(self):
         p, v = plugwhen({START: "x", STOP: "x"}, CAPS_BUTTONS), car()

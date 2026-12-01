@@ -456,5 +456,57 @@ class SunMinTests(unittest.TestCase):
         self.assertEqual(mb.SUN_DEFAULT, "sun_only")
 
 
+class NetLimitTests(unittest.TestCase):
+    """Review 01.12.2026, fund 3: the safety net of a wallbox without next trip (grid mode, start, on) ends once the energy for
+    the departure is in - by the need, else by the wallbox counter - not only when the whole wish is charged."""
+
+    def test_by_the_need(self):
+        mem: dict = {}
+        self.assertFalse(mb.net_limit(mem, "net", energy_kwh=10.0, counter=100.0, must_kwh=10.0))
+        self.assertEqual((mem["mix_net_kwh"], mem["mix_net_c0"]), (10.0, 100.0))
+        self.assertFalse(mb.net_limit(mem, "net", energy_kwh=8.0, counter=None, must_kwh=5.0))
+        self.assertEqual(mem["mix_net_kwh"], 10.0)                       # the energy of its start
+        self.assertTrue(mb.net_limit(mem, "net", energy_kwh=0.3, counter=None, must_kwh=0.3))
+        self.assertTrue(mb.net_limit(mem, "net", energy_kwh=3.0, counter=None, must_kwh=3.0))   # done stays done
+        self.assertIn("mix_net_done", mb.KEYS)
+
+    def test_by_the_counter(self):
+        mem: dict = {}
+        mb.net_limit(mem, "net", energy_kwh=10.0, counter=100.0, must_kwh=10.0)
+        self.assertFalse(mb.net_limit(mem, "net", energy_kwh=10.0, counter=109.0, must_kwh=10.0))   # the state of charge lags
+        self.assertTrue(mb.net_limit(mem, "net", energy_kwh=10.0, counter=110.0, must_kwh=10.0))
+
+    def test_other_states_forget(self):
+        mem: dict = {}
+        mb.net_limit(mem, "net", energy_kwh=10.0, counter=100.0, must_kwh=0.2)
+        self.assertFalse(mb.net_limit(mem, "base", energy_kwh=10.0, counter=100.0, must_kwh=0.2))
+        self.assertFalse(any(k in mem for k in ("mix_net_kwh", "mix_net_c0", "mix_net_done")))
+
+    def test_nothing_known_no_limit(self):
+        mem: dict = {}
+        for _ in range(3):
+            self.assertFalse(mb.net_limit(mem, "net", energy_kwh=None, counter=None, must_kwh=None))
+
+
+class SurplusTests(unittest.TestCase):
+    """Review 01.12.2026, fund 5 (rest of B1): Plugwhen put the wallbox into next trip as the base setting; when it charges there
+    at noon with real sun (its surplus), that is no reason for the one way - unless the latest start is less than an hour away."""
+
+    def test_a_charge_in_the_base_setting_with_sun(self):
+        flip = at(3, 59, day=16)
+        self.assertTrue(mb.trip_surplus("base", 3.0, at(12), flip))
+        self.assertFalse(mb.trip_surplus("base", 0.5, at(12), flip))      # no sun: the wallbox's own start
+        self.assertFalse(mb.trip_surplus("base", None, at(12), flip))
+        self.assertFalse(mb.trip_surplus("sun", 3.0, at(12), flip))       # not Plugwhen's base setting
+        self.assertFalse(mb.trip_surplus(None, 3.0, at(12), flip))
+        self.assertFalse(mb.trip_surplus("base", 3.0, at(3, 0, day=16), flip))   # the latest start is close
+        self.assertTrue(mb.trip_surplus("base", 3.0, at(12), None))
+
+    def test_no_one_way_for_the_surplus(self):
+        self.assertEqual(decide(charging=True, wb_mode="Next Trip", kind=None, surplus=True), ("base", "gap"))
+        self.assertEqual(decide(charging=True, wb_mode="Next Trip", kind=None), ("net", "wallbox_trip"))
+        self.assertEqual(decide(charging=True, wb_mode="Next Trip", kind="sun", surplus=True), ("sun", "sun"))
+
+
 if __name__ == "__main__":
     unittest.main()

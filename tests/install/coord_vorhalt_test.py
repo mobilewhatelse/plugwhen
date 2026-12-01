@@ -307,12 +307,26 @@ class ThrottleStepTests(Registry):
         p, v = plugwhen(states, attrs, options={}), car()   # no guard linked
         self.assertEqual(self.step(p, v)["reason"], "no_guard")
 
-    def test_not_in_the_mode_evcc_nor_for_other_wallboxes(self):
+    def test_not_in_the_mode_evcc_nor_at_a_shared_wallbox(self):
         states, attrs = guard_states()
         p, v = plugwhen(states, attrs), car("evcc")
         self.assertEqual(self.step(p, v)["lead_min"], 0)
-        p, v = plugwhen(states, attrs, caps={"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"}), car()
+        caps = {"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"}
+        p, v = plugwhen(states, attrs, caps=caps), car()
+        w = co.Vehicle("sub2", "Zweitauto", {co.V_WALLBOX_ENERGY: "sensor.wb_energy"})
+        v.cfg[co.V_WALLBOX_ENERGY] = "sensor.wb_energy"
+        p.vehicles = {"sub": v, "sub2": w}                     # two cars: no execution core, no safety net, no lead
         self.assertEqual(self.step(p, v)["lead_min"], 0)
+
+    def test_mode_gets_the_lead_for_its_safety_net(self):
+        # review 01.12.2026, fund 3c: the safety net of mode, buttons and switch (grid mode or start at the latest start) is
+        # throttled by the guard like next trip - before, the lead was 0 there and the departure came short (about 2.4 kWh)
+        states, attrs = guard_states()
+        caps = {"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"}
+        p, v = plugwhen(states, attrs, caps=caps), car()
+        q, w = plugwhen(states, attrs), car()
+        self.assertGreater(self.step(p, v)["lead_min"], 0)
+        self.assertEqual(self.step(p, v)["lead_min"], self.step(q, w)["lead_min"])   # the same lead as next trip
 
     def test_sun_only_no_lead(self):
         states, attrs = guard_states()

@@ -1653,6 +1653,21 @@ class Plugwhen:
         return want, by
 
     @staticmethod
+    def _kernel_target(v: Vehicle) -> tuple[float | None, datetime | None, float | None]:
+        """(wish, departure, energy for the departure) for a wallbox without next trip (mode, buttons, switch). Review 01.12.2026,
+        fund 3: the safety net at the latest start is computed for what the departure needs (`need_must`; charged the evening
+        before: that need), not for the whole wish of a fill for several days; without a state of charge there is nothing to
+        charge for (as 0.10.2: the need would count the whole target)."""
+        want, by = Plugwhen._trip_target(v)
+        if v.soc is None:
+            return None, by, None
+        base = v.need if v.pre_evening or v.need_must is None else v.need_must
+        must = base.charge_kwh if base is not None else None
+        if must is not None and want is not None:
+            must = min(float(must), float(want))
+        return want, by, must
+
+    @staticmethod
     def _trip_lead(v: Vehicle, mine: dict[str, Any], in_trip: bool = True) -> int:
         """The start lead (minutes) the departure goes to the wallbox earlier by. Once the car charges in next trip in this
         plug-in it stays as written: the wallbox does not move a running start, and every new time only makes it stop and plan
@@ -1706,17 +1721,22 @@ class Plugwhen:
 
     def _throttle_step(self, v: Vehicle, now: datetime, load: list[dict[str, Any]] | None, target_kw: float | None,
                        others: dict[datetime, float] | None) -> None:
-        """The start lead for an expected throttling (vorhalt.py), only for a next-trip wallbox in the mode direct: the guard
-        holds the wallbox lower than the power it plans its start with. Only shown on the dashboard and used in `_direct_step`;
-        an error leaves the lead at 0 and never stops the plan."""
+        """The start lead for an expected throttling (vorhalt.py) in the mode direct: the guard holds the wallbox lower than the
+        power its latest start is computed with - next trip, and (review 01.12.2026, fund 3) the safety net of mode, buttons and
+        switch at a wallbox one car uses. Only shown on the dashboard and used in `_direct_step`; an error leaves the lead at 0
+        and never stops the plan."""
         v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "not_used", "source": None}
         try:
-            if v.mode != "direct" or self.wallbox_control(v).get("variant") != "trip":
+            variant = self.wallbox_control(v).get("variant") if v.mode == "direct" else None
+            if variant not in ("trip", "mode", "buttons", "switch") or (variant != "trip" and not self._kernel_applies(v)):
                 return
             if self.pause.active(now):
                 v.throttle["reason"] = "paused"
                 return
-            want, by = self._trip_target(v)
+            if variant == "trip":
+                want, by = self._trip_target(v)
+            else:
+                _wish, by, want = self._kernel_target(v)
             if trip_settings(want, by, now, None) is None:
                 v.throttle["reason"] = "no_trip"
                 return
@@ -1762,11 +1782,13 @@ class Plugwhen:
         return caps.get(mb.MODE_KEY[state]) or caps.get("mode_trip")
 
     def _kind_step(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, trip_due: bool,
-                   want: float | None, by: datetime | None, lead: int = 0) -> str | None:
+                   want: float | None, by: datetime | None, lead: int = 0, must: float | None = None) -> str | None:
         """The state of the execution core now (sun, grid, net, base, off; mischbetrieb.py) for every variant of the mode direct,
         and the attribute `mix`. Next trip only (`trip`): the start lead, the learned start and "the wallbox charges in next trip
         by itself". mode/buttons (L3, L4): the latest start at the real departure, the safety net in the grid mode or with start.
-        None: the mode select is not reachable - nothing is forgotten, a latest start that passed is made up for at the next run."""
+        None: the mode select is not reachable - nothing is forgotten, a latest start that passed is made up for at the next run.
+        `must` (mode/buttons/switch, review fund 3): the energy for the departure - the latest start is computed for it, and the
+        safety net ends once it is in (`mischbetrieb.net_limit`)."""
         variant = caps.get("variant")
         trip = variant == "trip"
         if trip:
@@ -1782,27 +1804,32 @@ class Plugwhen:
             return None
         plan = v.charge_plan or {}
         dep_w = mb.departure_written(by, lead, now) if trip_due else None
-        flip = mb.flip_at(dep_w, want, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
-                          self._mix_expected_start(v) if trip else None)
+        flip_kwh = want if trip else must
+        # review fund 1: a current left lower on the wallbox (not Plugwhen's own) charges with less than the car's power
+        flip = mb.flip_at(dep_w, flip_kwh, self._charge_kw(v, caps, now), self._mix_expected_start(v) if trip else None)
+        wb = self.wallbox_now(v)
+        counter = to_kwh(self._float(wb), self._unit(wb)) if wb else None
         if v.plugged is False:   # unplugged: the memory goes, the base setting (next trip) until the car is back
             mb.clear(mine)
             state = "base" if trip_due else "off"
         else:
             mb.release(mine, now)   # the one way ends at the departure it was set for (the car may stay plugged in)
-            state, _why = mb.wanted_mode(
-                trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging),
-                wb_mode=st.state if trip else None, mode_trip=caps.get("mode_trip") if trip else None, now=now, flip=flip,
-                kind=quarter_kind(plan, now),
-                # mode/buttons: a planned quarter hour runs whatever the status says, as in V1 (only "cannot make it" counts)
-                status=plan.get("status") if trip or plan.get("status") == "infeasible" else "planned",
-                bonus=bool(getattr(v, "weekly_bonus", False)) and variant in ("trip", "mode"))
+            # review fund 5: a charge in next trip at noon in Plugwhen's own base setting is the sun's surplus, no one way
+            surplus = trip and mb.trip_surplus(mine.get("mix_state"), getattr(v, "sun_kw_now", None), now, flip)
+            ask = {"trip_due": trip_due, "charging": bool(v.charging), "wb_mode": st.state if trip else None,
+                   "mode_trip": caps.get("mode_trip") if trip else None, "now": now, "kind": quarter_kind(plan, now),
+                   "bonus": bool(getattr(v, "weekly_bonus", False)) and variant in ("trip", "mode")}
+            # mode/buttons: a planned quarter hour runs whatever the status says, as in V1 (only "cannot make it" counts)
+            status = plan.get("status") if trip or plan.get("status") == "infeasible" else "planned"
+            state, _why = mb.wanted_mode(mix_net=bool(mine.get("mix_net")), flip=flip, status=status, surplus=surplus, **ask)
+            if not trip and mb.net_limit(mine, state, energy_kwh=flip_kwh, counter=counter, must_kwh=must):
+                # review fund 3: the safety net has charged what the departure needs - the plan's windows count again
+                state, _why = mb.wanted_mode(mix_net=False, flip=None, status="planned", **ask)
             until = mb.kind_until(plan, now)
             if state == "sun" and until is None:   # the sun bonus (G): one quarter hour at a time, decided again at its end
                 until = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + mb.QUARTER
             # review B3: a grid window ends once the energy planned for it is in (wallbox counter, else the state of charge)
-            wb = self.wallbox_now(v)
-            state = mb.grid_window(mine, state, now, plan, until,
-                                   counter=to_kwh(self._float(wb), self._unit(wb)) if wb else None, soc=v.soc,
+            state = mb.grid_window(mine, state, now, plan, until, counter=counter, soc=v.soc,
                                    capacity=float(v.cfg.get(V_CAPACITY) or 60.0), efficiency=self.efficiency_of(v))
             state = mb.settle(mine, state, now, until, dep=by, ended=bool(mine.get("mix_grid_done")))
         v.mix = mb.view(mine, state, now, flip, plan, modes)
@@ -2086,7 +2113,12 @@ class Plugwhen:
                 elif variant == "trip":
                     want, by = self._trip_target(v)
                     wb = self.hass.states.get(caps["mode"])   # a mode that cannot be read counts as next trip, as before
-                    lead = self._trip_lead(v, mine_trip, wb is None or wb.state in _BAD or wb.state == caps.get("mode_trip"))
+                    in_trip = wb is None or wb.state in _BAD or wb.state == caps.get("mode_trip")
+                    # review fund 5: the sun's surplus in Plugwhen's own base setting does not freeze the start lead
+                    surplus = in_trip and self._mix_applies(v, caps) and mb.trip_surplus(
+                        mine_trip.get("mix_state"), getattr(v, "sun_kw_now", None), now,
+                        dt_util.parse_datetime(str((v.mix or {}).get("flip_at") or "")))
+                    lead = self._trip_lead(v, mine_trip, in_trip and not surplus)
                     ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), lead)
                     if ts:
                         mine = self._direct.setdefault(v.sub_id, {})
@@ -2139,8 +2171,10 @@ class Plugwhen:
                     # (V1), a minimum time between switches, a window ends at its end, the safety net at the latest start
                     kernel = self._kernel_applies(v)
                     if kernel:
-                        want, by = self._trip_target(v)
-                        state = self._kind_step(v, caps, mine_trip, now, mb.kernel_due(want, by, now, v.charge_plan), want, by)
+                        want, by, must = self._kernel_target(v)   # review fund 3: the net for the departure, not the whole wish
+                        lead = int((v.throttle or {}).get("lead_min") or 0)   # fund 3: the start lead for mode/buttons too
+                        state = self._kind_step(v, caps, mine_trip, now, mb.kernel_due(want, by, now, v.charge_plan), want, by,
+                                                lead, must=must)
                         state = state or str(mine_trip.get("mix_state") or "base")   # not reachable: nothing changes
                         grid = state == "grid"   # H only in planned grid quarter hours; the safety net with the full current
                     else:   # two cars at the wallbox: by the kind of the quarter hour only, as before
@@ -2259,7 +2293,11 @@ class Plugwhen:
         if v.mode != "direct" or mix.get("state") not in ("sun", "grid", "base"):
             return None, None
         flip = dt_util.parse_datetime(str(mix.get("flip_at") or ""))
-        want, _by = self._trip_target(v)
+        try:
+            trip = self.wallbox_control(v).get("variant") == "trip"
+        except Exception:  # noqa: BLE001 - as before: the energy next trip is given
+            trip = True
+        want = self._trip_target(v)[0] if trip else self._kernel_target(v)[2]   # review fund 3: mode/buttons count the departure
         return (flip, float(want)) if flip is not None and want else (None, None)
 
     async def _safety_step(self, v: Vehicle, now: datetime) -> None:

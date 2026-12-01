@@ -39,7 +39,9 @@ SUN_CHOICES = ("sun_only", "sun_min")    # L11 (J): only sun / sun plus minimum 
 SUN_DEFAULT = "sun_only"
 GRID_SLACK_KWH = 0.05                   # a grid window counts as delivered this close to its planned energy
 GRID_KEYS = ("mix_grid_kwh", "mix_grid_c0", "mix_grid_s0", "mix_grid_until", "mix_grid_done")
-KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for") + GRID_KEYS
+NET_KEYS = ("mix_net_kwh", "mix_net_c0", "mix_net_done")   # the energy limit of the safety net without next trip (fund 3)
+KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for") + GRID_KEYS + NET_KEYS
+SURPLUS_NEAR = timedelta(hours=1)        # a charge in next trip this close to the latest start is the wallbox's own start
 MODE_KEY = {"sun": "mode_sun", "grid": "mode_grid", "net": "mode_trip", "base": "mode_trip"}   # state -> option of the wallbox
 STATES = ("sun", "grid", "net", "base", "off")
 
@@ -88,13 +90,15 @@ def flip_at(dep_w: datetime | None, energy_kwh: float | None, max_kw: float, exp
 
 
 def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, mode_trip: Any, now: datetime,
-                flip: datetime | None, kind: str | None, status: str | None, bonus: bool = False) -> tuple[str, str]:
+                flip: datetime | None, kind: str | None, status: str | None, bonus: bool = False,
+                surplus: bool = False) -> tuple[str, str]:
     """(state, why) - the first decision that applies wins (E 3; pause, "charge now" and a short gap of the state of charge come
     before it in the coordinator):
 
     1. no trip in the next 24 hours (or too little energy): off - the sun mode as before, the memory is cleared;
     3. next trip was switched on for this departure already: net (one way);
-    4. the wallbox charges in next trip by itself: net;
+    4. the wallbox charges in next trip by itself: net - not when that is probably the sun's surplus in Plugwhen's own base
+       setting (`surplus`, `trip_surplus`; review 01.12.2026, fund 5);
     5. the latest start is reached (or the plan cannot make it): net;
     6. a grid quarter hour of a planned plan: grid;
     7. a sun quarter hour: sun;
@@ -105,7 +109,7 @@ def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, 
         return "off", "no_trip"
     if mix_net:
         return "net", "latched"
-    if charging and wb_mode is not None and wb_mode == mode_trip:
+    if charging and wb_mode is not None and wb_mode == mode_trip and not surplus:
         return "net", "wallbox_trip"
     if reached(now, flip):
         return "net", "flip"
@@ -118,6 +122,41 @@ def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, 
     if bonus:
         return "sun", "bonus"
     return "base", "gap"
+
+
+def trip_surplus(state: str | None, sun_kw_now: float | None, now: datetime, flip: datetime | None) -> bool:
+    """Is a charge in next trip probably the sun's surplus (review 01.12.2026, fund 5, the rest of B1)? Plugwhen itself put the
+    wallbox into next trip as the base setting (`state` base: a gap between sun windows), the sun shines now and the latest start
+    is more than `SURPLUS_NEAR` away. Then it neither starts the one way nor freezes the start lead; at night (no sun) or close to
+    the latest start it is the wallbox's own start, as before."""
+    if state != "base" or sun_kw_now is None or float(sun_kw_now) < MIN_SUN_KW:
+        return False
+    return flip is None or _utc(now) < _utc(flip) - SURPLUS_NEAR
+
+
+def net_limit(mem: dict[str, Any], state: str, *, energy_kwh: float | None, counter: float | None,
+              must_kwh: float | None) -> bool:
+    """The energy limit of the safety net of a wallbox without next trip (review 01.12.2026, fund 3): the grid mode, start or on
+    charge at full power until the departure. The net was started for `energy_kwh` (the energy for the departure at its latest
+    start); it has done its part once the need for the departure (`must_kwh`) is below MIN_KWH or the wallbox counter shows that
+    energy since its start. True: done (stays done until the net ends), then the plan's windows count again (the rest of a wish
+    beyond the departure is no reason for full power). Other states forget the limit. Changes `mem` in place."""
+    if state != "net":
+        for k in NET_KEYS:
+            mem.pop(k, None)
+        return False
+    if mem.get("mix_net_done"):
+        return True
+    if "mix_net_kwh" not in mem:
+        mem["mix_net_kwh"] = round(float(energy_kwh), 3) if energy_kwh else None
+        mem["mix_net_c0"] = counter
+    done = must_kwh is not None and float(must_kwh) < MIN_KWH
+    c0, kwh = mem.get("mix_net_c0"), mem.get("mix_net_kwh")
+    if not done and c0 is not None and counter is not None and kwh is not None and float(counter) >= float(c0):
+        done = float(counter) - float(c0) >= float(kwh) - GRID_SLACK_KWH
+    if done:
+        mem["mix_net_done"] = True
+    return done
 
 
 def exec_target(variant: str | None, state: str, caps: dict[str, Any]) -> Any:
