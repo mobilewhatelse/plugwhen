@@ -41,7 +41,7 @@ def render(content: str, attrs: dict) -> str:
     return env.from_string(content).render(states=States(), state_attr=lambda e, a: attrs.get(a))
 
 CAR = [{"name": "Car", "ids": {k: f"{d}.car_{k}" for k, d in ENTITY_KEYS.items()}}]
-KEYS = ("throttle_lead_min", "p_eff_kw", "throttle_reason")
+KEYS = ("throttle_lead_min", "p_eff_kw", "throttle_reason", "throttle_source")   # source: plan | estimate (reserve plan)
 LINE = {"de": "Start 45 min früher wegen erwarteter Drosselung", "en": "Start 45 min earlier because throttling is expected"}
 
 
@@ -86,6 +86,10 @@ class TranslationTests(unittest.TestCase):
                 self.assertTrue(all(attrs[k]["name"] for k in KEYS))
         de = json.loads((ROOT / "translations/de.json").read_text(encoding="utf-8"))
         self.assertEqual(de["entity"]["sensor"]["charge_plan"]["state_attributes"]["throttle_lead_min"]["name"], "Startvorhalt Drosselung")
+        for name in ("strings.json", "translations/en.json", "translations/de.json"):
+            t = json.loads((ROOT / name).read_text(encoding="utf-8"))
+            src = t["entity"]["sensor"]["charge_plan"]["state_attributes"]["throttle_source"]
+            self.assertEqual(set(src["state"]), {"plan", "estimate"}, name)
 
 
 if __name__ == "__main__":

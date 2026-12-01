@@ -370,6 +370,13 @@
               "not_used": "Nicht verwendet (nur Betriebsart direct mit Abfahrtsmodus)",
               "error": "Nicht berechnet"
             }
+          },
+          "throttle_source": {
+            "name": "Quelle der Reserve",
+            "state": {
+              "plan": "Plan des Wächters",
+              "estimate": "Geschätzt aus der Prognose"
+            }
           }
         }
       },

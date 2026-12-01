@@ -370,6 +370,13 @@
               "not_used": "Not used (only mode direct with next-trip mode)",
               "error": "Not computed"
             }
+          },
+          "throttle_source": {
+            "name": "Source of the reserve",
+            "state": {
+              "plan": "Plan of the guard",
+              "estimate": "Estimated from the forecast"
+            }
           }
         }
       },
