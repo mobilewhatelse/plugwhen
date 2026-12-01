@@ -566,6 +566,110 @@ plan's higher target) or until the car is unplugged, then Plugwhen goes back to 
 in *Learn* and *Off* Plugwhen does not switch and only says so. With *Message: charge done* on, a message tells the energy, the sun share
 and the battery after each charge.
 
+## The new functions since 0.10.2 at a glance: when each one acts and how to switch it off
+
+All of this is in the unreleased versions 0.10.3 and 0.11.0 (see the [changelog](../CHANGELOG.md)). The details of each function are in
+the sections above; this section answers three questions per function: in which mode does it act, what does it never do, and how
+do you switch it off. Short questions and answers: [FAQ](FAQ.md).
+
+**The basic rule.** Only the modes *Direct* and *Via evcc* ever switch something, and *Via evcc* only writes into evcc. Plugwhen
+never switches anything in *Learn* and *Off*; it gives back what it set itself. But **the plan and the display are computed in every
+mode** (Direct, Via evcc, Learn, Off): the rules that only change the numbers apply everywhere. The rules that need to switch
+the wallbox (and their lines on *Today*) belong to *Direct*.
+
+| Function | Direct | Via evcc | Learn / Off | Switch it off |
+|---|---|---|---|---|
+| Sun counts only when the car can use it; plan follows the plug-in habit; fill with one trip; weekend deadline; full charge deadline | yes | yes (evcc gets target and departure as before) | planned and shown, nothing switched | no switch (see below) |
+| Sun charging plan (graphic, view *Week*) | yes | yes, with the line "evcc charges by its own plan" | yes | no switch; without a solar forecast there is none |
+| Start/stop and switch wallbox plan no sun | yes | no (plan as before) | no (plan as before) | not a setting: a property of the wallbox |
+| Mixed mode (next-trip wallbox) | yes, switch *Mixed mode*, default on | no | no | switch *Mixed mode* off |
+| Calm and safe switching, safety net (mode change, start/stop, switch) | yes | no | no | no switch |
+| Start lead for an expected throttling | yes | no (evcc plans itself) | no (shown as "not used") | no own switch (see below) |
+| Charging current to plan | yes, switch default **off** | no | no, given back | switch *Charging current to plan* off |
+| Sun charging: sun plus minimum current | yes, select default *Only sun* | only a hint in *Plan for evcc* | no | select *Sun charging* to *Only sun* |
+| Generic wallbox (switch on/off) | yes | no | no | do not choose *Direct*; or remove the fields *Wallbox switch* / *Charging current* |
+| Charge now | yes | yes (evcc mode `now`) | only a hint | do not press the button |
+| Pause | all modes: nothing is switched, what Plugwhen set is given back | evcc plan and mode given back | nothing to give back | select *Pause* to *Off* |
+| Message: charge done | yes | yes | yes | switch *Message: charge done* (default off) |
+| Costs in € | all modes (from the local charge log) | yes (evcc's session costs are not read) | yes | leave *Energy price per kWh* empty |
+| evcc notes (loadpoint *off*, charge limit, evcc's planned start) | only read | yes | yes, when evcc is set up | nothing is written, nothing to switch off |
+
+**Which functions have no switch, and why.** *Honestly: for three of them there is none.* (B) The sun counts only when the car can use
+it, (C) the fill with one trip ahead and (L1) the plan to the next departure that follows the plug-in habit are corrections of
+the planning itself, not options. The only handle: with *Charge for this many days at once* set to **1** the plan for several
+days does not exist, so rule B and rule C have nothing to act on; rule L1 stays (it concerns the plan to the next departure). The
+weekend deadline and the full charge deadline have no switch of their own either: without a solar forecast they do nothing; the full
+charge's deadline and its sun bonus go away with the switch *Once a week full* off. The start lead has no switch of its own: it
+disappears when the guard is not chosen, not *active* or paused, or its switch *Throttle ahead by forecast* (in the guard) is off.
+
+**What each function never does.**
+
+- *Charging current to plan* never raises a current (neither one a person or the guard lowered), never starts a charge below the
+  maximum current, never acts in the solar mode or in next trip, never writes in *Via evcc*, *Learn*, *Off* or during a pause, and
+  never at a wallbox two cars use. It writes only in grid quarter hours (or between start and stop).
+- *Mixed mode* never switches back from next trip once the safety net started for a departure (until the departure or the
+  unplugging), switches at most every 10 minutes (from grid back to solar 30 minutes), and never touches a wallbox two cars use.
+- *Start lead* writes nothing but the earlier departure time; the energy stays the same, the wallbox stops by itself. No message.
+- *Weekend* and *Full charge deadline* never delay a trip: a trip on the weekend comes first, a plan that would miss the target
+  falls back to the normal plan.
+- *Sun plus minimum current* never switches below the minimum current really on the wallbox, never where the forecast now is below
+  1 kW, never at a wallbox two cars use, and never changes an evcc loadpoint.
+- *Generic wallbox* does not stop with 0 A (not built) and has no sun of its own: grid only in the plan.
+- *Charge now*, *Pause* and the messages never charge or message in *Learn* and *Off* (a hint instead).
+- *Costs* never read evcc's session costs and never show a cost without an energy price.
+
+**The Learn and Off modes in detail.** *Learn* and *Off* switch nothing and give back everything Plugwhen set (wallbox modes, start/stop,
+the switch, the current, next-trip values stay on the wallbox as written, evcc plan and mode). The plan, *Ready to switch?*, the
+sun charging plan, the weekend and full charge deadlines, the costs and the look-ahead are still computed with the new rules, so
+the card *Today* and the plan show what Plugwhen would plan. The one difference in the planning: a wallbox with *Start/stop only* or
+a switch plans **no sun only in Direct**; in the other modes the plan counts the sun as before (the code applies this rule only when the mode is *Direct*). The switching lines ("Grid in Default from 02:15", "Safety net Start from 04:00",
+the start lead) are shown only in *Direct*; in *Learn* the sensor *Would switch* says what Plugwhen would decide.
+
+**Charging current to plan in detail (the case people ask most).**
+
+- *When:* only in *Direct*, only with the switch on, and only while Plugwhen lets the wallbox charge from the grid itself:
+  *Mode change* in grid quarter hours, *Start/stop only* and a switch between start and stop (current set before turning on, back
+  after turning off), a next-trip wallbox only in the grid quarter hours of the mixed mode (Default). Never in the solar mode and never in next trip.
+- *What it computes:* A = planned kW · 1000 / (230 V · phases), rounded down, at least 6 A, at most the maximum. Up to 0.5 kW
+  below the full power counts as the full power (nothing written). Phases come from the wallbox's phase sensor, else from the car's
+  power and the wallbox's maximum; a list entry is the next smaller one. Example three phases: 7.4 kW gives 10 A (6.9 kW).
+- *Never raises:* Plugwhen only lowers. It never starts below the maximum current (a lower value is the guard's or yours, and the guard
+  would take Plugwhen's value for its original), and never raises a value somebody else lowered. Its own value may go up again, never above the original.
+- *Hand change:* a value that is not the one Plugwhen wrote counts as foreign when it is seen after the 120 seconds a written value
+  may take to show up, or when it was seen before: from then on Plugwhen keeps its hands off until the window ends. The 120-second
+  wait only decides whether a new value is already visible or still on its way.
+- *The guard has the last word:* if the guard throttles the same current setting, its value wins at every moment. Plugwhen gives back
+  at the end of the window, and while the value is still lower because the guard throttles, it waits for the guard to let go for up to
+  6 hours and then restores its own original (so the guard never keeps Plugwhen's lowered value as its "original"). If somebody raises the
+  current meanwhile, that value stays.
+- *Give back:* at the window's end, at a pause, at *Learn*, *Off*, *Via evcc*, at unplugging and at *Charge now* (first the current, then
+  full power), but only while the value is still Plugwhen's. After a restart only with the stored record.
+- *Which entity:* a current setting that the guard regulates wins; else the one found on the wallbox's device; the field *Charging
+  current* of the car wins over both. With **several candidates** and no guard Plugwhen shows them but **writes nothing**
+  (*Ready to switch?* says so).
+- *Assumptions to check at the car (not verified):* whether the wallbox's phases switch automatically at low currents (the power is
+  then lower than planned; the next run plans the rest again), and how the guard behaves when Plugwhen lowers before its first intervention.
+
+**Assumptions at a Wattpilot, to check at the car (not verified).** That the Wattpilot charges with the sun's surplus by itself in
+*Eco* and in *Next Trip* (the manual says "the wallbox still uses the sun first" for next trip: that is the wallbox's documented
+behaviour, not something Plugwhen measures). That it keeps counting the next-trip energy after a part of the charge in *Default*. That switching
+Eco, next trip, Eco does not start the session anew. Until these are checked, Plugwhen reaches the target through the safety net
+(next trip from the latest start on), not through these assumptions.
+
+**Pause, Charge now and *Charge done* in a few more words.**
+
+- *Pause* (select, off / 1 / 2 / 4 / 8 / 24 hours; the pause is kept over a restart and in Plugwhen's store, not in the select). While it
+  runs: nothing is switched, Plugwhen gives back what it set (also evcc plan and loadpoint mode, only when evcc is set up), the
+  start lead is 0, the safety check rests, reminders and messages rest, a pending *Charge done* message is dropped, planning and
+  dashboard go on. Ending it: the time runs out (one message where it was entered) or *Off*. With the quarter-hour peak guard and
+  *Link pause with Guard* on, the one set last wins, the other follows by reading `pause_until`, `pause_set_at`, `pause_source`.
+- *Charge now* (button per car): full power up to the target (at least the everyday limit, default 80 %, or the plan's higher target)
+  or until unplugged; the guard still limits the peak. During a pause it does nothing but say so.
+- *Charge done* (switch, default off): one message per finished charge through the car's notify services (nothing without notify
+  services), with energy, the sun share only when measured and the battery only when known.
+
+**After updating:** create the dashboard again (*Create dashboard*) to get all new cards and lines.
+
 ## Entities per vehicle
 
 | Entity | |
