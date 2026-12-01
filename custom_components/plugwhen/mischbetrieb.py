@@ -25,8 +25,10 @@ from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
     from .direct import LEAD_MIN_AHEAD, quarter_kind
+    from .plan import next_quarter
 except ImportError:  # pragma: no cover
     from direct import LEAD_MIN_AHEAD, quarter_kind
+    from plan import next_quarter
 
 MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base waits this long after the last switch
 SAFETY_MARGIN = timedelta(minutes=20)    # next trip this much before the latest start
@@ -176,7 +178,7 @@ def kind_until(plan: dict[str, Any] | None, now: datetime) -> datetime | None:
         return next((w["end"] for w in (plan or {}).get("windows") or [] if w["start"] <= now < w["end"]), None)
     t = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
     while kinds.get(t) == kind:
-        t += QUARTER
+        t = next_quarter(t)   # real quarter hours, also on the nights the clock changes
     return t
 
 

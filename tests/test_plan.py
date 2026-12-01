@@ -323,5 +323,53 @@ class GridFromTest(unittest.TestCase):
         self.assertEqual(a["quarters"], b["quarters"])
 
 
+class ClockChangeTest(unittest.TestCase):
+    """Review 01.12.2026 (Opus 6, with a script): on 28.03.2027 the clock goes from 02:00 to 03:00. The plan counted the quarter
+    hours by the wall clock: 28 keys for 24 real quarter hours, energy planned in 02:xx that no wallbox step ever reaches."""
+
+    VIE = __import__("zoneinfo").ZoneInfo("Europe/Vienna")
+
+    def spring(self, **kw):
+        now = datetime(2027, 3, 28, 0, 0, tzinfo=self.VIE)
+        dep = datetime(2027, 3, 28, 7, 0, tzinfo=self.VIE)    # 6 real hours
+        args = dict(now=now, departure=dep, need_kwh=80.0, max_kw=11.0, min_kw=1.4)
+        args.update(kw)
+        return make_plan(**args)
+
+    def test_spring_only_real_quarter_hours(self):
+        p = self.spring()
+        self.assertEqual(len(p["quarters"]), 24)
+        self.assertFalse(any(t.hour == 2 for t in p["quarters"]))
+        self.assertLessEqual(p["planned_kwh"], 66.0 + 1e-6)     # 6 h x 11 kW, not 7 h
+        self.assertEqual(p["status"], "infeasible")
+
+    def test_every_planned_quarter_hour_is_reached_by_the_wallbox(self):
+        # mode and buttons switch by quarter_kind(plan, now) with the real time: the planned energy must be reachable
+        from direct import quarter_kind
+
+        p = self.spring(need_kwh=40.0)
+        t, reached = datetime(2027, 3, 27, 23, 0, tzinfo=timezone.utc), 0.0   # 00:00 in Vienna
+        while t < datetime(2027, 3, 28, 5, 0, tzinfo=timezone.utc):
+            local = t.astimezone(self.VIE)
+            if quarter_kind(p, local + timedelta(minutes=1)) is not None:
+                reached += p["quarters"][local.replace(minute=(local.minute // 15) * 15)] * 0.25
+            t += timedelta(minutes=15)
+        self.assertAlmostEqual(reached, p["planned_kwh"], places=1)
+
+    def test_one_window_over_the_change(self):
+        p = self.spring(need_kwh=66.0)
+        self.assertEqual(len(p["windows"]), 1)
+        self.assertEqual(p["windows"][0]["end"], datetime(2027, 3, 28, 7, 0, tzinfo=self.VIE))
+
+    def test_autumn_never_promises_more_than_the_real_hours(self):
+        # 31.10.2027: 8 real hours, the repeated hour keeps one key per clock time (counted once, as before): never more
+        now = datetime(2027, 10, 31, 0, 0, tzinfo=self.VIE)
+        dep = datetime(2027, 10, 31, 7, 0, tzinfo=self.VIE)
+        p = make_plan(now=now, departure=dep, need_kwh=200.0, max_kw=11.0, min_kw=1.4)
+        self.assertEqual(len(p["quarters"]), 28)
+        self.assertLessEqual(p["planned_kwh"], 88.0)
+        self.assertEqual(len(p["windows"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

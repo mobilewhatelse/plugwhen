@@ -47,6 +47,22 @@ def _utc(t: datetime) -> datetime:
     return t.astimezone(timezone.utc) if t.tzinfo is not None else t
 
 
+QUARTER = timedelta(minutes=15)
+
+
+def next_quarter(t: datetime) -> datetime:
+    """The start of the next quarter hour as a key of the plan: 15 real minutes on (review 01.12.2026: on 28.03.2027 the wall
+    clock has no 02:00-02:59; counted by the clock the plan had 28 quarter hours for 24 real ones and planned energy at times no
+    wallbox step ever reaches). On the night the clock goes back the repeated hour keeps one key per clock time (the plan's
+    times are clock times; its first run counts, the second finds the same key), as before."""
+    if t.tzinfo is None:
+        return t + QUARTER
+    nxt = (_utc(t) + QUARTER).astimezone(t.tzinfo)
+    while nxt.replace(tzinfo=None) <= t.replace(tzinfo=None):   # the repeated hour in autumn
+        nxt = (_utc(nxt) + QUARTER).astimezone(t.tzinfo)
+    return nxt
+
+
 def make_plan(
     now: datetime,
     departure: datetime,
@@ -97,15 +113,17 @@ def make_plan(
         result["status"] = "infeasible"
         result["shortfall_kwh"] = round(need_kwh, 2)
         return result
-    result["latest_start"] = departure - timedelta(hours=need_kwh / max_kw)
+    latest = _utc(departure) - timedelta(hours=need_kwh / max_kw)
+    result["latest_start"] = latest.astimezone(departure.tzinfo) if departure.tzinfo is not None else latest
 
     known = {q["t"]: q for q in (load or [])}
     first = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
     quarters = []
     t = first
-    while t < departure:
-        end = t + timedelta(minutes=15)
-        frac = (min(end, departure) - max(t, now)).total_seconds() / 900.0
+    while _utc(t) < _utc(departure):
+        end = next_quarter(t)
+        # in real minutes: the quarter hour itself is 15 minutes long, also before a key that skips the repeated hour
+        frac = (min(_utc(t) + QUARTER, _utc(departure)) - max(_utc(t), _utc(now))).total_seconds() / 900.0
         if frac > 0.05 and not (blocked and t in blocked):
             q = known.get(t)
             high = q["high"] if q is not None and q.get("high") is not None else DEFAULT_HIGH_KW
@@ -203,7 +221,7 @@ def make_plan(
     cur: dict[str, Any] | None = None
     for t in sorted(plan):
         v = plan[t]
-        end = t + timedelta(minutes=15)
+        end = next_quarter(t)
         e, a = v["kw"] * QUARTER_H * v["frac"], v["avail"] * QUARTER_H * v["frac"]
         if cur is not None and cur["end"] == t:
             cur["end"] = end
@@ -236,7 +254,7 @@ def _fold_small_pieces(plan: dict[datetime, dict[str, float]], qmap: dict[dateti
     while True:
         pieces: list[list[datetime]] = []
         for t in sorted(plan):
-            if pieces and pieces[-1][-1] + timedelta(minutes=15) == t:
+            if pieces and next_quarter(pieces[-1][-1]) == t:
                 pieces[-1].append(t)
             else:
                 pieces.append([t])

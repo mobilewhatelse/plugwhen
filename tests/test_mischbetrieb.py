@@ -149,6 +149,13 @@ class DstTests(unittest.TestCase):
         self.assertTrue(mb.reached(second, flip))
         self.assertFalse(mb.reached(datetime(2027, 10, 31, 2, 30, tzinfo=self.VIE), flip))   # the first 02:30 (CEST)
 
+    def test_a_window_over_the_spring_change_ends_at_its_end(self):
+        # review 01.12.2026 (Opus 6): 00:00-07:00 all grid; the end of the run is 07:00, not "02:00" (a time that does not exist)
+        from plan import make_plan
+
+        p = make_plan(datetime(2027, 3, 28, 0, 0, tzinfo=self.VIE), datetime(2027, 3, 28, 7, 0, tzinfo=self.VIE), 66.0, 11.0, 1.4)
+        self.assertEqual(mb.kind_until(p, datetime(2027, 3, 28, 1, 35, tzinfo=self.VIE)), datetime(2027, 3, 28, 7, 0, tzinfo=self.VIE))
+
     def test_trip_time_on_the_wallbox(self):
         dep = datetime(2027, 3, 28, 4, 0, tzinfo=self.VIE)
         self.assertEqual(trip_settings(22.0, dep, dep - timedelta(hours=6), "kWh", 90)["time"], "01:30:00")
