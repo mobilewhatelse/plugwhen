@@ -429,6 +429,51 @@ class MixedModeSafetyTests(unittest.TestCase):
             sicherheit.check = saved
 
 
+class MixSwitchTests(unittest.TestCase):
+    """The switch "mixed mode": default on, the last state after a restart, off gives the old behaviour at the next run."""
+
+    def switch(self, last):
+        from custom_components.plugwhen.switch import MixModeSwitch
+
+        v = car(plan=spring())
+        v.mix_mode = None
+        plug = SimpleNamespace(signal="x", async_recompute=lambda vehicle: asyncio.sleep(0))
+        sw = MixModeSwitch(plug, v)
+        sw.hass = SimpleNamespace()
+        sw.async_on_remove = lambda f: None
+        sw.async_write_ha_state = lambda: None
+
+        async def last_state():
+            return last
+        sw.async_get_last_state = last_state
+        import custom_components.plugwhen.entity as ent
+        saved = ent.async_dispatcher_connect
+        ent.async_dispatcher_connect = lambda *a: (lambda: None)
+        try:
+            from homeassistant.helpers.restore_state import RestoreEntity
+            saved_added = RestoreEntity.async_added_to_hass
+
+            async def added(self):
+                return None
+            RestoreEntity.async_added_to_hass = added
+            try:
+                run(sw.async_added_to_hass())
+            finally:
+                RestoreEntity.async_added_to_hass = saved_added
+        finally:
+            ent.async_dispatcher_connect = saved
+        return sw, v
+
+    def test_default_on_and_restored(self):
+        self.assertTrue(self.switch(None)[1].mix_mode)
+        self.assertTrue(self.switch(SimpleNamespace(state="on"))[1].mix_mode)
+        sw, v = self.switch(SimpleNamespace(state="off"))
+        self.assertFalse(v.mix_mode)
+        self.assertEqual(sw.unique_id, "sub_mix_mode")
+        run(sw.async_turn_on())
+        self.assertTrue(sw.is_on)
+
+
 class MixedModeTimerTests(unittest.TestCase):
     """E 3 "Takt": while a sun or grid state is active, one run right after the next quarter-hour border."""
 

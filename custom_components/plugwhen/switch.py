@@ -1,5 +1,6 @@
 """Switches per vehicle (the last state is restored after a restart): learn the kilometres per weekday, warn (both default on),
-once a week full (default off), the message "charge done" (default off, 0.11.0). Of Plugwhen itself: share anonymous data,
+once a week full (default off), the message "charge done" (default off, 0.11.0), the mixed mode of a next-trip wallbox
+(default on, 0.11.0). Of Plugwhen itself: share anonymous data,
 link the pause with the guard's (default on, 0.11.0)."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from .entity import PlugwhenEntity, PlugwhenMainEntity
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v)]
+        add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
     add([ShareSwitch(plug), PauseCoupledSwitch(plug)])
 
@@ -240,6 +241,36 @@ class NotifyDoneSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs) -> None:
         self.vehicle.notify_done = False
         self.async_write_ha_state()
+
+
+class MixModeSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
+    """*Mixed mode* (0.11.0, default on): only for a wallbox with its own next-trip mode in the mode direct. On: the sun quarter
+    hours of the plan in the wallbox's sun mode, the grid quarter hours in its grid mode, next trip at the latest start and in
+    between (mischbetrieb.py). Off: next trip for the whole time before a departure, as before - the quick way back."""
+
+    _attr_icon = "mdi:solar-power-variant-outline"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "mix_mode")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.mix_mode = last is None or last.state != "off"   # default on
+
+    @property
+    def is_on(self) -> bool:
+        return self.vehicle.mix_mode
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.vehicle.mix_mode = True
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.vehicle.mix_mode = False
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
 
 
 class PauseCoupledSwitch(PlugwhenMainEntity, SwitchEntity, RestoreEntity):

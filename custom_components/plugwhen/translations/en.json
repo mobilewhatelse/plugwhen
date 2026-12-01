@@ -483,6 +483,9 @@
       },
       "notify_done": {
         "name": "Message: charge done"
+      },
+      "mix_mode": {
+        "name": "Mixed mode"
       }
     },
     "number": {

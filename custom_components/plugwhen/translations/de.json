@@ -483,6 +483,9 @@
       },
       "notify_done": {
         "name": "Meldung: Ladung fertig"
+      },
+      "mix_mode": {
+        "name": "Mischbetrieb"
       }
     },
     "number": {

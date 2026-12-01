@@ -86,5 +86,37 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(de["entity"]["sensor"]["charge_plan"]["state_attributes"]["mix"]["name"], "Mischbetrieb")
 
 
+class SwitchTests(unittest.TestCase):
+    """The switch "mixed mode" per car (default on; only the mode direct with a next-trip wallbox uses it)."""
+
+    def test_entity_and_settings_tile(self):
+        self.assertEqual(ENTITY_KEYS["mix_mode"], "switch")
+        for lang, name in (("de", "Mischbetrieb"), ("en", "Mixed mode")):
+            settings = cards(build_views(CAR, lang), "einstellungen")
+            tile = [c for c in settings if c.get("entity") == "switch.car_mix_mode"]
+            self.assertEqual([(t["type"], t["name"]) for t in tile], [("tile", name)])
+
+    def test_older_ids_still_build(self):
+        old = [{"name": "Car", "ids": {k: v for k, v in CAR[0]["ids"].items() if k != "mix_mode"}}]
+        self.assertNotIn("mix_mode", json.dumps(build_views(old, "de")))
+
+    def test_names(self):
+        for name in ("strings.json", "translations/en.json", "translations/de.json"):
+            t = json.loads((ROOT / name).read_text(encoding="utf-8"))
+            self.assertTrue(t["entity"]["switch"]["mix_mode"]["name"], name)
+        de = json.loads((ROOT / "translations/de.json").read_text(encoding="utf-8"))
+        self.assertEqual(de["entity"]["switch"]["mix_mode"]["name"], "Mischbetrieb")
+
+    def test_default_on_and_restored(self):
+        src = (ROOT / "switch.py").read_text(encoding="utf-8")
+        self.assertIn("class MixModeSwitch", src)
+        body = src[src.index("class MixModeSwitch"):]
+        nxt = body.find("\nclass ", 1)
+        body = body[:nxt] if nxt > 0 else body
+        self.assertIn('super().__init__(plug, vehicle, "mix_mode")', body)
+        self.assertIn('last is None or last.state != "off"', body)   # default on, the last state after a restart
+        self.assertIn("MixModeSwitch(plug, v)", src)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ ENTITY_KEYS = {
     "notice_enabled": "switch", "switch_ready": "sensor", "sun_share": "sensor",
     "weekly_full": "switch", "weekly_target": "number", "days_ahead": "number", "daily_cap": "number",
     "boost": "button", "notify_done": "switch",   # 0.11.0: "Charge now" and the message "charge done"
+    "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -157,7 +158,7 @@ TEXT = {
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
-        boost="Jetzt laden", notify_done="Meldung: Ladung fertig",
+        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -299,7 +300,7 @@ TEXT = {
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
-        boost="Charge now", notify_done="Message: charge done",
+        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -663,6 +664,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             _setting(ids["learn_km"], t["learn"]),
             _setting(ids["notice_enabled"], t["notice"]),
             *([_setting(ids["notify_done"], t["notify_done"])] if ids.get("notify_done") else []),
+            *([_setting(ids["mix_mode"], t["mix_mode"])] if ids.get("mix_mode") else []),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
         ]},
         {"type": "grid", "cards": [
