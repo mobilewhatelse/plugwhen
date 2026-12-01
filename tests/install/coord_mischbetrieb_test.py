@@ -128,5 +128,67 @@ class QuarterKindModeTests(unittest.TestCase):
         self.assertEqual(p.states[MODE], "Default")
 
 
+class CurrentDetectTests(unittest.TestCase):
+    """V2: the current setting of the user's Wattpilot is found through the detection (not written in), the guard's entity wins."""
+
+    WB = "number.wattpilot_91078174_max_ladestrom"
+
+    def setUp(self):
+        from homeassistant.helpers import entity_registry as er
+
+        self.er = er
+        self._saved = (er.async_get, er.async_entries_for_device)
+        ents = [SimpleNamespace(entity_id=e, domain=e.split(".")[0], device_id="dev")
+                for e in ("select.wattpilot_91078174_lademodus", "time.wattpilot_91078174_nachste_abfahrtszeit",
+                          "number.wattpilot_91078174_nachste_fahrt_laden", self.WB, "number.wattpilot_91078174_ampere_limit",
+                          "select.wattpilot_91078174_phasenumschaltung", "sensor.wattpilot_91078174_energie")]
+        reg = SimpleNamespace(async_get=lambda eid: next((e for e in ents if e.entity_id == eid), None))
+        er.async_get = lambda hass: reg
+        er.async_entries_for_device = lambda r, device: ents if device == "dev" else []
+        self.attrs = {
+            "select.wattpilot_91078174_lademodus": {"options": ["Default", "Eco", "Next Trip"]},
+            "select.wattpilot_91078174_phasenumschaltung": {"options": ["Auto", "1 Phase", "3 Phasen"]},
+            "number.wattpilot_91078174_nachste_fahrt_laden": {"unit_of_measurement": "kWh"},
+            self.WB: {"unit_of_measurement": "A", "min": 6.0, "max": 16.0, "step": 1.0},
+            "number.wattpilot_91078174_ampere_limit": {"unit_of_measurement": "A", "min": 0.0, "max": 32.0, "step": 1.0},
+        }
+
+    def tearDown(self):
+        self.er.async_get, self.er.async_entries_for_device = self._saved
+
+    def plug(self, guard=None):
+        states = {e: "x" for e in self.attrs}
+        p = plugwhen(states)
+        p.hass.states = SimpleNamespace(get=lambda e: SimpleNamespace(state="x", attributes=self.attrs.get(e, {})))
+        p.wallbox_control = co.Plugwhen.wallbox_control.__get__(p)
+        p.wallbox_now = lambda v: "sensor.wattpilot_91078174_energie"
+        if guard is not None:
+            p.entry = SimpleNamespace(options={co.O_WAECHTER: "w1"})
+            p.hass.config_entries = SimpleNamespace(async_get_entry=lambda eid: guard if eid == "w1" else None)
+        return p
+
+    def test_found_on_the_device(self):
+        caps = self.plug().wallbox_control(car())
+        self.assertEqual(caps["variant"], "trip")
+        self.assertEqual(caps["current"], "number.wattpilot_91078174_ampere_limit")   # first in name order without the guard
+        self.assertEqual(caps["current_source"], "device")
+
+    def test_the_guards_entity_wins(self):
+        guard = SimpleNamespace(options={}, subentries={
+            "s1": SimpleNamespace(data={"name": "Wattpilot", "current_entity": self.WB, "min_current": 6, "max_current": 16}),
+            "s2": SimpleNamespace(data={"name": "Boiler", "switch_entity": "switch.boiler"})})
+        caps = self.plug(guard).wallbox_control(car())
+        self.assertEqual((caps["current"], caps["current_kind"], caps["current_min"], caps["current_max"], caps["current_step"],
+                          caps["current_source"]), (self.WB, "number", 6, 16, 1, "guard"))
+        self.assertEqual(caps["variant"], "trip")
+
+    def test_nothing_is_written(self):
+        p = self.plug()
+        v = car()
+        p.wallbox_control(v)
+        self.assertEqual(p.written, [])
+        self.assertEqual(p.hass.services.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

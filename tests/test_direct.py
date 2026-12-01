@@ -50,6 +50,53 @@ class DetectTest(unittest.TestCase):
         self.assertIsNone(detect([])["variant"])
 
 
+class DetectCurrentTest(unittest.TestCase):
+    """V2: the charging current setting of the wallbox is found (only shown; nothing is written with it)."""
+
+    USER = {"entity_id": "number.wattpilot_91078174_max_ladestrom", "domain": "number", "unit": "A", "min": 6, "max": 16, "step": 1}
+
+    def test_a_number_in_ampere(self):
+        c = detect(WATTPILOT[:1] + WATTPILOT[2:4] + [self.USER])
+        self.assertEqual(c["variant"], "trip")   # unchanged by it
+        self.assertEqual((c["current"], c["current_kind"], c["current_min"], c["current_max"], c["current_step"]),
+                         ("number.wattpilot_91078174_max_ladestrom", "number", 6, 16, 1))
+
+    def test_the_wattpilot_list_without_min_max(self):
+        c = detect(WATTPILOT)
+        self.assertEqual((c["current"], c["current_kind"]), ("number.wattpilot_max_ladestrom", "number"))
+        self.assertIsNone(c["current_min"])
+
+    def test_a_list_of_ampere(self):
+        sel = {"entity_id": "select.solix_ladestrom", "domain": "select", "options": ["8 A", "6 A", "10A", "16 A"]}
+        c = detect([sel, {"entity_id": "button.box_start", "domain": "button"}, {"entity_id": "button.box_stop", "domain": "button"}])
+        self.assertEqual(c["variant"], "buttons")
+        self.assertEqual((c["current"], c["current_kind"], c["current_min"], c["current_max"]), ("select.solix_ladestrom", "select", 6, 16))
+        sel = {"entity_id": "input_select.box_strom", "domain": "input_select", "options": ["6 A", "13 A"]}
+        self.assertEqual(detect([sel])["current"], "input_select.box_strom")
+
+    def test_a_mode_list_is_no_current(self):
+        c = detect(WATTPILOT[:1])
+        self.assertNotIn("current", c)
+        mixed = {"entity_id": "select.box_strom", "domain": "select", "options": ["6 A", "Auto"]}
+        self.assertNotIn("current", detect([mixed]))
+
+    def test_other_numbers_in_ampere_or_names(self):
+        self.assertNotIn("current", detect([{"entity_id": "number.box_phase_limit", "domain": "number", "unit": "A"}]))
+        self.assertNotIn("current", detect([{"entity_id": "number.box_ladestrom", "domain": "number", "unit": "kWh"}]))
+        self.assertEqual(detect([{"entity_id": "number.box_current", "domain": "number", "unit": "A"}])["current"], "number.box_current")
+
+    def test_the_guards_entity_wins(self):
+        other = {"entity_id": "number.box_ampere_limit", "domain": "number", "unit": "A", "min": 6, "max": 32}
+        c = detect([other, self.USER], guard_current={"number.wattpilot_91078174_max_ladestrom"})
+        self.assertEqual((c["current"], c["current_max"]), ("number.wattpilot_91078174_max_ladestrom", 16))
+        self.assertEqual(c["current_source"], "guard")
+        c = detect([other, self.USER], guard_current={"number.of_another_wallbox"})   # not on this wallbox: the own choice
+        self.assertEqual((c["current"], c["current_source"]), ("number.box_ampere_limit", "device"))
+
+    def test_nothing_found(self):
+        self.assertNotIn("current", detect(WATTPILOT[:4]))
+
+
 class TripTest(unittest.TestCase):
     def test_departure_within_24_hours(self):
         dep = datetime(2026, 11, 13, 7, 0, tzinfo=CET)

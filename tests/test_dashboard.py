@@ -354,6 +354,20 @@ class ReadyCardTests(unittest.TestCase):
         self.assertIn("Plugwhen hat oft genug gleich entschieden wie die Wirklichkeit", ready)
         self.assertNotIn("Abfahrten", text + ready)
 
+    def test_the_charging_current_found_or_not(self):
+        """V2 (0.11.0): what Plugwhen finds as the current setting of the wallbox, only shown."""
+        cur = {"mode": "select.wb", "current": "number.wattpilot_91078174_max_ladestrom", "current_kind": "number",
+               "current_min": 6, "current_max": 16, "current_step": 1, "current_source": "guard"}
+        text = self._render("de", {"checks": self.TRIP, "wallbox_control": "trip", "wallbox_entities": cur})
+        self.assertIn("**Ladestrom:** gefunden (Zahl, 6 bis 16 A, wie beim Wächter) · _nur angezeigt", text)
+        sel = {"current": "select.x", "current_kind": "select", "current_min": 6, "current_max": 16, "current_source": "device"}
+        text = self._render("en", {"checks": self.MODE, "wallbox_control": "buttons", "wallbox_entities": sel})
+        self.assertIn("**Charging current:** found (list, 6 to 16 A) · _only shown", text)
+        self.assertIn("**Ladestrom:** nicht gefunden", self._render("de", {"checks": self.MODE, "wallbox_control": "mode",
+                                                                            "wallbox_entities": {"mode": "select.wb"}}))
+        self.assertNotIn("Ladestrom", self._render("de", {"checks": self.MODE, "wallbox_control": None}))   # no wallbox: no line
+        self.assertNotIn("Ladestrom", self._render("de", {"checks": self.MODE}))   # an older state
+
 
 class WeekPreviewTests(unittest.TestCase):
     """The text next to the look-ahead chart (0.10.2: the week preview table is gone, its columns are chips in the week chart)."""

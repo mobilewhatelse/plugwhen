@@ -29,14 +29,50 @@ SOC_GAP_GRACE = timedelta(minutes=10)   # a state of charge that is gone for les
 _TRIP = re.compile(r"next.?trip|n(ä|ae)chste.?fahrt|abfahrt", re.IGNORECASE)
 _SUN = re.compile(r"\beco\b|pv|sonne|solar|surplus|überschuss", re.IGNORECASE)
 _GRID = re.compile(r"default|standard|normal|sofort|fast|immediate", re.IGNORECASE)
+_CURRENT = re.compile(r"strom|current|ampere|amp", re.IGNORECASE)   # also "ladestrom", "max_ladestrom", "charging_current"
+_AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A\s*$")
 
 
-def detect(entities: list[dict[str, Any]]) -> dict[str, Any]:
-    """What the wallbox offers. `entities` = [{"entity_id", "domain", "options", "unit"}] of the wallbox's device.
-    Returns {"variant": "trip" | "mode" | "buttons" | None, and the entities and option names found}."""
+def _num(x: Any) -> int | float | None:
+    """A number from an attribute (whole numbers as int, so 6 A shows as 6), else None."""
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def _current(e: dict[str, Any]) -> dict[str, Any] | None:
+    """The charging current setting, if `e` is one: a number in A with a name like current/ampere/ladestrom, or a list whose
+    entries are all in A ("6 A", "8 A"). Only found and shown (V2); Plugwhen writes nothing with it."""
+    eid, dom = e.get("entity_id", ""), e.get("domain")
+    if dom == "number" and (e.get("unit") or "") in ("A", "a") and _CURRENT.search(eid):
+        return {"current": eid, "current_kind": "number", "current_min": _num(e.get("min")), "current_max": _num(e.get("max")),
+                "current_step": _num(e.get("step"))}
+    opts = [str(o) for o in e.get("options") or []]
+    if dom in ("select", "input_select") and opts and all(_AMPS.match(o) for o in opts):
+        amps = sorted(_num(_AMPS.match(o).group(1).replace(",", ".")) for o in opts)
+        return {"current": eid, "current_kind": "select", "current_min": amps[0], "current_max": amps[-1], "current_step": None}
+    return None
+
+
+def detect(entities: list[dict[str, Any]], guard_current: set[str] | None = None) -> dict[str, Any]:
+    """What the wallbox offers. `entities` = [{"entity_id", "domain", "options", "unit", "min", "max", "step"}] of the wallbox's
+    device. Returns {"variant": "trip" | "mode" | "buttons" | None, and the entities and option names found}; the charging
+    current setting as `current`, `current_kind` (number/select), `current_min`, `current_max`, `current_step`,
+    `current_source` (device, or guard: the quarter-hour peak guard regulates that entity of this wallbox, it wins).
+    `guard_current`: the current entities the guard regulates (of any wallbox)."""
     out: dict[str, Any] = {"variant": None}
+    currents = [c for c in (_current(e) for e in entities) if c]
+    pick = next((c for c in currents if c["current"] in (guard_current or set())), None)
+    if pick is not None:
+        out.update(pick, current_source="guard")
+    elif currents:
+        out.update(currents[0], current_source="device")
     for e in entities:
         eid, dom, opts = e.get("entity_id", ""), e.get("domain"), [str(o) for o in e.get("options") or []]
+        if _current(e):
+            continue
         if dom == "select" and opts and "mode" not in out:
             trip = next((o for o in opts if _TRIP.search(o)), None)
             sun = next((o for o in opts if _SUN.search(o)), None)

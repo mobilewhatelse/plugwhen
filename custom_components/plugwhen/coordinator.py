@@ -1399,8 +1399,23 @@ class Plugwhen:
         for e in er.async_entries_for_device(reg, device):
             st = self.hass.states.get(e.entity_id)
             attrs = st.attributes if st else {}
-            cands.append({"entity_id": e.entity_id, "domain": e.domain, "options": attrs.get("options"), "unit": attrs.get("unit_of_measurement")})
-        return detect_wallbox(sorted(cands, key=lambda c: c["entity_id"]))
+            cands.append({"entity_id": e.entity_id, "domain": e.domain, "options": attrs.get("options"), "unit": attrs.get("unit_of_measurement"),
+                          "min": attrs.get("min"), "max": attrs.get("max"), "step": attrs.get("step")})
+        return detect_wallbox(sorted(cands, key=lambda c: c["entity_id"]), self._guard_currents())
+
+    def _guard_currents(self) -> set[str]:
+        """The charging current entities the linked quarter-hour peak guard regulates (only read, V2): its devices are subentries
+        (guard version 2) with `current_entity`; an older guard kept them in its options (`devices`). Empty without a guard."""
+        try:
+            wid = self.entry.options.get(O_WAECHTER)
+            entry = self.hass.config_entries.async_get_entry(wid) if wid else None
+            if entry is None:
+                return set()
+            datas = [getattr(sub, "data", None) or {} for sub in (getattr(entry, "subentries", None) or {}).values()]
+            datas += [d for d in (getattr(entry, "options", None) or {}).get("devices") or [] if isinstance(d, dict)]
+            return {str(d["current_entity"]) for d in datas if d.get("current_entity")}
+        except Exception:  # noqa: BLE001 - only for finding the entity; never stops anything
+            return set()
 
     def direct_offered(self, v: Vehicle, now: datetime) -> bool:
         """The mode 'direct' is offered once the wallbox can be controlled and the learn mode is through."""
