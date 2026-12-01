@@ -130,6 +130,21 @@ def charge(log: lp.ChargeLog, start: datetime, minutes: int, kw: float, pv: floa
 
 
 class ChargeLogTests(unittest.TestCase):
+    def test_a_trace_of_sun_in_the_dark_is_no_sun(self):
+        """Field case 01.12.2026 20:20 (December, dark): the grid meter lags a second behind the wallbox at the start, charging minus
+        grid import is a few watts of 'sun' and rounded to 1 % - that is a measurement lag, not sun (noise floor SUN_FLOOR_KWH)."""
+        log = lp.ChargeLog()
+        rows = charge(log, at(21, 20, 19), 3, 10.0, None, 9.9, every=1)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["sun_pct"], 0)
+        self.assertEqual(rows[0]["sun_kwh"], 0.0)
+        self.assertAlmostEqual(rows[0]["grid_kwh"], rows[0]["kwh"], delta=0.05)   # kwh is rounded to 0.1
+
+    def test_real_sun_stays_sun(self):
+        log = lp.ChargeLog()
+        rows = charge(log, at(21, 11, 0), 60, 6.0, 4.0, 2.0)
+        self.assertEqual(rows[0]["sun_pct"], 67)
+
     def test_one_charge_with_sun_and_grid(self):
         log = lp.ChargeLog()
         rows = charge(log, at(21, 11, 0), 60, 6.0, 4.0, 2.0, info={"mode": "direct", "dep": "2026-11-21T12:00", "need": 26.2, "x": None})

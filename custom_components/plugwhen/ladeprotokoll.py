@@ -37,6 +37,7 @@ MAX_STEP_S = 900              # a power value holds at most 15 minutes; a longer
 END_GRACE_S = 900             # a charge that pauses shorter than this goes on (the Wattpilot stops now and then to plan again)
 MIN_CHARGE_KW = 0.3           # below this the wallbox does not charge
 MIN_CHARGE_KWH = 0.2          # shorter charges are not kept
+SUN_FLOOR_KWH = 0.02          # a sun part below this is a measurement lag (the grid meter a second behind the wallbox), not sun
 MAX_CHARGES = 2000            # per car, about five a day for 400 days
 MAX_WINDOWS = 2000            # sun windows, about five a day
 MIN_TRIP_CHARGES = 3          # charges in the wallbox's own next-trip mode before its power counts as learned
@@ -276,7 +277,7 @@ class ChargeLog:
                                "max_kw": _r(o.get("mx"), 1) or None, "ph": o.get("ph") or None}
         measured = s["sun"] + s["car_grid"]
         if measured >= 0.05:
-            share = s["sun"] / measured
+            share = s["sun"] / measured if s["sun"] >= SUN_FLOOR_KWH else 0.0   # a trace in the dark is no sun (field case 01.12.2026)
             row.update(sun_kwh=_r(kwh * share, 2), grid_kwh=_r(kwh * (1.0 - share), 2), sun_pct=round(share * 100.0),
                        meas_pct=min(100, round(measured / kwh * 100.0)))
         if s["gap_s"] >= 60:
