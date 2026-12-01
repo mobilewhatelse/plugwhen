@@ -37,6 +37,7 @@ QUARTER_H = 0.25
 DEFAULT_HIGH_KW = 1.0  # expected import for a quarter hour without learned data
 SMALL_PIECE_QUARTERS = 2   # a grid piece of at most half an hour next to other pieces is folded into them ...
 FOLD_KW = 0.5              # ... if the highest grid import of the house rises by no more than this
+GRID_KW_MIN = 0.1          # a planned quarter hour that takes less than this from the grid is a sun quarter hour
 
 
 def make_plan(
@@ -67,7 +68,8 @@ def make_plan(
     car is charged as soon as it is plugged in, so a car that charges slower than set still has the whole parking time)."""
     result: dict[str, Any] = {
         "status": "planned", "needed_kwh": round(need_kwh, 2), "planned_kwh": 0.0, "available_kwh": 0.0, "grid_kwh": 0.0,
-        "shortfall_kwh": 0.0, "windows": [], "quarters": {}, "ready_at": None, "latest_start": None,
+        "shortfall_kwh": 0.0, "windows": [], "quarters": {}, "quarter_kinds": {}, "quarter_sun_kw": {}, "ready_at": None,
+        "latest_start": None,
         "availability_used": available_kw is not None, "departure": departure,
     }
     if departure <= now:
@@ -172,6 +174,10 @@ def make_plan(
         "planned_kwh": round(total, 2), "available_kwh": round(avail, 2), "grid_kwh": round(max(0.0, total - avail), 2),
         "shortfall_kwh": round(max(0.0, remaining), 2),
         "quarters": {t: round(v["kw"], 2) for t, v in plan.items()},
+        # per quarter hour: sun (less than GRID_KW_MIN from the grid) or grid, and the power of it from the available power. The
+        # windows below merge sun and grid quarter hours next to each other; who switches the wallbox needs the kind of each one.
+        "quarter_kinds": {t: "sun" if max(0.0, v["kw"] - v["avail"]) < GRID_KW_MIN else "grid" for t, v in plan.items()},
+        "quarter_sun_kw": {t: round(v["avail"], 2) for t, v in plan.items()},
     })
     if remaining > 0.1:
         result["status"] = "infeasible"

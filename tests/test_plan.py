@@ -236,5 +236,40 @@ class PlanTest(unittest.TestCase):
         self.assertIsNone(charging_allowed(plan(need_kwh=0.0), NOW))
 
 
+class QuarterKindTest(unittest.TestCase):
+    """V1 (Sonnenausbau E-H): the kind of every planned quarter hour (sun or grid), not only the merged windows."""
+
+    def sun_then_grid(self):
+        now, dep = datetime(2027, 4, 15, 10, 0, tzinfo=TZ), datetime(2027, 4, 15, 13, 0, tzinfo=TZ)
+        sun = {now + timedelta(minutes=15 * i): (6.0 if i < 8 else 0.0) for i in range(12)}   # 10:00-12:00 6 kW, then none
+        return make_plan(now, dep, 16.0, 11.0, 1.4, available_kw=sun)   # 12 kWh sun + 4 kWh grid behind it
+
+    def test_sun_and_grid_next_to_each_other_are_one_window_but_two_kinds(self):
+        p = self.sun_then_grid()
+        self.assertEqual(p["status"], "planned")
+        self.assertEqual(len(p["windows"]), 1)                           # merged, as before
+        kinds = [p["quarter_kinds"][t] for t in sorted(p["quarter_kinds"])]
+        self.assertEqual(kinds, ["sun"] * 8 + ["grid"] * 4)
+        self.assertEqual(set(p["quarter_kinds"]), set(p["quarters"]))
+        noon = datetime(2027, 4, 15, 12, 0, tzinfo=TZ)
+        self.assertAlmostEqual(p["quarter_sun_kw"][datetime(2027, 4, 15, 10, 0, tzinfo=TZ)], 6.0)
+        self.assertAlmostEqual(p["quarter_sun_kw"][noon], 0.0)
+
+    def test_a_little_grid_on_top_of_the_sun_is_still_sun(self):
+        now, dep = datetime(2027, 4, 15, 10, 0, tzinfo=TZ), datetime(2027, 4, 15, 10, 30, tzinfo=TZ)
+        p = make_plan(now, dep, 2.0, 11.0, 1.4, available_kw={now: 3.95, now + timedelta(minutes=15): 3.95})
+        self.assertEqual(set(p["quarter_kinds"].values()), {"sun"})       # 4.0 kW planned, 3.95 kW sun: below 0.1 kW from the grid
+
+    def test_no_plan_no_kinds(self):
+        p = plan(need_kwh=0.0)
+        self.assertEqual(p["quarter_kinds"], {})
+        self.assertEqual(p["quarter_sun_kw"], {})
+
+    def test_without_sun_every_quarter_is_grid(self):
+        p = plan(need_kwh=8.0, target_kw=None)
+        self.assertTrue(p["quarter_kinds"])
+        self.assertEqual(set(p["quarter_kinds"].values()), {"grid"})
+
+
 if __name__ == "__main__":
     unittest.main()

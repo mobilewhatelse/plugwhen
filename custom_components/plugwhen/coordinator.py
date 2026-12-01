@@ -35,7 +35,7 @@ from . import rueckmeldung as rm
 from .evcc import without_secrets, EvccClient, EvccError, connection as evcc_connection, live_vehicle, loadpoint_index, note_loadpoint_mode
 from .evcc_plan import decide_write, evcc_plan
 from .readiness import departure_target, switch_readiness
-from .direct import (detect as detect_wallbox, in_grid_window, next_action, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
+from .direct import (detect as detect_wallbox, next_action, quarter_kind, soc_gap_hold, trip_energy_write_ok, trip_energy_written,
                      trip_settings)
 from .trips import (GEO_MISS, address_variants, coordinates, event_days, geo_cached, km_missing, parse_geocode, range_for_trip, trip_km, trips_from_events,
                     waze_region)
@@ -1737,12 +1737,14 @@ class Plugwhen:
                     r = await self._own(v, caps["mode"], caps["mode_trip"] if ts else caps.get("mode_sun"), now)
                     done += [r] if r else []
                 elif variant == "mode":
-                    windows = (v.charge_plan or {}).get("windows")
-                    r = await self._own(v, caps["mode"], caps["mode_grid"] if in_grid_window(windows, now) else caps.get("mode_sun"), now)
+                    # the kind of the quarter hour now (V1): sun and grid next to each other are one window of the plan, and
+                    # the window as a whole would switch to the grid mode in its sun hours already
+                    grid = quarter_kind(v.charge_plan, now) == "grid"
+                    r = await self._own(v, caps["mode"], caps["mode_grid"] if grid else caps.get("mode_sun"), now)
                     done += [r] if r else []
                 elif variant == "buttons":
                     mine = self._direct.setdefault(v.sub_id, {})
-                    active = in_grid_window((v.charge_plan or {}).get("windows"), now)
+                    active = quarter_kind(v.charge_plan, now) == "grid"
                     if active and not mine.get("started"):
                         await self._set_entity(caps["start"], None)
                         mine["started"] = now.isoformat()

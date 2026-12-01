@@ -162,6 +162,25 @@ def in_grid_window(windows: list[dict[str, Any]] | None, now: datetime) -> bool:
     return False
 
 
+def quarter_kind(plan: dict[str, Any] | None, now: datetime) -> str | None:
+    """The kind of the planned quarter hour containing `now`: "sun", "grid", or None (nothing planned then).
+
+    The plan merges sun and grid quarter hours next to each other into one window (the grid part lies behind the sun on
+    purpose), so a window as a whole says "grid" in its sun hours too (`in_grid_window`). Who switches the wallbox asks this.
+    A plan without the kinds (an older shape) counts its windows as a whole, as before."""
+    if not plan:
+        return None
+    kinds = plan.get("quarter_kinds")
+    if kinds is None:
+        windows = plan.get("windows")
+        if in_grid_window(windows, now):
+            return "grid"
+        running = any(isinstance(w, dict) and w.get("start") is not None and w["start"] <= now < w["end"] for w in windows or [])
+        return "sun" if running else None
+    q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+    return kinds.get(q)
+
+
 def next_action(current: Any, wanted: Any, set_by_us: Any, original: Any) -> tuple[str | None, Any]:
     """('set', value) | ('restore', original) | (None, reason). `wanted` None = Plugwhen wants nothing (give back).
     Only what Plugwhen set itself is changed: if the value is neither ours nor untouched, the user changed it - leave it."""

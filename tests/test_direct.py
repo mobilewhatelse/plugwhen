@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from direct import (SOC_GAP_GRACE, below_delivered, detect, in_grid_window, next_action, soc_gap_hold,  # noqa: E402
+from direct import (SOC_GAP_GRACE, below_delivered, detect, in_grid_window, next_action, quarter_kind, soc_gap_hold,  # noqa: E402
                     trip_energy_due, trip_energy_write_ok, trip_energy_written, trip_settings)
 
 CET = timezone(timedelta(hours=1))
@@ -86,6 +86,36 @@ class WindowTest(unittest.TestCase):
         w = [{"start": NOW - timedelta(hours=1), "end": NOW + timedelta(hours=1), "energy_kwh": 6.0, "available_kwh": 6.0}]
         self.assertFalse(in_grid_window(w, NOW))
         self.assertFalse(in_grid_window(None, NOW))
+
+
+class QuarterKindTest(unittest.TestCase):
+    """V1: the kind of the quarter hour now; sun and grid next to each other are one window, but not one kind."""
+
+    Q0 = NOW.replace(hour=12, minute=0)
+    PLAN = {"status": "planned",
+            "windows": [{"start": NOW.replace(hour=10), "end": NOW.replace(hour=13), "energy_kwh": 16.0, "available_kwh": 12.0}],
+            "quarter_kinds": {**{NOW.replace(hour=10) + timedelta(minutes=15 * i): "sun" for i in range(8)},
+                              **{NOW.replace(hour=12) + timedelta(minutes=15 * i): "grid" for i in range(4)}}}
+
+    def test_no_planning(self):
+        self.assertIsNone(quarter_kind(None, NOW))
+        self.assertIsNone(quarter_kind({"status": "not_needed", "windows": [], "quarter_kinds": {}}, NOW))
+        self.assertIsNone(quarter_kind(self.PLAN, NOW.replace(hour=9, minute=59)))
+        self.assertIsNone(quarter_kind(self.PLAN, NOW.replace(hour=13, minute=0)))
+
+    def test_the_border_of_the_window(self):
+        self.assertEqual(quarter_kind(self.PLAN, NOW.replace(hour=10, minute=30)), "sun")   # in_grid_window says grid here
+        self.assertTrue(in_grid_window(self.PLAN["windows"], NOW.replace(hour=10, minute=30)))
+        self.assertEqual(quarter_kind(self.PLAN, NOW.replace(hour=11, minute=59, second=59)), "sun")
+        self.assertEqual(quarter_kind(self.PLAN, self.Q0), "grid")
+        self.assertEqual(quarter_kind(self.PLAN, NOW.replace(hour=12, minute=44)), "grid")
+
+    def test_a_plan_without_kinds_counts_its_windows_as_before(self):
+        old = {"status": "planned", "windows": self.PLAN["windows"]}
+        self.assertEqual(quarter_kind(old, NOW.replace(hour=10, minute=30)), "grid")
+        sun = {"status": "planned", "windows": [dict(self.PLAN["windows"][0], available_kwh=16.0)]}
+        self.assertEqual(quarter_kind(sun, NOW.replace(hour=10, minute=30)), "sun")
+        self.assertIsNone(quarter_kind(old, NOW.replace(hour=14)))
 
 
 class OwnershipTest(unittest.TestCase):
