@@ -92,6 +92,19 @@ bis 20 Uhr voll. Einmal je Woche (Montag bis Sonntag): ist das Ziel erreicht, gi
 abgewählt wird (ab 0.10.2); eine schon vor dem Update auf 0.10.2 als erledigt gespeicherte Woche zählt weiter als erledigt, den
 Schalter aus- und wieder einschalten öffnet sie. Die Karte *Einstellungen* zeigt, für welchen Tag das Volladen geplant ist.
 
+**Wochenende: Netz so spät wie möglich (ab 0.11.0).** Mit Solarprognose gilt für den Plan zur ersten Abfahrt nach Sonntag 24 Uhr
+(meist Montag früh, nach einem Feiertag der Tag, an dem sie wirklich liegt) eine Frist: Plugwhen rechnet den Plan erst wie immer und
+dann noch einmal so, dass der Netzanteil frühestens *Abfahrt − Netzenergie / bevorzugte Leistung − 1 Stunde* beginnt (die kleinere von
+bevorzugter Leistung des Autos und Planungsleistung, 4 kW im Standard). Davor nimmt der Plan nur Sonne. Ein sonniges Wochenende füllt
+das Auto so ohne Netz, ein trübes holt das Netz erst in der Nacht zum Montag (Beispiel: 13,3 kWh, Abfahrt 07:00 → Netz ab 02:40). Eine
+Fahrt am Wochenende geht vor: der Plan zu ihr ist der normale, danach gilt die Frist wieder. Kommt der späte Plan nicht ans Ziel, bleibt
+der normale; ohne Prognose, ohne bekannte Abfahrt in 7 Tagen oder nach der Abfahrt am Montag ist alles wie bisher. Es gibt keine neue
+Einstellung; die Frist ist reine Planung und wird in der Betriebsart *Direkt* ausgeführt (mit dem Mischbetrieb: Samstag Eco, Sonntag
+Eco und die Grundstellung Next Trip, Netz in Default erst in der Nacht). evcc bekommt Ziel und Abfahrt wie bisher. Das Attribut
+`deadline` am Ladeplan zeigt Frist und spätesten Netzbeginn (`grid_from`). Bekannte Abweichung: der Sonnenladeplan der Ansicht *Woche*
+rechnet seinen Netzanteil je Tag weiter ohne die Frist und kann am Samstag „Netz“ zeigen, obwohl der Plan es auf die Nacht zum Montag
+gelegt hat.
+
 **Sicherheitsprüfung vor jeder Abfahrt (ab 0.9.2).** Ab drei Stunden vor jeder Abfahrt prüft Plugwhen jeden Tag, ob das Auto das
 zugesagte Ziel noch erreicht. Ist das geplante Ziel gesunken, lädt die Wallbox nicht, obwohl sie laut Plan laden sollte, oder wird die
 Zeit knapp, schaltet Plugwhen in den Betriebsarten *direkt* und *evcc* auf „Jetzt laden“ und schickt eine Nachricht mit dem Grund an
