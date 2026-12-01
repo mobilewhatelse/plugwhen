@@ -3009,16 +3009,19 @@ class Plugwhen:
         pref = self._pref_kw(v, max_kw)
         own_pref = float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF))
         early = not self._peak_matters()   # where peaks cost nothing: charge as soon as plugged in (a slow car has the whole night)
+        # a wallbox without a sun mode (start/stop, mode direct): the plan promises only what it can carry out - grid only, as
+        # without a forecast (KONZEPT_ALLE_WALLBOXEN L2); the display keeps the forecast and says so
+        plan_avail = avail if self._sun_exec(v) else None
 
         def plan_for(kwh: float, grid_from: datetime | None = None) -> dict[str, Any]:
             return make_plan(
                 now, plan_departure or now, kwh, max_kw, float(v.cfg.get(V_CHARGE_MIN, DEFAULT_CHARGE_MIN)),
-                load=load, target_kw=target_kw if load is not None else None, available_kw=avail,
+                load=load, target_kw=target_kw if load is not None else None, available_kw=plan_avail,
                 pref_kw=pref, others_kw=others, blocked=blocked, pref_kw2=own_pref if own_pref < pref else None, early=early,
                 grid_from=grid_from)
 
         v.charge_plan = self._fit_ahead(v, plan_for)
-        v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, avail, min(pref, own_pref))
+        v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, plan_avail, min(pref, own_pref))
         v.weekly_bonus = self._weekly_bonus(v, now, avail, max_kw)
         self._throttle_step(v, now, load, target_kw, others)
         hours =(v.departure - now).total_seconds() / 3600.0 if v.departure else None
@@ -3409,13 +3412,28 @@ class Plugwhen:
             _LOGGER.debug("Plugwhen: look-ahead of %s failed: %s", v.name, err)
             return None
 
+    def _sun_exec(self, v: Vehicle) -> bool:
+        """Can the wallbox carry out the plan's sun quarter hours (KONZEPT_ALLE_WALLBOXEN L2)? Not in the mode direct at a wallbox
+        with start and stop only: Plugwhen presses start in grid quarter hours only, and it has no sun mode Plugwhen knows. In
+        the modes learn and off (and evcc) the planning stays as it is; a wallbox that cannot be read counts as before."""
+        if v.mode != "direct":
+            return True
+        try:
+            caps = self.wallbox_control(v)
+        except Exception:  # noqa: BLE001 - only decides whether the sun is planned
+            return True
+        if not caps.get("variant"):
+            return True   # nothing Plugwhen switches: the plan stays advice, as before
+        return bool(caps.get("sun_exec", caps.get("variant") != "buttons"))
+
     def _sun_plan(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> dict[str, Any] | None:
         """The sun charging plan of the next 3 to 7 days (sonnenplan.py): from the forecast, the trips, the learned plug-in times
         and the look-ahead. Only shown; None when it fails (a display must never disturb the plan)."""
         try:
             capacity = float(v.cfg.get(V_CAPACITY) or 60.0)
             return sonnenplan.sun_plan(now, avail, max_kw, self._trips(v, now, capacity), self._plug_share(v, now), v.horizon,
-                                       int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1))
+                                       int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1), sun_exec=self._sun_exec(v),
+                                       decides="evcc" if v.mode == "evcc" else None)
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Plugwhen: sun plan of %s failed: %s", v.name, err)
             return None

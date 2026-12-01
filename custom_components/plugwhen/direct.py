@@ -5,7 +5,8 @@
   using the sun first and charges the rest in time. Afterwards the mode it had before is restored.
 * **mode** - a mode select with a sun mode (eco) and a grid mode (default/standard): during Plugwhen's planned grid windows the grid
   mode, afterwards back to what it was.
-* **buttons** - only start/stop: start at the beginning of a planned window, stop at its end.
+* **buttons** - only start/stop: start at the beginning of a planned grid quarter hour run, stop at its end. Such a wallbox has
+  no sun mode Plugwhen knows (`sun_exec` False): in the mode direct its plan is made without the forecast, grid only.
 
 The sun mode of the wallbox stays in charge; Plugwhen only fills the gap the sun leaves before a departure. Only what Plugwhen set
 itself is ever changed back: if the user changes the wallbox in between, Plugwhen leaves it alone. The quarter-hour peak guard still
@@ -97,6 +98,9 @@ def detect(entities: list[dict[str, Any]], guard_current: set[str] | None = None
         out["variant"] = "mode"
     elif out.get("start") and out.get("stop"):
         out["variant"] = "buttons"
+    # can the wallbox charge with the sun by itself (a sun mode Plugwhen switches to)? Start/stop only cannot: Plugwhen presses
+    # start in grid quarter hours only, so the plan for it must not count on the sun (KONZEPT_ALLE_WALLBOXEN L2)
+    out["sun_exec"] = out["variant"] in ("trip", "mode")
     return out
 
 

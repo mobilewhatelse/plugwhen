@@ -114,6 +114,50 @@ class SunPlanTests(unittest.TestCase):
             self.assertNotIn("Sonnenladeplan", f"{title} {message}")
 
 
+CAPS_MODE = {"variant": "mode", "mode": "select.wb_mode", "mode_grid": "Default", "mode_sun": "Eco"}
+CAPS_BUTTONS = {"variant": "buttons", "start": "button.wb_start", "stop": "button.wb_stop"}
+
+
+class NoSunModeTests(unittest.TestCase):
+    """KONZEPT_ALLE_WALLBOXEN L2/L8: a wallbox with start and stop only has no sun mode Plugwhen knows - Plugwhen presses start
+    only in grid quarter hours, so the plan must not count on the sun there (the car would not charge in its sun quarter hours,
+    and only the safety check three hours before the departure would catch it). Thursday 11:00, sun until 15:00, trip at 20:00."""
+
+    THU_11 = wk.START + timedelta(hours=18)
+
+    def plan(self, caps: dict | None, mode: str = "direct") -> co.Vehicle:
+        w = week(sunny())
+        w.soc = 30.0
+        w.v.mode = mode
+        if caps is not None:
+            w.p.wallbox_control = lambda v: caps
+        w.p._compute_plan(w.v, self.THU_11)
+        return w.v
+
+    def test_a_wallbox_with_a_sun_mode_plans_the_sun(self):
+        v = self.plan(CAPS_MODE)
+        self.assertIn("sun", v.charge_plan["quarter_kinds"].values())
+
+    def test_buttons_get_a_plan_without_sun(self):
+        v = self.plan(CAPS_BUTTONS)
+        self.assertEqual(v.charge_plan["status"], "planned")
+        self.assertNotIn("sun", v.charge_plan["quarter_kinds"].values())
+        self.assertGreater(v.charge_plan["grid_kwh"], 0.0)
+        self.assertAlmostEqual(v.charge_plan["planned_kwh"], v.charge_plan["needed_kwh"], delta=0.1)
+
+    def test_learn_and_off_plan_as_before(self):
+        for mode in ("learn", "off"):
+            v = self.plan(CAPS_BUTTONS, mode)
+            self.assertIn("sun", v.charge_plan["quarter_kinds"].values(), mode)
+
+    def test_the_graphic_says_the_sun_is_not_carried_out(self):
+        v = self.plan(CAPS_BUTTONS)
+        self.assertEqual(v.sun_plan["sun_exec"], False)
+        today = v.sun_plan["days"][0]
+        self.assertEqual((today["planned_kwh"], today["flag"], today["reason"]), (0.0, True, "no_sun_mode"))
+        self.assertIn("Start/Stopp", attrs(v)["sun_plan_chart"])
+
+
 class WeekWithSunTests(wk.Checks, unittest.TestCase):
     def test_a_week_with_a_forecast_and_no_habit(self):
         # B: no plug-in times learned in this setup, so the forecast sun is not counted on; C: a single trip fills to the

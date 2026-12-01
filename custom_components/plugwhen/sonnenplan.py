@@ -11,7 +11,8 @@ the setting "several days", at least 3, at most 7):
 * `grid_kwh` - from the grid for the departures of that day (the look-ahead, horizon.py), None without a look-ahead;
 * `soc_departure_pct` - the expected state of charge at the first departure of the day (look-ahead), None without one;
 * `flag` / `reason` - much sun, but the car is not plugged in or mostly away: "away" (most of the sun comes while it is on a
-  trip), "not_plugged" (at home, but usually not plugged in then) or "no_habit" (no plug-in times learned yet).
+  trip), "not_plugged" (at home, but usually not plugged in then), "no_habit" (no plug-in times learned yet) or "no_sun_mode"
+  (a wallbox with start/stop only in the mode direct: it cannot charge with the sun by itself, the plan is grid only).
 
 Nothing new is computed for the plan: it reads the forecast, the trips, the habit and the look-ahead.
 """
@@ -31,7 +32,7 @@ except ImportError:  # pragma: no cover
 MIN_DAYS = 3
 MUCH_SUN_KWH = 8.0        # a day with at least this much usable sun counts as "much sun"
 LOW_SHARE = 0.5           # ... and is flagged when less than this share of it can be planned (car away or not plugged in)
-REASONS = ("away", "not_plugged", "no_habit")
+REASONS = ("away", "not_plugged", "no_habit", "no_sun_mode")
 
 
 def _away(t: datetime, trips: list[Trip]) -> bool:
@@ -39,8 +40,12 @@ def _away(t: datetime, trips: list[Trip]) -> bool:
 
 
 def sun_plan(now: datetime, sun_kw: dict[datetime, float] | None, max_kw: float, trips: list[Trip],
-             plug_share: dict[tuple[int, int], float] | None, horizon: dict[str, Any] | None, days: int) -> dict[str, Any]:
-    """{"status": "ok" | "no_forecast", "sun_basis": "plug_times" | "none", "days": [...]} (see the module text)."""
+             plug_share: dict[tuple[int, int], float] | None, horizon: dict[str, Any] | None, days: int,
+             sun_exec: bool = True, decides: str | None = None) -> dict[str, Any]:
+    """{"status": "ok" | "no_forecast", "sun_basis": "plug_times" | "none", "days": [...], "sun_exec", "decides"} (see the
+    module text). Who decides (KONZEPT_ALLE_WALLBOXEN L8): `sun_exec` False - the wallbox has no sun mode (start/stop only,
+    mode direct): nothing of the sun is planned, a day with much sun is flagged "no_sun_mode"; `decides` "evcc" - evcc charges
+    by its own plan, the bars are Plugwhen's expectation (a line below the graphic)."""
     basis = "plug_times" if plug_share is not None else "none"
     if not sun_kw:
         return {"status": "no_forecast", "sun_basis": basis, "days": []}
@@ -66,11 +71,13 @@ def sun_plan(now: datetime, sun_kw: dict[datetime, float] | None, max_kw: float,
                     sun += kwh
                     if not _away(t, trips):
                         home += kwh
-                        if plug_share is not None:
+                        if plug_share is not None and sun_exec:
                             planned += kwh * plug_share.get((t.weekday(), t.hour), 0.0) * SUN_TRUST
                 t += QUARTER
         reason = None
-        if known and sun >= MUCH_SUN_KWH and planned < LOW_SHARE * sun * SUN_TRUST:
+        if known and sun >= MUCH_SUN_KWH and not sun_exec:
+            reason = "no_sun_mode"   # the wallbox cannot charge with the sun by itself: Plugwhen plans grid only
+        elif known and sun >= MUCH_SUN_KWH and planned < LOW_SHARE * sun * SUN_TRUST:
             reason = "no_habit" if plug_share is None else ("away" if home < LOW_SHARE * sun else "not_plugged")
         out.append({
             "date": d.isoformat(), "sun_known": known,
@@ -81,4 +88,4 @@ def sun_plan(now: datetime, sun_kw: dict[datetime, float] | None, max_kw: float,
             "departure": mine[0]["departure"] if mine else None,
             "flag": reason is not None, "reason": reason,
         })
-    return {"status": "ok", "sun_basis": basis, "days": out}
+    return {"status": "ok", "sun_basis": basis, "days": out, "sun_exec": bool(sun_exec), "decides": decides}

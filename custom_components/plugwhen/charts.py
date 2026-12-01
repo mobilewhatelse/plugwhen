@@ -59,6 +59,8 @@ T = {
         sp_soc="Abfahrt {p} %", sp_unknown="Prognose fehlt", sp_flag="viel Sonne, die das Auto nicht erreicht",
         sp_away="Auto meist weg, wenn die Sonne scheint", sp_not_plugged="Auto zu Hause, aber dann meist nicht angesteckt",
         sp_no_habit="noch keine Ansteckzeiten gelernt (14 Tage nötig)",
+        sp_no_sun_mode="Wallbox nur mit Start/Stopp, ohne Sonnenmodus: Plugwhen plant hier nur Netz",
+        sp_evcc="evcc lädt nach seinem eigenen Plan; die Balken zeigen Plugwhens Erwartung",
         sp_basis_none="Sonne zählt erst, wenn 14 Tage Ansteckzeiten gelernt sind: bis dahin wird ohne Sonne geplant",
     ),
     "en": dict(
@@ -87,6 +89,8 @@ T = {
         sp_soc="departure {p} %", sp_unknown="no forecast", sp_flag="much sun that does not reach the car",
         sp_away="car mostly away while the sun shines", sp_not_plugged="car at home, but usually not plugged in then",
         sp_no_habit="no plug-in times learned yet (14 days needed)",
+        sp_no_sun_mode="wallbox with start/stop only, no sun mode: Plugwhen plans grid only here",
+        sp_evcc="evcc charges by its own plan; the bars show what Plugwhen expects",
         sp_basis_none="The sun counts once 14 days of plug-in times are learned: until then the plan does without it",
     ),
 }
@@ -585,9 +589,10 @@ def chart_sun_plan(plan: dict[str, Any] | None, lang: str | None = None) -> tupl
     days = plan["days"]
     flagged = [d for d in days if d.get("flag")]
     reasons = list(dict.fromkeys(str(d.get("reason")) for d in flagged))
-    none_basis = plan.get("sun_basis") == "none"
+    none_basis = plan.get("sun_basis") == "none" and plan.get("sun_exec", True)
+    evcc = plan.get("decides") == "evcc"   # KONZEPT_ALLE_WALLBOXEN L8: the graphic says who decides
     W, L, R, top, ph = 640, 40, 16, 44, 150
-    H = top + ph + 62 + 16 * len(reasons) + (16 if none_basis else 0)
+    H = top + ph + 62 + 16 * len(reasons) + (16 if none_basis else 0) + (16 if evcc else 0)
     vals = [float(d.get("sun_kwh") or 0) + float(d.get("grid_kwh") or 0) for d in days]
     vmax = float(int(max(4.0, max(vals))) + 1)
     step = max(1, int(vmax) // 4)
@@ -633,4 +638,7 @@ def chart_sun_plan(plan: dict[str, Any] | None, lang: str | None = None) -> tupl
         y += 16
     if none_basis:
         body.append(_text(L, y, t["sp_basis_none"], size=11))
+        y += 16
+    if evcc:
+        body.append(_text(L, y, t["sp_evcc"], size=11))
     return _svg(W, H, "".join(body)), "; ".join(alt)

@@ -160,6 +160,38 @@ class ChartTests(unittest.TestCase):
             self.assertNotIn("sonnenplan", src, module)
 
 
+class WhoDecidesTests(unittest.TestCase):
+    """KONZEPT_ALLE_WALLBOXEN L8: the graphic says who decides. A wallbox with start/stop only cannot carry out the sun (L2):
+    nothing planned, the sun flagged with the reason `no_sun_mode`. With evcc a line says that evcc charges by its own plan."""
+
+    def test_without_a_sun_mode_the_sun_is_not_planned(self):
+        hz = horizon_plan(MON_6, 30.0, CAP, CONS, short(), sunny(), 11.0, efficiency=EFF, days=3, cap_soc=80.0, plug_share=ALWAYS)
+        r = sp.sun_plan(MON_6, sunny(), 11.0, short(), ALWAYS, hz, 3, sun_exec=False)
+        self.assertFalse(r["sun_exec"])
+        for d in r["days"]:
+            self.assertEqual(d["planned_kwh"], 0.0)
+            self.assertEqual((d["flag"], d["reason"]), (True, "no_sun_mode"))
+            self.assertEqual(d["unused_kwh"], d["sun_kwh"])
+        for lang, text in (("de", "Start/Stopp"), ("en", "start/stop")):
+            svg, alt = charts.chart_sun_plan(r, lang)
+            self.assertIn(text, svg)
+            self.assertIn(text, alt)
+
+    def test_with_a_sun_mode_as_before(self):
+        self.assertEqual(plan(short(), sunny(), ALWAYS), {**plan(short(), sunny(), ALWAYS), "sun_exec": True, "decides": None})
+        r = plan(short(), sunny(), ALWAYS)
+        self.assertTrue(r["sun_exec"])
+        self.assertFalse(any(d["reason"] == "no_sun_mode" for d in r["days"]))
+
+    def test_evcc_decides(self):
+        hz = horizon_plan(MON_6, 30.0, CAP, CONS, short(), sunny(), 11.0, efficiency=EFF, days=3, cap_soc=80.0, plug_share=ALWAYS)
+        r = sp.sun_plan(MON_6, sunny(), 11.0, short(), ALWAYS, hz, 3, decides="evcc")
+        self.assertEqual(r["decides"], "evcc")
+        for lang, text in (("de", "evcc lädt nach seinem eigenen Plan"), ("en", "evcc charges by its own plan")):
+            self.assertIn(text, charts.chart_sun_plan(r, lang)[0])
+        self.assertNotIn("evcc", charts.chart_sun_plan(plan(short(), sunny(), ALWAYS), "de")[0])
+
+
 class SensorAndDashboardTests(unittest.TestCase):
     """The plan sensor carries the plan and the graphic out of the recorder; the week view shows the graphic only with a
     forecast (an empty markdown card is hidden)."""

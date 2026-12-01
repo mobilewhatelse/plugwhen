@@ -49,6 +49,14 @@ class DetectTest(unittest.TestCase):
         self.assertIsNone(detect([{"entity_id": "number.box_current", "domain": "number", "unit": "A"}])["variant"])
         self.assertIsNone(detect([])["variant"])
 
+    def test_can_the_wallbox_charge_with_the_sun(self):
+        # KONZEPT_ALLE_WALLBOXEN L2: only a wallbox with its own sun mode carries out the sun quarter hours of the plan
+        self.assertTrue(detect(WATTPILOT)["sun_exec"])
+        self.assertTrue(detect([{"entity_id": "select.box_mode", "domain": "select", "options": ["Standard", "PV-Überschuss"]}])["sun_exec"])
+        self.assertFalse(detect([{"entity_id": "button.box_start", "domain": "button"},
+                                 {"entity_id": "button.box_stop", "domain": "button"}])["sun_exec"])
+        self.assertFalse(detect([])["sun_exec"])
+
 
 class DetectCurrentTest(unittest.TestCase):
     """V2: the charging current setting of the wallbox is found (only shown; nothing is written with it)."""
