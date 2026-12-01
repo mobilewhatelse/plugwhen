@@ -1717,6 +1717,12 @@ class Plugwhen:
         would switch the same mode against each other)."""
         if not v.mix_mode or not caps.get("mode_trip") or not caps.get("mode_sun"):
             return False
+        return self._kernel_applies(v)
+
+    def _kernel_applies(self, v: Vehicle) -> bool:
+        """The execution core (minimum time, a window ends at its end, the timer, the safety net) runs only at a wallbox one car
+        uses (KONZEPT_ALLE_WALLBOXEN question 7): two cars would switch the same wallbox against each other. For mode and
+        buttons there is no switch (question 6), for next trip the switch "mixed mode" (`_mix_applies`)."""
         cars = getattr(self, "vehicles", None) or {}
         return not (set(self.wallboxes(v)) & shared({x.sub_id: self.wallboxes(x) for x in cars.values()}))
 
@@ -1732,31 +1738,59 @@ class Plugwhen:
                   want: float | None, by: datetime | None, lead: int) -> str | None:
         """The mode the mixed mode wants now (mischbetrieb.py), and the attribute `mix`. None: nothing to change (the wallbox is
         not reachable - nothing is forgotten, a latest start that passed meanwhile is made up for at the next run)."""
-        modes = {"sun": caps.get("mode_sun"), "grid": caps.get("mode_grid"), "trip": caps.get("mode_trip")}
-        st = self.hass.states.get(caps["mode"])
-        if st is None or st.state in _BAD:
+        state = self._kind_step(v, caps, mine, now, trip_due, want, by, lead)
+        if state is None:
+            return None
+        if state == "off":
+            return caps.get("mode_sun")
+        return caps.get(mb.MODE_KEY[state]) or caps.get("mode_trip")
+
+    def _kind_step(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, trip_due: bool,
+                   want: float | None, by: datetime | None, lead: int = 0) -> str | None:
+        """The state of the execution core now (sun, grid, net, base, off; mischbetrieb.py) for every variant of the mode direct,
+        and the attribute `mix`. Next trip only (`trip`): the start lead, the learned start and "the wallbox charges in next trip
+        by itself". mode/buttons (L3, L4): the latest start at the real departure, the safety net in the grid mode or with start.
+        None: the mode select is not reachable - nothing is forgotten, a latest start that passed is made up for at the next run."""
+        variant = caps.get("variant")
+        trip = variant == "trip"
+        if trip:
+            modes = {"sun": caps.get("mode_sun"), "grid": caps.get("mode_grid"), "trip": caps.get("mode_trip")}
+        elif variant == "mode":
+            modes = {"sun": caps.get("mode_sun"), "grid": caps.get("mode_grid"), "trip": caps.get("mode_grid")}
+        else:   # start/stop or a switch: no mode names, the texts show "Start"
+            modes = {"sun": None, "grid": "Start", "trip": "Start"}
+        st = self.hass.states.get(caps["mode"]) if caps.get("mode") else None
+        if caps.get("mode") and (st is None or st.state in _BAD):
             v.mix = mb.view(mine, str(mine.get("mix_state") or "base"), now, None, v.charge_plan, modes)
             return None
         plan = v.charge_plan or {}
         dep_w = mb.departure_written(by, lead, now) if trip_due else None
-        flip = mb.flip_at(dep_w, want, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), self._mix_expected_start(v))
+        flip = mb.flip_at(dep_w, want, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
+                          self._mix_expected_start(v) if trip else None)
         if v.plugged is False:   # unplugged: the memory goes, the base setting (next trip) until the car is back
             mb.clear(mine)
             state = "base" if trip_due else "off"
         else:
             mb.release(mine, now)   # the one way ends at the departure it was set for (the car may stay plugged in)
             state, _why = mb.wanted_mode(
-                trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging), wb_mode=st.state,
-                mode_trip=caps.get("mode_trip"), now=now, flip=flip, kind=quarter_kind(plan, now), status=plan.get("status"),
-                bonus=bool(getattr(v, "weekly_bonus", False)))
+                trip_due=trip_due, mix_net=bool(mine.get("mix_net")), charging=bool(v.charging),
+                wb_mode=st.state if trip else None, mode_trip=caps.get("mode_trip") if trip else None, now=now, flip=flip,
+                kind=quarter_kind(plan, now),
+                # mode/buttons: a planned quarter hour runs whatever the status says, as in V1 (only "cannot make it" counts)
+                status=plan.get("status") if trip or plan.get("status") == "infeasible" else "planned",
+                bonus=bool(getattr(v, "weekly_bonus", False)) and variant in ("trip", "mode"))
             until = mb.kind_until(plan, now)
             if state == "sun" and until is None:   # the sun bonus (G): one quarter hour at a time, decided again at its end
                 until = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + mb.QUARTER
             state = mb.settle(mine, state, now, until, dep=by)
         v.mix = mb.view(mine, state, now, flip, plan, modes)
-        if state == "off":
-            return caps.get("mode_sun")
-        return caps.get(mb.MODE_KEY[state]) or caps.get("mode_trip")
+        return state
+
+    def _kernel_switched(self, v: Vehicle, mine: dict[str, Any], now: datetime) -> None:
+        """Plugwhen wrote the wallbox: the minimum time to the next switch counts from here."""
+        mine["mix_switched"] = now.isoformat()
+        if v.mix:
+            v.mix["dwell_until"] = (now + mb.MIN_DWELL).isoformat()
 
     def _mix_schedule(self, now: datetime) -> None:
         """While a car is in a sun or grid quarter hour of the mixed mode, run again right after the next quarter-hour border (2 s
@@ -1993,22 +2027,30 @@ class Plugwhen:
                     r = await self._amps_around(v, caps, now, amps_on, lambda: self._own(v, caps["mode"], wanted, now), done,
                                                 reachable=self._reachable(caps.get("mode")))
                     if r and mixing:
-                        mine_trip["mix_switched"] = now.isoformat()   # the minimum time to the next switch counts from here
-                        if v.mix:
-                            v.mix["dwell_until"] = (now + mb.MIN_DWELL).isoformat()
-                elif variant == "mode":
-                    # the kind of the quarter hour now (V1): sun and grid next to each other are one window of the plan, and
-                    # the window as a whole would switch to the grid mode in its sun hours already
-                    grid = quarter_kind(v.charge_plan, now) == "grid"
-                    wanted = caps["mode_grid"] if grid else caps.get("mode_sun")
-                    await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
-                                            lambda: self._own(v, caps["mode"], wanted, now), done,
-                                            reachable=self._reachable(caps.get("mode")))
-                elif variant == "buttons":
-                    mine = self._direct.setdefault(v.sub_id, {})
-                    active = quarter_kind(v.charge_plan, now) == "grid"
-                    await self._amps_around(v, caps, now, active and self._amps_allowed(v, caps),
-                                            lambda: self._buttons(v, caps, mine, now, active), done)
+                        self._kernel_switched(v, mine_trip, now)
+                elif variant in ("mode", "buttons"):
+                    # L3 + L4 (KONZEPT_ALLE_WALLBOXEN): the execution core of the mixed mode - the kind of the quarter hour now
+                    # (V1), a minimum time between switches, a window ends at its end, the safety net at the latest start
+                    kernel = self._kernel_applies(v)
+                    if kernel:
+                        want, by = self._trip_target(v)
+                        state = self._kind_step(v, caps, mine_trip, now, mb.kernel_due(want, by, now, v.charge_plan), want, by)
+                        state = state or str(mine_trip.get("mix_state") or "base")   # not reachable: nothing changes
+                        grid = state == "grid"   # H only in planned grid quarter hours; the safety net with the full current
+                    else:   # two cars at the wallbox: by the kind of the quarter hour only, as before
+                        mb.clear(mine_trip)
+                        grid = quarter_kind(v.charge_plan, now) == "grid"
+                        state = "grid" if grid else "base"
+                    target = mb.exec_target(variant, state, caps)
+                    if variant == "mode":
+                        r = await self._amps_around(v, caps, now, grid and self._amps_mode_ok(v, caps, mine_trip),
+                                                    lambda: self._own(v, caps["mode"], target, now), done,
+                                                    reachable=self._reachable(caps.get("mode")))
+                    else:
+                        r = await self._amps_around(v, caps, now, grid and self._amps_allowed(v, caps),
+                                                    lambda: self._buttons(v, caps, mine_trip, now, bool(target)), done)
+                    if r and kernel:
+                        self._kernel_switched(v, mine_trip, now)
                 # evcc's loadpoint is left alone: "off" in evcc means charging blocked, not "evcc keeps out". For 'direct' evcc must
                 # only read the wallbox (or not be there); a mode Plugwhen set earlier is given back.
                 r = await self._evcc_loadpoint_mode(v, None)
@@ -3056,7 +3098,8 @@ class Plugwhen:
         if v.mode == "direct":
             state = (v.mix or {}).get("state")
             if state not in (None, "off"):
-                return state == "grid"
+                # the safety net of mode/buttons is the grid mode or start (L4): the car should charge; next trip decides itself
+                return state == "grid" or (state == "net" and self.wallbox_control(v).get("variant") != "trip")
             return mb.safety_view(quarter_kind(v.charge_plan, now), None, None)[0]
         return any(w["start"] <= now < w["end"] for w in (v.charge_plan or {}).get("windows") or [])
 

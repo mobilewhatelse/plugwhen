@@ -24,10 +24,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
-    from .direct import LEAD_MIN_AHEAD, quarter_kind
+    from .direct import LEAD_MIN_AHEAD, MIN_KWH, quarter_kind
     from .plan import next_quarter
 except ImportError:  # pragma: no cover
-    from direct import LEAD_MIN_AHEAD, quarter_kind
+    from direct import LEAD_MIN_AHEAD, MIN_KWH, quarter_kind
     from plan import next_quarter
 
 MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base waits this long after the last switch
@@ -112,6 +112,27 @@ def wanted_mode(*, trip_due: bool, mix_net: bool, charging: bool, wb_mode: Any, 
     if bonus:
         return "sun", "bonus"
     return "base", "gap"
+
+
+def exec_target(variant: str | None, state: str, caps: dict[str, Any]) -> Any:
+    """What a wallbox without next trip does in a state of the execution core (KONZEPT_ALLE_WALLBOXEN L3, L4): `mode` - the
+    option of its mode select (grid mode in grid and in the safety net, else the sun mode); `buttons`/`switch` - True (start, on)
+    in grid and in the safety net, else False (stop, off). Sun, base and off are the same setting: a change between them
+    switches nothing and so never counts for the minimum time (review 01.12.2026, point 8)."""
+    on = state in ("grid", "net")
+    if variant == "mode":
+        return caps.get("mode_grid") if on else caps.get("mode_sun")
+    return on
+
+
+def kernel_due(want: float | None, by: datetime | None, now: datetime, plan: dict[str, Any] | None) -> bool:
+    """Is there something to charge for the execution core of a wallbox without next trip? An energy known: at least MIN_KWH
+    before a departure ahead (no 24 hours, that is a limit of the next-trip time of day). No energy known: as long as the plan
+    still has a grid quarter hour (never fewer than before the core); the same without a departure. False ends the safety net
+    too (the target is reached)."""
+    if want is not None and by is not None:
+        return float(want) >= MIN_KWH and not reached(now, by)
+    return next_grid(plan, now) is not None or quarter_kind(plan, now) is not None   # an older plan: its window now
 
 
 def clear(mem: dict[str, Any]) -> None:

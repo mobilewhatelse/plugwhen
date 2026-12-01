@@ -283,5 +283,56 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(mb.view({}, "off", NOW, None, None, modes), {"state": "off"})
 
 
+class KernelTests(unittest.TestCase):
+    """L3 + L4 (KONZEPT_ALLE_WALLBOXEN): the same execution core for the wallboxes without next trip (mode, buttons, switch)."""
+
+    MODE = {"variant": "mode", "mode": "select.wb", "mode_grid": "Default", "mode_sun": "Eco"}
+    BTN = {"variant": "buttons", "start": "button.s", "stop": "button.t"}
+
+    def test_the_table_mode(self):
+        got = {s: mb.exec_target("mode", s, self.MODE) for s in mb.STATES}
+        self.assertEqual(got, {"sun": "Eco", "grid": "Default", "net": "Default", "base": "Eco", "off": "Eco"})
+
+    def test_the_table_start_stop_and_switch(self):
+        for variant in ("buttons", "switch"):
+            got = {s: mb.exec_target(variant, s, self.BTN) for s in mb.STATES}
+            self.assertEqual(got, {"sun": False, "grid": True, "net": True, "base": False, "off": False}, variant)
+
+    def test_due_by_the_need(self):
+        self.assertTrue(mb.kernel_due(10.0, DEP, NOW, None))
+        self.assertTrue(mb.kernel_due(10.0, DEP + timedelta(days=3), NOW, None))    # no 24 hours: that is a limit of next trip
+        self.assertFalse(mb.kernel_due(0.3, DEP, NOW, spring_plan()))                # the target is reached: off, also the one way
+        self.assertFalse(mb.kernel_due(10.0, NOW, NOW, None))                        # the departure is past
+        self.assertFalse(mb.kernel_due(None, None, NOW, None))
+
+    def test_due_by_the_plan_without_a_need(self):
+        # no energy known (an older plan, a fill without need): the grid quarter hours of the plan still run, never fewer than V1
+        self.assertTrue(mb.kernel_due(None, None, NOW, spring_plan()))
+        self.assertFalse(mb.kernel_due(None, None, at(3, day=16), spring_plan()))   # the last grid quarter hour has ended
+        self.assertTrue(mb.kernel_due(10.0, None, NOW, spring_plan()))              # an energy without a departure: by the plan
+        old = {"windows": [{"start": at(8), "end": at(12)}]}                         # an older plan without kinds: its window
+        self.assertTrue(mb.kernel_due(10.0, None, NOW, old))
+        self.assertFalse(mb.kernel_due(10.0, None, at(12), old))
+
+    def test_mode_sequence_with_the_dwell(self):
+        # mode: grid 02:15-02:30, the plan reads 02:30 as grid again 4 minutes after the switch back: held (no flicker)
+        mem = {}
+        self.assertEqual(mb.settle(mem, "grid", at(2, 15, day=16), at(2, 30, day=16)), "grid")
+        mem["mix_switched"] = at(2, 15, day=16).isoformat()
+        self.assertEqual(mb.settle(mem, "base", at(2, 30, day=16), None), "base")
+        mem["mix_switched"] = at(2, 30, day=16).isoformat()
+        self.assertEqual(mb.settle(mem, "grid", at(2, 34, day=16), at(2, 45, day=16)), "base")
+        self.assertEqual(mb.settle(mem, "grid", at(2, 41, day=16), at(2, 45, day=16)), "grid")
+        # the safety net is never held back and stays (one way)
+        self.assertEqual(mb.settle(mem, "net", at(2, 42, day=16), None, dep=DEP), "net")
+        self.assertEqual(mb.wanted_mode(trip_due=True, mix_net=True, charging=False, wb_mode=None, mode_trip=None, now=at(2, 50, day=16),
+                                        flip=None, kind="sun", status="planned"), ("net", "latched"))
+
+    def test_without_next_trip_the_wallbox_never_decides(self):
+        # wb_mode None, mode_trip None (mode, buttons): charging alone is no reason for the safety net
+        self.assertEqual(mb.wanted_mode(trip_due=True, mix_net=False, charging=True, wb_mode=None, mode_trip=None, now=NOW,
+                                        flip=at(3, 59, day=16), kind=None, status="planned"), ("base", "gap"))
+
+
 if __name__ == "__main__":
     unittest.main()

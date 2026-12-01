@@ -136,8 +136,9 @@ class Patched(unittest.TestCase):
 
     def setUp(self):
         self._saved = (co.async_dispatcher_send, co.async_track_state_change_event, co.EvccClient,
-                       er.async_get, er.async_entries_for_config_entry, co.dt_util.now)
+                       er.async_get, er.async_entries_for_config_entry, co.dt_util.now, co.async_call_later)
         co.async_dispatcher_send = lambda hass, signal: None
+        co.async_call_later = lambda hass, delay, job: (lambda: None)   # the run at the quarter-hour border (L3: mode too)
         self.listeners: list = []
 
         def track(hass, ids, cb):
@@ -158,7 +159,7 @@ class Patched(unittest.TestCase):
 
     def tearDown(self):
         (co.async_dispatcher_send, co.async_track_state_change_event, co.EvccClient,
-         er.async_get, er.async_entries_for_config_entry, co.dt_util.now) = self._saved
+         er.async_get, er.async_entries_for_config_entry, co.dt_util.now, co.async_call_later) = self._saved
         dt_util.set_default_time_zone(self._tz)
         for p in MADE:
             for coro in p.tasks:

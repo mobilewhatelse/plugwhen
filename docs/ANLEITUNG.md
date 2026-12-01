@@ -242,6 +242,13 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
 - **Moduswechsel** (Lademodus mit Sonnen- und Netzmodus): in den geplanten Netz-Fenstern Netzmodus, sonst zurück.
 - **Nur Start/Stopp:** Start am Anfang, Stopp am Ende eines geplanten Netz-Fensters. Ohne Sonnenmodus kann die Wallbox nicht gezielt mit
   der Sonne laden, deshalb plant Plugwhen hier keine Sonne ein, nur Netz (0.11.0).
+- **Ruhig und sicher auch bei *Moduswechsel* und *nur Start/Stopp* (0.11.0):** derselbe Kern wie beim Mischbetrieb, ohne Schalter. Ein
+  Wechsel wartet mindestens 10 Minuten nach dem letzten, ein laufendes Netz-Fenster endet an seinem Ende, und gleich nach jeder
+  Viertelstundengrenze läuft Plugwhen einmal mehr. Ab dem spätesten Start (die Energie mit voller Leistung der Wallbox vor der echten
+  Abfahrt, weniger 20 Minuten) oder wenn der Plan es nicht mehr schafft, lädt die Wallbox aus dem Netz (Netzmodus oder Start) bis zum
+  Ziel oder zur Abfahrt und geht dazwischen nicht zurück in den Sonnenmodus (Sicherheitsnetz). Anders als beim Abfahrtsmodus braucht
+  dieses Sicherheitsnetz ein laufendes Home Assistant: Ohne Abfahrtsmodus in der Wallbox läuft nichts von selbst weiter. Nur an einer
+  Wallbox, die ein Auto nutzt; zwei Autos an einer Wallbox schalten wie bisher je Viertelstunde.
 
 Plugwhen ändert nur zurück, was es selbst gesetzt hat. Stellst du die Wallbox zwischendurch selbst um, lässt Plugwhen sie bis zur
 nächsten Abfahrt in Ruhe; nur die Sicherheitsprüfung („Jetzt laden“) greift trotzdem ein. Ist die Wallbox kurz nicht erreichbar,

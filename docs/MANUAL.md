@@ -417,6 +417,13 @@ what it can do (the card *Ready to switch?* shows it):
 - **Mode change** (charging mode with a solar and a grid mode): grid mode in the planned grid windows, otherwise back.
 - **Start/stop only:** start at the beginning, stop at the end of a planned grid window. Without a solar mode the wallbox cannot charge
   with the sun on purpose, so Plugwhen plans no sun here, only grid (0.11.0).
+- **Calm and safe for *Mode change* and *Start/stop only* too (0.11.0):** the same core as the mixed mode, without a switch. A change
+  waits at least 10 minutes after the last one, a running grid window ends at its end, and right after every quarter-hour border
+  Plugwhen runs once more. From the latest start (the energy at the full power of the wallbox before the real departure, less 20
+  minutes) or when the plan cannot make it any more, the wallbox charges from the grid (grid mode, or start) until the target or the
+  departure, and does not go back to the solar mode in between (safety net). Unlike next trip this safety net needs Home Assistant
+  running: without a departure mode in the wallbox nothing keeps going on its own. Only at a wallbox one car uses; two cars at one
+  wallbox switch by the quarter hour as before.
 
 Plugwhen only changes back what it set itself. If you change the wallbox yourself in between, Plugwhen leaves it alone until the
 next departure; only the safety check ("charge now") still steps in. While the wallbox is not reachable, Plugwhen waits and

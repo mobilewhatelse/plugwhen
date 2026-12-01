@@ -382,25 +382,140 @@ class MixedModeEdgeTests(unittest.TestCase):
         p.states[MODE] = "Eco"
         self.assertEqual(drive(p, v, at(4, 30, FRI), at(4, 35, FRI)), [("04:30", "NextTrip")])   # made up for
 
-    def test_evcc_mode_and_buttons_do_not_ask(self):
+    def test_evcc_learn_off_and_pause_do_not_ask(self):
+        # L3 (KONZEPT_ALLE_WALLBOXEN): mode and buttons ask now (the execution core), evcc, learn, off and a pause do not
         from custom_components.plugwhen import mischbetrieb as mb
 
         saved, asked = mb.wanted_mode, []
         mb.wanted_mode = lambda **kw: asked.append(kw) or saved(**kw)   # an exception would be caught by the step itself
         try:
-            for mode, caps in (("evcc", CAPS_TRIP), ("direct", CAPS_MODE), ("direct", CAPS_BUTTONS), ("learn", CAPS_TRIP), ("off", CAPS_TRIP)):
+            for mode, caps in (("evcc", CAPS_TRIP), ("learn", CAPS_TRIP), ("off", CAPS_TRIP), ("learn", CAPS_MODE), ("off", CAPS_BUTTONS)):
                 p, v = plugwhen({**trip_states(), START: "x", STOP: "x"}, caps), car(mode, plan=spring())
                 run(p._direct_step(v, at(10, 20)))
                 self.assertIsNone(v.mix, mode)
             p, v = plugwhen(trip_states(), CAPS_TRIP), car(plan=spring())
             run(p._direct_step(v, at(10, 20), hold=True))              # a pause
             self.assertEqual(asked, [])
+            for caps in (CAPS_MODE, CAPS_BUTTONS):
+                p, v = plugwhen({**trip_states(), START: "x", STOP: "x"}, caps), car(plan=spring())
+                run(p._direct_step(v, at(10, 20)))
+                self.assertEqual(v.mix["state"], "sun", caps["variant"])
+            self.assertEqual(len(asked), 2)
         finally:
             mb.wanted_mode = saved
 
-    def test_mode_and_buttons_only_v1(self):
+    def test_mode_with_the_safety_net(self):
+        # L4: before, mode had no safety net (02:15 Default, 02:30 Eco, then nothing); now the latest start 04:00 switches to
+        # the grid mode until the departure (29.3 kWh at 11 kW, 20 minutes margin, as for next trip)
         p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())
-        self.assertEqual(drive(p, v, at(9), DEP), [("02:15", "Default"), ("02:30", "Eco")])   # no next trip, no flip
+        self.assertEqual(drive(p, v, at(9), DEP), [("02:15", "Default"), ("02:30", "Eco"), ("04:05", "Default")])
+        self.assertEqual(v.mix["state"], "net")
+        self.assertEqual(v.mix["modes"]["trip"], "Default")
+
+
+class KernelTests(unittest.TestCase):
+    """L3 + L4 (KONZEPT_ALLE_WALLBOXEN): the execution core of the mixed mode for mode and buttons - minimum time, a window ends
+    at its end, the run at the quarter-hour border, the safety net at the latest start (no new switch)."""
+
+    def test_mode_a_flickering_plan_waits_the_minimum_time(self):
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car()
+        drive(p, v, at(12), at(13, 5))                                 # Default 12:00, Eco 13:00
+        self.assertEqual(modes(p), ["Default", "Eco"])
+        v.charge_plan["quarter_kinds"][at(13)] = "grid"                 # the next run reads 13:00 as grid again
+        v.charge_plan["quarter_kinds"][at(13, 15)] = "grid"
+        run(p._direct_step(v, at(13, 4)))
+        self.assertEqual(modes(p), ["Default", "Eco"])                 # 4 minutes after the switch: not yet
+        run(p._direct_step(v, at(13, 10)))
+        self.assertEqual(modes(p), ["Default", "Eco", "Default"])      # 10 minutes: allowed
+        self.assertEqual(v.mix["dwell_until"], at(13, 20).isoformat())
+
+    def test_mode_a_grid_window_ends_at_its_end(self):
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car()
+        drive(p, v, at(12), at(12, 20))
+        for t in (at(12, 15), at(12, 30), at(12, 45)):
+            v.charge_plan["quarter_kinds"].pop(t)                      # the plan shrinks the window: it runs on to 13:00
+        self.assertEqual(drive(p, v, at(12, 20), at(13, 5)), [("13:00", "Eco")])
+
+    def test_buttons_flicker_and_window(self):
+        p, v = plugwhen({START: "unknown", STOP: "unknown"}, CAPS_BUTTONS), car()
+        drive(p, v, at(12), at(13, 5))
+        self.assertEqual(p.written, [(START, None), (STOP, None)])
+        v.charge_plan["quarter_kinds"][at(13)] = "grid"
+        run(p._direct_step(v, at(13, 4)))
+        self.assertEqual(len(p.written), 2)                            # no new start within the minimum time
+        self.assertEqual(v.mix["state"], "base")
+
+    def test_mode_and_buttons_get_the_timer(self):
+        for caps, states in ((CAPS_MODE, {MODE: "Eco"}), (CAPS_BUTTONS, {START: "x", STOP: "x"})):
+            p, v = plugwhen(states, caps), car()
+            run(p._direct_step(v, at(12, 5)))
+            self.assertEqual(v.mix["state"], "grid", caps["variant"])
+            calls, saved = [], co.async_call_later
+            co.async_call_later = lambda hass, delay, job: calls.append(delay) or (lambda: None)
+            try:
+                p.vehicles, p._unsub_mix, p._mix_at = {"sub": v}, None, None
+                p._mix_schedule(at(12, 5))
+                self.assertEqual(calls, [602.0], caps["variant"])      # 12:15:02
+            finally:
+                co.async_call_later = saved
+
+    def test_mode_restart_in_the_grid_window(self):
+        import json
+
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car()
+        drive(p, v, at(12), at(12, 25))
+        q, w = plugwhen(dict(p.states), CAPS_MODE), car()
+        q._direct = json.loads(json.dumps(p._direct))
+        self.assertEqual(drive(q, w, at(12, 25), at(13, 5)), [("13:00", "Eco")])   # nothing written again, given back at the end
+        self.assertEqual(q.written, [(MODE, "Eco")])
+
+    def test_mode_infeasible_grid_at_once_and_no_return(self):
+        plan = spring()
+        plan["status"] = "infeasible"
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=plan)
+        self.assertEqual(drive(p, v, at(10, 20), at(10, 30)), [("10:20", "Default")])
+        v.charge_plan["status"] = "planned"                            # the sun comes back in the plan: the one way stays
+        self.assertEqual(drive(p, v, at(10, 30), at(12)), [])
+        self.assertEqual(v.mix["state"], "net")
+
+    def test_buttons_safety_net_until_the_target(self):
+        p, v = plugwhen({START: "x", STOP: "x"}, CAPS_BUTTONS), car(plan=spring())
+        drive(p, v, at(2, 0, FRI), at(6, 0, FRI))
+        self.assertEqual(p.written, [(START, None), (STOP, None), (START, None)])   # 02:15-02:30 grid, 04:05 start, no stop after
+        self.assertEqual(v.mix["state"], "net")
+        v.need = Need(km=300, kwh=26.4, target_soc=80.0, charge_kwh=0.2, reachable=True, source="ahead")
+        run(p._direct_step(v, at(6, 0, FRI)))
+        self.assertEqual(p.written[-1], (STOP, None))                  # the target is reached: stop, the memory goes
+        self.assertNotIn("mix_net", p._direct["sub"])
+
+    def test_a_charge_that_runs_is_not_started_again(self):
+        p, v = plugwhen({START: "x", STOP: "x"}, CAPS_BUTTONS), car()
+        v.charging = True
+        drive(p, v, at(12), at(12, 55))
+        self.assertEqual(p.written, [(START, None)])
+
+    def test_a_shared_wallbox_as_before(self):
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car(plan=spring())
+        w = co.Vehicle("sub2", "Zweitauto", {co.V_WALLBOX_ENERGY: "sensor.wb_energy"})
+        v.cfg[co.V_WALLBOX_ENERGY] = "sensor.wb_energy"
+        p.vehicles = {"sub": v, "sub2": w}
+        self.assertEqual(drive(p, v, at(9), DEP), [("02:15", "Default"), ("02:30", "Eco")])   # V1, no safety net
+        self.assertIsNone(v.mix)
+
+    def test_stall_also_in_the_safety_net_of_mode(self):
+        p, v = plugwhen({MODE: "Default"}, CAPS_MODE), car(plan=spring())
+        v.mix = {"state": "net"}
+        self.assertTrue(p._stall_window(v, at(5, 0, FRI)))             # grid mode until the departure: the car should charge
+        q, w = plugwhen(trip_states("NextTrip")), car(plan=spring())
+        w.mix = {"state": "net"}
+        self.assertFalse(q._stall_window(w, at(5, 0, FRI)))            # next trip decides itself, as before
+
+    def test_hand_change_in_mode_is_respected(self):
+        p, v = plugwhen({MODE: "Eco"}, CAPS_MODE), car()
+        drive(p, v, at(12), at(12, 10))
+        p.states[MODE] = "Eco"                                         # the user
+        self.assertEqual(drive(p, v, at(12, 10), at(13, 30)), [])
+        self.assertEqual(p.states[MODE], "Eco")
 
 
 class MixedModeSafetyTests(unittest.TestCase):
