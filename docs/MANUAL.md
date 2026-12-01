@@ -401,6 +401,15 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    mode, because the wallbox starts late on purpose.
 7. **Back to *Learn* or *Off*:** Plugwhen sets the charging mode back to the value it had before Plugwhen - only if Plugwhen's value is
    still there. Time and energy stay as they were written last.
+8. **Start lead for an expected throttling (0.11.0):** the wallbox plans its start with its full power. If the quarter-hour peak guard
+   will hold it lower (its target after the house load and, with *Throttle ahead by forecast*, the reserve in its risk quarter hours),
+   Plugwhen writes the departure time earlier by a lead, so the wallbox starts early enough; the energy stays the same and the wallbox
+   stops by itself when it is done. The lead is the extra time at the expected mean power (plus 10 %), at most 3 hours, every day. Only
+   when the guard is chosen in the connections, its mode is *active*, it is not paused, the switch *Throttle ahead by forecast* is on and
+   the plan takes energy from the grid; otherwise, in a pause and with lead 0 the real departure is written. Only written while the car
+   does not charge yet: a running charge keeps its time (until unplugged), and a moved time is never in the past (then the real departure).
+   The dashboard shows "Start {n} min earlier because throttling is expected" (*Today* and the plan), the plan sensor the attributes
+   `throttle_lead_min`, `p_eff_kw` and `throttle_reason`; no message is sent. The mode *Via evcc* is not changed.
 
 **With evcc, evcc controls; without evcc, Plugwhen does.** A car linked to an evcc vehicle gets the mode *Via evcc*, a car without that
 link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the car. The peak guard still has the last word.

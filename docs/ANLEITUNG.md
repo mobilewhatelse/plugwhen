@@ -227,6 +227,16 @@ fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfa
    Abfahrtsmodus nicht als Stillstand, weil die Wallbox absichtlich spät beginnt.
 7. **Zurück auf „Lernen“ oder „Aus“:** Plugwhen stellt den Lademodus auf den Wert zurück, den er vor Plugwhen hatte – nur wenn dort noch
    Plugwhens Wert steht. Uhrzeit und Energie bleiben, wie sie zuletzt geschrieben wurden.
+8. **Startvorhalt bei erwarteter Drosselung (0.11.0):** Die Wallbox plant ihren Start mit voller Leistung. Hält der Viertelstunden-Wächter
+   sie niedriger (sein Ziel nach dem Hausverbrauch und mit „Vorausschauend drosseln“ die Reserve in seinen Risiko-Viertelstunden), schreibt
+   Plugwhen die Abfahrtszeit um einen Vorhalt früher, damit die Wallbox früh genug beginnt; die Energie bleibt gleich, und die Wallbox hört
+   von selbst auf, wenn sie fertig ist. Der Vorhalt ist die Mehrzeit bei der erwarteten mittleren Leistung (plus 10 %), höchstens 3 Stunden,
+   an jedem Tag. Nur wenn der Wächter in den Verbindungen gewählt ist, seine Betriebsart „aktiv“ ist, er nicht pausiert, der Schalter
+   „Vorausschauend drosseln“ an ist und der Plan Strom aus dem Netz braucht; sonst, in einer Pause und bei Vorhalt 0 wird die echte
+   Abfahrt geschrieben. Geschrieben wird nur, solange das Auto noch nicht lädt: Eine laufende Ladung behält ihre Uhrzeit (bis zum
+   Abstecken), und eine vorgezogene Uhrzeit liegt nie in der Vergangenheit (dann die echte Abfahrt). Das Dashboard zeigt „Start {n} min
+   früher wegen erwarteter Drosselung“ (*Heute* und beim Plan), der Ladeplan-Sensor die Attribute `throttle_lead_min`, `p_eff_kw` und
+   `throttle_reason`; eine Meldung gibt es dafür nicht. Die Betriebsart „Über evcc“ bleibt unverändert.
 
 **Mit evcc steuert evcc, ohne evcc Plugwhen:** Ein Auto, das mit einem evcc-Fahrzeug verknüpft ist, bekommt die Betriebsart „Über evcc“,
 ein Auto ohne evcc-Verknüpfung „Direkt“. Nie beides: „Off“ heißt in evcc „Laden gesperrt“, Plugwhen kann also keine Wallbox steuern, die
