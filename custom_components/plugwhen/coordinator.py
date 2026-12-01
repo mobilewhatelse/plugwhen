@@ -60,6 +60,7 @@ from .notice import (Notice, ahead_key, check_ahead, check_ahead_all, check_read
                      trip_route_key)
 from .plan import make_plan
 from .pause import Pause, follow
+from .vorhalt import throttle_lead
 from . import vollladen as vl
 from . import sicherheit
 from . import unterwegs as uw
@@ -173,6 +174,7 @@ class Vehicle:
     boost: datetime | None = None            # 0.11.0: the button "Charge now" was pressed (kept in the store until target or unplugged)
     notify_done: bool = False                # 0.11.0: message "charge done" (switch, default off)
     done_pending: list = field(default_factory=list)   # charges that just ended, still to be told: (row, state of charge then)
+    throttle: dict | None = None             # start lead for an expected throttling (vorhalt.py): lead_min, p_eff_kw, reason
 
 
 def err_text(err: BaseException) -> str:
@@ -1579,6 +1581,83 @@ class Plugwhen:
             mine.pop("evcc_loadpoint", None)
         return f"evcc loadpoint {lp[0]}={value}"
 
+    @staticmethod
+    def _trip_target(v: Vehicle) -> tuple[float | None, datetime | None]:
+        """(energy, departure) for a next-trip wallbox. A charge ahead cut to what fits: the wallbox gets the whole wish and
+        charges as much as it can; charged the evening before: by that departure."""
+        want = (v.ahead or {}).get("wanted_kwh") or (v.need.charge_kwh if v.need else None)
+        by = dt_util.parse_datetime(str((v.pre_evening or {}).get("by") or "")) or v.departure
+        return want, by
+
+    @staticmethod
+    def _trip_lead(v: Vehicle, mine: dict[str, Any]) -> int:
+        """The start lead (minutes) the departure goes to the wallbox earlier by. Once the car charges in this plug-in it stays as
+        written: the wallbox does not move a running start, and every new time only makes it stop and plan again. Unplugging
+        (or no trip ahead) lets it be computed again."""
+        if v.plugged is False:
+            mine.pop("lead_hold", None)
+        if v.charging:
+            mine["lead_hold"] = True
+        if mine.get("lead_hold") and "lead_min" in mine:
+            return int(mine["lead_min"])
+        mine["lead_min"] = int((v.throttle or {}).get("lead_min") or 0)
+        return mine["lead_min"]
+
+    def _guard_view(self, now: datetime) -> dict[str, Any] | None:
+        """What the chosen quarter-hour peak guard shows about throttling ahead, read from its entities (never a service): its
+        mode and reserve (status sensor), the switch "throttle ahead by forecast", its pause and its risk windows (forecast peak
+        sensor). None without a guard chosen, or one that is gone or disabled."""
+        wid = self.entry.options.get(O_WAECHTER)
+        entry = self.hass.config_entries.async_get_entry(wid) if wid else None
+        if entry is None or getattr(entry, "disabled_by", None):
+            return None
+        from homeassistant.helpers import entity_registry as er
+
+        ents = {(e.domain, str(e.unique_id or "")): e.entity_id for e in er.async_entries_for_config_entry(er.async_get(self.hass), wid)}
+
+        def state(domain: str, key: str):
+            st = self.hass.states.get(ents.get((domain, f"{wid}_{key}"), ""))
+            return None if st is None or st.state in _BAD else st
+
+        status, switch, peak, pause = state("sensor", "status"), state("switch", "predictive"), state("sensor", "forecast_peak"), state("select", "pause")
+        until = dt_util.parse_datetime(str((pause.attributes if pause else {}).get("pause_until") or ""))
+        try:
+            reserve_now = float((status.attributes if status else {}).get("forecast_reserve_kw") or 0.0)
+        except (TypeError, ValueError):
+            reserve_now = 0.0
+        return {
+            "linked": True,
+            "mode": (status.attributes if status else {}).get("mode"),
+            "predictive": switch.state == "on" if switch else None,
+            "paused": until is not None and now < until,
+            "windows": (peak.attributes if peak else {}).get("windows") or [],
+            "reserve_now_kw": reserve_now,
+        }
+
+    def _throttle_step(self, v: Vehicle, now: datetime, load: list[dict[str, Any]] | None, target_kw: float | None,
+                       others: dict[datetime, float] | None) -> None:
+        """The start lead for an expected throttling (vorhalt.py), only for a next-trip wallbox in the mode direct: the guard
+        holds the wallbox lower than the power it plans its start with. Only shown on the dashboard and used in `_direct_step`;
+        an error leaves the lead at 0 and never stops the plan."""
+        v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "not_used"}
+        try:
+            if v.mode != "direct" or self.wallbox_control(v).get("variant") != "trip":
+                return
+            if self.pause.active(now):
+                v.throttle["reason"] = "paused"
+                return
+            want, by = self._trip_target(v)
+            if trip_settings(want, by, now, None) is None:
+                v.throttle["reason"] = "no_trip"
+                return
+            eff = self.efficiency_of(v)   # the wallbox plans the energy it is given at its full power: in the battery want * eff
+            v.throttle = throttle_lead(
+                float(want) * eff, by, now, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), eff, guard=self._guard_view(now),
+                load=load, target_kw=target_kw, windows=(v.charge_plan or {}).get("windows"), others=others)
+        except Exception as err:  # noqa: BLE001 - an estimate must never stop the planner
+            v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "error"}
+            _LOGGER.debug("Plugwhen: start lead of %s not computed: %s", v.name, err)
+
     async def _direct_step(self, v: Vehicle, now: datetime, hold: bool = False) -> None:
         """The mode decides who controls, and Plugwhen sets what belongs to it (only what it set itself is given back):
         direct - the wallbox's base mode is its sun mode (e.g. Eco), before a departure the next-trip mode or the grid mode (evcc must
@@ -1622,10 +1701,8 @@ class Plugwhen:
                 if variant == "trip" and soc_gap_hold(mine_trip, v.soc, now):
                     pass   # the state of charge is gone for a moment: the wallbox keeps the values it has (nothing is written)
                 elif variant == "trip":
-                    # a charge ahead cut to what fits: the wallbox gets the whole wish and charges as much as it can
-                    want = (v.ahead or {}).get("wanted_kwh") or (v.need.charge_kwh if v.need else None)
-                    by = dt_util.parse_datetime(str((v.pre_evening or {}).get("by") or "")) or v.departure
-                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"))
+                    want, by = self._trip_target(v)
+                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), self._trip_lead(v, mine_trip))
                     if ts:
                         mine = self._direct.setdefault(v.sub_id, {})
                         kwh, soc = want, v.soc   # as planned now: a computation during a slow command must not mix in
@@ -1647,8 +1724,8 @@ class Plugwhen:
                             if eid == caps["trip_energy"]:
                                 trip_energy_written(mine, kwh, soc, v.plugged)
                     else:   # no trip ahead: the next one is written fresh
-                        self._direct.get(v.sub_id, {}).pop("trip_written", None)
-                        self._direct.get(v.sub_id, {}).pop("trip_soc0", None)
+                        for key in ("trip_written", "trip_soc0", "lead_min", "lead_hold"):
+                            self._direct.get(v.sub_id, {}).pop(key, None)
                     r = await self._own(v, caps["mode"], caps["mode_trip"] if ts else caps.get("mode_sun"), now)
                     done += [r] if r else []
                 elif variant == "mode":
@@ -2617,6 +2694,7 @@ class Plugwhen:
             v.stall_since = None
             v.horizon = None
             v.load_used = v.availability_used = False
+            v.throttle = None
             return
         load, target_kw = self._load_inputs(now)
         avail, v.availability_source = self._availability(now)
@@ -2641,7 +2719,8 @@ class Plugwhen:
                 pref_kw=pref, others_kw=others, blocked=blocked, pref_kw2=own_pref if own_pref < pref else None, early=early)
 
         v.charge_plan = self._fit_ahead(v, plan_for)
-        hours = (v.departure - now).total_seconds() / 3600.0 if v.departure else None
+        self._throttle_step(v, now, load, target_kw, others)
+        hours =(v.departure - now).total_seconds() / 3600.0 if v.departure else None
         planned = v.charge_plan["planned_kwh"] if v.charge_plan["status"] == "planned" else None
         v.notice = check_ready(   # the next trip alone: nobody is told to plug in for the days after it
             v.need_must, v.soc, plugged=v.plugged, charging=v.charging, hours_to_departure=hours, charge_kw_max=max_kw,

@@ -62,6 +62,19 @@ class TripTest(unittest.TestCase):
         self.assertIsNone(trip_settings(8.0, None, NOW, "Wh"))
         self.assertIsNone(trip_settings(8.0, NOW - timedelta(hours=1), NOW, "Wh"))
 
+    def test_departure_earlier_by_the_lead(self):
+        """Start lead for an expected throttling (vorhalt.py): the energy stays, the time comes earlier."""
+        dep = datetime(2026, 11, 13, 6, 0, tzinfo=CET)
+        self.assertEqual(trip_settings(43.3, dep, NOW, "kWh", lead_min=75), {"time": "04:45:00", "energy": 43.3})
+        self.assertEqual(trip_settings(43.3, dep, NOW, "kWh", lead_min=0), {"time": "06:00:00", "energy": 43.3})
+
+    def test_a_moved_departure_is_never_in_the_past(self):
+        dep = NOW + timedelta(minutes=30)
+        self.assertEqual(trip_settings(8.0, dep, NOW, "kWh", lead_min=29)["time"], "18:01:00")
+        self.assertEqual(trip_settings(8.0, dep, NOW, "kWh", lead_min=30)["time"], "18:30:00")   # would be now: the departure itself
+        self.assertEqual(trip_settings(8.0, dep, NOW, "kWh", lead_min=90)["time"], "18:30:00")
+        self.assertIsNone(trip_settings(8.0, NOW, NOW, "kWh", lead_min=10))
+
 
 class WindowTest(unittest.TestCase):
     def test_grid_window(self):

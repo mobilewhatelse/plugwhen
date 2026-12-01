@@ -23,6 +23,7 @@ from typing import Any
 TRIP_HORIZON = timedelta(hours=24)   # a wallbox's "next trip" is a time of day: only for a departure within 24 hours
 MIN_KWH = 0.5
 TRIP_RESEND_KWH = 1.5   # the energy is written again only if the need differs this much from what charging explains
+LEAD_MIN_AHEAD = timedelta(minutes=1)   # a departure moved by the lead stays at least this far after now (minutes on the wallbox)
 SOC_GAP_GRACE = timedelta(minutes=10)   # a state of charge that is gone for less than this is a hiccup: the wallbox keeps what it has
 
 _TRIP = re.compile(r"next.?trip|n(ä|ae)chste.?fahrt|abfahrt", re.IGNORECASE)
@@ -60,12 +61,18 @@ def detect(entities: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def trip_settings(charge_kwh: float | None, departure: datetime | None, now: datetime, unit: str | None) -> dict[str, Any] | None:
-    """What to write into the wallbox's next-trip settings, or None (nothing needed in the next 24 hours: back to the sun mode)."""
+def trip_settings(charge_kwh: float | None, departure: datetime | None, now: datetime, unit: str | None,
+                  lead_min: int = 0) -> dict[str, Any] | None:
+    """What to write into the wallbox's next-trip settings, or None (nothing needed in the next 24 hours: back to the sun mode).
+    `lead_min`: the departure goes to the wallbox that much earlier, so it starts early enough for an expected throttling
+    (vorhalt.py). Never a time that has passed: the wallbox would take a time of day before now for tomorrow's."""
     if not charge_kwh or charge_kwh < MIN_KWH or departure is None or not (now < departure <= now + TRIP_HORIZON):
         return None
     energy = round(charge_kwh * 1000) if (unit or "").lower() == "wh" else round(charge_kwh, 1)
-    return {"time": departure.strftime("%H:%M:00"), "energy": energy}
+    moved = departure - timedelta(minutes=max(0, int(lead_min or 0)))
+    if moved < now + LEAD_MIN_AHEAD:
+        moved = departure
+    return {"time": moved.strftime("%H:%M:00"), "energy": energy}
 
 
 def trip_energy_due(new_kwh: float, written: dict[str, Any] | None, soc_now: float | None, capacity_kwh: float,
