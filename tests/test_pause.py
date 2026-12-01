@@ -100,6 +100,13 @@ class DepartureAtRiskTests(unittest.TestCase):
         self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, 20.0, 11.0))   # over before the latest start
         self.assertTrue(departure_at_risk(T0, T0 + timedelta(hours=9), dep - timedelta(hours=1), 20.0, 11.0))
 
+    def test_safety_margin_and_start_lead_count_like_the_safety_net(self):
+        # review 01.12.2026, fund D: departure 07:00, 20 kWh at 11 kW (latest start 05:11), the safety net takes over at 04:51
+        dep = T0 + timedelta(hours=11)
+        self.assertTrue(departure_at_risk(T0, T0 + timedelta(hours=9), dep, 20.0, 11.0))        # until 05:00: margin
+        self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8, minutes=50), dep, 20.0, 11.0))   # until 04:50
+        self.assertTrue(departure_at_risk(T0, T0 + timedelta(hours=8, minutes=50), dep, 20.0, 11.0, lead_min=15))   # start lead
+
     def test_nothing_to_tell(self):
         dep = T0 + timedelta(hours=11)
         self.assertFalse(departure_at_risk(T0, T0 + timedelta(hours=8), dep, 0.5, 11.0))     # nothing to charge

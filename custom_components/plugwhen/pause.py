@@ -14,6 +14,11 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from .mischbetrieb import departure_written, flip_at
+except ImportError:  # pragma: no cover
+    from mischbetrieb import departure_written, flip_at
+
 OPTIONS: dict[str, int] = {"off": 0, "1h": 1, "2h": 2, "4h": 4, "8h": 8, "24h": 24}   # hours; the longest is one day on purpose
 SOURCES = ("hand", "partner")   # hand: entered here; partner: followed the other integration
 
@@ -24,15 +29,17 @@ def until_for(now: datetime, option: str) -> datetime | None:
 
 
 def departure_at_risk(now: datetime, until: datetime | None, departure: datetime | None, need_kwh: float | None,
-                      max_kw: float | None, min_kwh: float = 1.0) -> bool:
+                      max_kw: float | None, min_kwh: float = 1.0, lead_min: int = 0) -> bool:
     """Does a pause until `until` reach over the latest start of the coming departure (review 01.12.2026, fund 4)? During the
     pause Plugwhen gives next trip back and the safety check rests, so the car may charge too little: then the user is told. The
-    latest start: `need_kwh` at the full power `max_kw` before the departure."""
+    latest start: `need_kwh` at the full power `max_kw` before the departure, counted like the safety net (`flip_at`: with the
+    start lead `lead_min` and the safety margin)."""
     if until is None or departure is None or not need_kwh or float(need_kwh) < min_kwh or not max_kw or float(max_kw) <= 0:
         return False
     if departure <= now:
         return False
-    return departure - timedelta(hours=float(need_kwh) / float(max_kw)) <= until
+    flip = flip_at(departure_written(departure, lead_min, now), float(need_kwh), float(max_kw))
+    return flip is not None and flip <= until
 
 
 def _parse(value: Any) -> datetime | None:

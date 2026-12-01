@@ -501,7 +501,8 @@ class Plugwhen:
             need = v.need_must if v.need_must is not None else v.need
             kwh = need.charge_kwh if need is not None and v.soc is not None else None
             if v.mode not in ("direct", "evcc") or v.plugged is False or not departure_at_risk(
-                    now, until, v.departure, kwh, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))):
+                    now, until, v.departure, kwh, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
+                    lead_min=int((v.throttle or {}).get("lead_min") or 0)):
                 return
             key = f"pause-{until.isoformat()}-{v.departure.isoformat()[:16]}"
             sent = self._sent.setdefault(v.sub_id, [])
@@ -3149,7 +3150,7 @@ class Plugwhen:
                         self._compute_plan(x, now, others or None, blocked or None)
                     except Exception as err:  # noqa: BLE001 - review fund 7: one car's error never stops the others' plans
                         _LOGGER.warning("Plugwhen: plan of %s not computed: %s", x.name, err)
-                        continue
+                        # review fund F: the car keeps its plan of the last run, and the others still see its quarter hours
                     cp = x.charge_plan or {}
                     if cp.get("status") in ("planned", "infeasible") and cp.get("quarters"):
                         done.append((mine, cp["quarters"]))

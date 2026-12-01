@@ -280,6 +280,26 @@ class TwoCarsTests(unittest.TestCase):
         self.assertTrue(a.charge_plan["ahead"])
         self.assertEqual(len(p.calls), 4)
 
+    def test_a_car_whose_plan_fails_keeps_its_plan_and_the_others_still_see_it(self):
+        # review 01.12.2026, fund F: an exception in one car's plan: it keeps the plan of the last run, and that plan stays in the
+        # shared occupation (the next car must not plan into the same quarter hours)
+        p, a, _b = self.household(conflict=False)
+        p._compute(None, MON_EVENING)
+        before = dict(a.charge_plan["quarters"])
+        self.assertTrue(before)
+        ok, seen = p._compute_plan, []
+
+        def failing(x, now, others=None, blocked=None):
+            if x.sub_id == "a":
+                raise RuntimeError("boom")
+            seen.append(set(blocked or ()))
+            ok(x, now, others, blocked)
+
+        p._compute_plan = failing
+        p._compute(None, MON_EVENING)
+        self.assertEqual(a.charge_plan["quarters"], before)              # its plan stays
+        self.assertTrue(seen and all(set(before) <= s for s in seen))    # and car B sees every one of its quarter hours
+
     def test_one_car_is_planned_once(self):
         p, a, _b = self.household(conflict=False)
         p.vehicles = {"a": a}
