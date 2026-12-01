@@ -644,6 +644,111 @@ das höhere Ziel des Plans) oder bis du absteckst, danach plant Plugwhen wieder 
 *Über evcc*; in *Lernen* und *Aus* schaltet Plugwhen nicht und sagt das nur. Mit *Meldung: Ladung fertig* bekommst du nach jeder Ladung
 eine Meldung mit Energie, Sonnenanteil und Akku.
 
+## Die neuen Funktionen seit 0.10.2 im Überblick: wann jede wirkt und wie man sie abschaltet
+
+Alles hier steht in den noch unveröffentlichten Versionen 0.10.3 und 0.11.0 (siehe [Änderungsprotokoll](../CHANGELOG.md)). Die
+Einzelheiten jeder Funktion stehen in den Abschnitten davor; dieser Abschnitt beantwortet je Funktion drei Fragen: in welcher
+Betriebsart wirkt sie, was tut sie nie, und wie schaltest du sie ab. Kurze Fragen und Antworten: [Häufige Fragen](HAEUFIGE_FRAGEN.md).
+
+**Die Grundregel.** Nur die Betriebsarten *Direkt* und *Über evcc* schalten überhaupt etwas, und *Über evcc* schreibt nur in evcc. In
+*Lernen* und *Aus* schaltet Plugwhen nie etwas; es gibt zurück, was es selbst gesetzt hat. Aber **Plan und Anzeige werden in jeder
+Betriebsart gerechnet** (Direkt, Über evcc, Lernen, Aus): Die Regeln, die nur die Zahlen ändern, gelten überall. Die Regeln, die die
+Wallbox schalten müssen (und ihre Zeilen auf *Heute*), gehören zu *Direkt*.
+
+| Funktion | Direkt | Über evcc | Lernen / Aus | Abschalten |
+|---|---|---|---|---|
+| Sonne zählt nur, wenn nutzbar; Plan folgt der Steckgewohnheit; Auffüllen bei einer Fahrt; Wochenend-Frist; Frist des Volladens | ja | ja (evcc bekommt Ziel und Abfahrt wie bisher) | geplant und angezeigt, nichts geschaltet | kein Schalter (siehe unten) |
+| Sonnenladeplan (Grafik, Ansicht *Woche*) | ja | ja, mit der Zeile „evcc lädt nach seinem eigenen Plan“ | ja | kein Schalter; ohne Solarprognose gibt es ihn nicht |
+| Start/Stopp- und Schalter-Wallbox planen keine Sonne | ja | nein (Plan wie bisher) | nein (Plan wie bisher) | keine Einstellung: eine Eigenschaft der Wallbox |
+| Mischbetrieb (Wallbox mit Abfahrtsmodus) | ja, Schalter *Mischbetrieb*, standardmäßig an | nein | nein | Schalter *Mischbetrieb* aus |
+| Ruhiges und sicheres Schalten, Sicherheitsnetz (Moduswechsel, Start/Stopp, Schalter) | ja | nein | nein | kein Schalter |
+| Startvorhalt bei erwarteter Drosselung | ja | nein (evcc plant selbst) | nein (angezeigt als „nicht benutzt“) | kein eigener Schalter (siehe unten) |
+| Ladestrom zur Planung | ja, Schalter standardmäßig **aus** | nein | nein, wird zurückgegeben | Schalter *Ladestrom zur Planung* aus |
+| Sonnenladen: Sonne plus Mindeststrom | ja, Auswahl standardmäßig *Nur Sonne* | nur ein Hinweis in *Plan für evcc* | nein | Auswahl *Sonnenladen* auf *Nur Sonne* |
+| Generische Wallbox (Schalter an/aus) | ja | nein | nein | *Direkt* nicht wählen; oder die Felder *Wallbox-Schalter* / *Ladestrom* leeren |
+| Jetzt laden | ja | ja (evcc-Modus `now`) | nur ein Hinweis | den Knopf nicht drücken |
+| Pause | alle Betriebsarten: nichts wird geschaltet, was Plugwhen gesetzt hat, wird zurückgegeben | evcc-Plan und -Modus werden zurückgegeben | nichts zurückzugeben | Auswahl *Pause* auf *Aus* |
+| Meldung: Ladung fertig | ja | ja | ja | Schalter *Meldung: Ladung fertig* (standardmäßig aus) |
+| Kosten in € | alle Betriebsarten (aus dem lokalen Ladeprotokoll) | ja (evccs Sitzungskosten werden nicht gelesen) | ja | *Strompreis je kWh* leer lassen |
+| evcc-Hinweise (Ladepunkt *Aus*, Ladegrenze, evccs geplanter Start) | nur gelesen | ja | ja, wenn evcc eingerichtet ist | es wird nichts geschrieben, nichts abzuschalten |
+
+**Welche Funktionen keinen Schalter haben.** *Ehrlich gesagt: bei dreien gibt es keinen.* (B) Die Sonne zählt nur, wenn das Auto sie
+nutzen kann, (C) das Auffüllen bei einer Fahrt und (L1) der Plan bis zur nächsten Abfahrt, der der Steckgewohnheit folgt, sind
+Korrekturen der Planung selbst, keine Wahlmöglichkeiten. Der einzige Hebel: Mit *Für so viele Tage auf einmal laden* auf **1**
+gibt es den Plan für mehrere Tage nicht, Regel B und Regel C haben dann nichts, worauf sie wirken; Regel L1 bleibt (sie betrifft den
+Plan bis zur nächsten Abfahrt). Auch die Wochenend-Frist und die Frist des Volladens haben keinen eigenen Schalter: Ohne Solarprognose
+tun sie nichts; die Frist des Volladens und ihr Sonnenbonus verschwinden mit dem Schalter *Einmal pro Woche voll laden* aus. Der Startvorhalt hat
+keinen eigenen Schalter: Er entfällt, wenn der Wächter nicht gewählt, nicht *aktiv* oder pausiert ist oder sein Schalter *Vorausschauend
+drosseln* (im Wächter) aus ist.
+
+**Was jede Funktion nie tut.**
+
+- *Ladestrom zur Planung* hebt nie einen Strom an (auch keinen, den ein Mensch oder der Wächter gesenkt hat), beginnt nie eine Ladung
+  unter dem Maximalstrom, wirkt nie im Sonnenmodus oder im Abfahrtsmodus, schreibt nie in *Über evcc*, *Lernen*, *Aus* oder in einer
+  Pause und nie an einer Wallbox, die zwei Autos nutzen. Es schreibt nur in Netz-Viertelstunden (oder zwischen Start und Stopp).
+- *Mischbetrieb* schaltet nie zurück aus dem Abfahrtsmodus, wenn das Sicherheitsnetz für eine Abfahrt begonnen hat (bis zur Abfahrt
+  oder zum Abstecken), schaltet höchstens alle 10 Minuten (von Netz zurück auf Sonne 30 Minuten) und berührt nie eine Wallbox für zwei Autos.
+- *Startvorhalt* schreibt nichts außer der früheren Abfahrtszeit; die Energie bleibt gleich, die Wallbox hört von selbst auf. Keine Meldung.
+- *Wochenend-Frist* und *Frist des Volladens* verzögern nie eine Fahrt: Eine Fahrt am Wochenende geht vor, ein Plan, der das Ziel
+  verfehlen würde, fällt auf den normalen Plan zurück.
+- *Sonne plus Mindeststrom* schaltet nie unter den Mindeststrom, der wirklich an der Wallbox steht, nie, wo die Prognose gerade unter
+  1 kW liegt, nie an einer Wallbox für zwei Autos und ändert nie einen evcc-Ladepunkt.
+- *Generische Wallbox* stoppt nicht mit 0 A (nicht gebaut) und hat keine eigene Sonne: im Plan nur Netz.
+- *Jetzt laden*, *Pause* und die Meldungen laden oder melden in *Lernen* und *Aus* nie (stattdessen ein Hinweis).
+- *Kosten* lesen nie evccs Sitzungskosten und zeigen nie Kosten ohne Strompreis.
+
+**Die Betriebsarten Lernen und Aus im Einzelnen.** *Lernen* und *Aus* schalten nichts und geben alles zurück, was Plugwhen gesetzt hat
+(Wallbox-Modi, Start/Stopp, den Schalter, den Strom; Next-Trip-Werte bleiben so auf der Wallbox, wie sie geschrieben wurden; evcc-Plan und -Modus). Plan,
+*Bereit zum Schalten?*, Sonnenladeplan, die Fristen für Wochenende und Volladen, die Kosten und die Vorausschau werden trotzdem mit den
+neuen Regeln gerechnet, die Karte *Heute* und der Plan zeigen also, was Plugwhen planen würde. Der eine Unterschied bei der Planung: Eine
+Wallbox mit *nur Start/Stopp* oder einem Schalter plant **nur in Direkt keine Sonne**; in den anderen Betriebsarten zählt der Plan
+die Sonne wie bisher (so entscheidet es der Code: die Regel gilt nur in der Betriebsart *Direkt*). Die Schalt-Zeilen („Netz in Default ab 02:15“,
+„Sicherheitsnetz Start ab 04:00“, der Startvorhalt) werden nur in *Direkt* angezeigt; in *Lernen* sagt der Sensor *Würde schalten*, was
+Plugwhen entscheiden würde.
+
+**Ladestrom zur Planung genau (die Frage, die am häufigsten kommt).**
+
+- *Wann:* nur in *Direkt*, nur mit dem Schalter an und nur, solange Plugwhen die Wallbox selbst aus dem Netz laden lässt: *Moduswechsel*
+  in Netz-Viertelstunden, *nur Start/Stopp* und ein Schalter zwischen Start und Stopp (Strom vor dem Einschalten gesetzt, nach dem Ausschalten
+  zurück), eine Wallbox mit Abfahrtsmodus nur in den Netz-Viertelstunden des Mischbetriebs (Default). Nie im Sonnenmodus und nie im Abfahrtsmodus.
+- *Was gerechnet wird:* A = geplante kW · 1000 / (230 V · Phasen), abgerundet, mindestens 6 A, höchstens das Maximum. Bis 0,5 kW unter
+  der vollen Leistung zählt als volle Leistung (nichts wird geschrieben). Die Phasen kommen vom Phasen-Sensor der Wallbox, sonst aus der
+  Leistung des Autos und dem Maximum der Wallbox; bei einer Liste gilt der nächstkleinere Eintrag. Beispiel dreiphasig: 7,4 kW ergeben 10 A (6,9 kW).
+- *Hebt nie an:* Plugwhen senkt nur. Es beginnt nie unter dem Maximalstrom (ein niedrigerer Wert ist der des Wächters oder deiner, und der
+  Wächter würde Plugwhens Wert für sein Original halten) und hebt nie einen Wert an, den jemand anders gesenkt hat. Der eigene Wert darf wieder steigen, nie über das Original.
+- *Handänderung:* Ein Wert, der nicht der von Plugwhen geschriebene ist, gilt als fremd, wenn er nach den 120 Sekunden gesehen wird, die ein
+  geschriebener Wert zum Erscheinen brauchen darf, oder wenn der geschriebene Wert vorher schon gesehen wurde: Ab dann lässt Plugwhen die Finger davon
+  bis zum Fensterende. Die 120-Sekunden-Wartezeit entscheidet nur, ob ein neuer Wert schon sichtbar oder noch unterwegs ist.
+- *Der Wächter hat das letzte Wort:* Drosselt der Wächter dieselbe Strom-Einstellung, gilt jederzeit sein Wert. Plugwhen gibt am Fensterende zurück,
+  und solange der Wert noch niedriger ist, weil der Wächter drosselt, wartet es bis zu 6 Stunden, bis der Wächter freigibt, und stellt dann sein
+  eigenes Original wieder her (so behält der Wächter Plugwhens gesenkten Wert nie als sein „Original“). Hebt jemand den Strom in der Zeit an, bleibt dieser Wert.
+- *Rückgabe:* am Fensterende, bei einer Pause, bei *Lernen*, *Aus*, *Über evcc*, beim Abstecken und bei *Jetzt laden* (zuerst der Strom, dann volle
+  Leistung), aber nur solange der Wert noch der von Plugwhen ist. Nach einem Neustart nur mit dem gespeicherten Eintrag.
+- *Welche Entität:* Eine Strom-Einstellung, die der Wächter regelt, gewinnt; sonst die am Gerät der Wallbox gefundene; das Feld *Ladestrom* des
+  Autos gewinnt vor beiden. Bei **mehreren Kandidaten** und ohne Wächter zeigt Plugwhen sie an, **schreibt aber nichts** (*Bereit zum
+  Schalten?* sagt es).
+- *Annahmen, am Auto zu prüfen (nicht belegt):* ob die Phasen der Wallbox bei kleinen Strömen automatisch umschalten (die Leistung ist dann
+  niedriger als geplant; der nächste Lauf plant den Rest neu) und wie sich der Wächter verhält, wenn Plugwhen vor seinem ersten Eingriff senkt.
+
+**Annahmen am Wattpilot, am Auto zu prüfen (nicht belegt).** Dass der Wattpilot in *Eco* und in *Next Trip* mit dem Überschuss der Sonne von
+selbst lädt (die Anleitung sagt für Next Trip „die Wallbox nutzt weiterhin zuerst die Sonne“: Das ist das dokumentierte Verhalten der Wallbox, nichts,
+was Plugwhen misst). Dass er die Next-Trip-Energie nach einem Teil der Ladung in *Default* weiterzählt. Dass das Umschalten Eco, Next Trip, Eco die
+Sitzung nicht neu beginnt. Bis das geprüft ist, erreicht Plugwhen das Ziel über das Sicherheitsnetz (Abfahrtsmodus ab dem spätesten Start), nicht über diese Annahmen.
+
+**Pause, Jetzt laden und *Ladung fertig* in ein paar Worten mehr.**
+
+- *Pause* (Auswahl, aus / 1 / 2 / 4 / 8 / 24 Stunden; die Pause bleibt über einen Neustart erhalten und liegt im Speicher von Plugwhen, nicht in der
+  Auswahl). Solange sie läuft: Es wird nichts geschaltet, Plugwhen gibt zurück, was es gesetzt hat (auch evcc-Plan und Ladepunkt-Modus, nur wenn evcc
+  eingerichtet ist), der Startvorhalt ist 0, die Sicherheitsprüfung ruht, Erinnerungen und Meldungen ruhen, eine noch ausstehende Meldung *Ladung
+  fertig* entfällt, Planen und Dashboard laufen weiter. Beenden: die Zeit läuft ab (eine Meldung dort, wo sie eingegeben wurde) oder *Aus*. Mit dem
+  Viertelstunden-Wächter und *Pause mit Wächter koppeln* an gewinnt die zuletzt gesetzte, die andere Seite folgt lesend über `pause_until`, `pause_set_at`, `pause_source`.
+- *Jetzt laden* (Knopf je Auto): volle Leistung bis zum Ziel (mindestens die Grenze für mehrere Tage, Standard 80 %, oder das höhere Ziel des Plans)
+  oder bis zum Abstecken; der Wächter begrenzt weiter die Spitze. In einer Pause tut er nichts außer einem Hinweis.
+- *Ladung fertig* (Schalter, standardmäßig aus): eine Meldung je beendeter Ladung über die Meldedienste des Autos (ohne Meldedienste keine), mit
+  Energie, dem Sonnenanteil nur wenn gemessen und dem Akku nur wenn bekannt.
+
+**Nach dem Update:** das Dashboard neu erstellen (*Dashboard erstellen*), damit alle neuen Karten und Zeilen da sind.
+
 ## Grenzen
 
 Gesteuert wird nur in den Betriebsarten „Über evcc“ und „Direkt“; im Standard „Lernen“ schaltet Plugwhen nichts. Der Plan beruht auf Gewohnheiten und Prognosen, er ist keine
