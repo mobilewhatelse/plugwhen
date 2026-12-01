@@ -177,6 +177,7 @@ class Vehicle:
     notify_done: bool = False                # 0.11.0: message "charge done" (switch, default off)
     done_pending: list = field(default_factory=list)   # charges that just ended, still to be told: (row, state of charge then)
     throttle: dict | None = None             # start lead for an expected throttling (vorhalt.py): lead_min, p_eff_kw, reason
+    mix: dict | None = None                  # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py), only shown: state, since, flip_at
 
 
 def err_text(err: BaseException) -> str:

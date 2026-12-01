@@ -377,6 +377,16 @@
               "plan": "Plan des Wächters",
               "estimate": "Geschätzt aus der Prognose"
             }
+          },
+          "mix": {
+            "name": "Mischbetrieb",
+            "state": {
+              "sun": "Sonne (Sonnenmodus)",
+              "grid": "Netz (Netzmodus)",
+              "net": "Sicherheitsnetz (nächste Fahrt)",
+              "base": "Grundstellung (nächste Fahrt)",
+              "off": "Aus"
+            }
           }
         }
       },

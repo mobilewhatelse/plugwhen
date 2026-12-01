@@ -82,7 +82,7 @@ class TranslationTests(unittest.TestCase):
             t = json.loads((ROOT / name).read_text(encoding="utf-8"))
             attrs = t["entity"]["sensor"]["charge_plan"]["state_attributes"]
             with self.subTest(file=name):
-                self.assertEqual(set(attrs), set(KEYS))
+                self.assertEqual(set(attrs) - {"mix"}, set(KEYS))   # mix: the mixed mode (0.11.0, test_mischbetrieb_anzeige.py)
                 self.assertTrue(all(attrs[k]["name"] for k in KEYS))
         de = json.loads((ROOT / "translations/de.json").read_text(encoding="utf-8"))
         self.assertEqual(de["entity"]["sensor"]["charge_plan"]["state_attributes"]["throttle_lead_min"]["name"], "Startvorhalt Drosselung")

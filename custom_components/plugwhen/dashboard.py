@@ -151,6 +151,8 @@ TEXT = {
         
         ct_trip="Die Wallbox lädt selbst bis zur Abfahrt (Abfahrtsmodus).", ct_direct="Plugwhen schaltet die Wallbox nach diesem Plan.",
         th_lead="Start {n} min früher wegen erwarteter Drosselung.",
+        mix_sun="Sonne: {mode} bis {t}.", mix_grid="Netz in {mode} ab {t}.", mix_net="Sicherheitsnetz {mode} ab {t}.",
+        mix_net_on="Sicherheitsnetz {mode} ist an.",
         ct_evcc_w="evcc lädt nach diesem Plan.", ct_evcc="Betriebsart evcc: der Plan wird an evcc übergeben.",
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
@@ -291,6 +293,8 @@ TEXT = {
         
         ct_trip="The wallbox charges by itself until the departure (next-trip mode).", ct_direct="Plugwhen switches the wallbox by this plan.",
         th_lead="Start {n} min earlier because throttling is expected.",
+        mix_sun="Sun: {mode} until {t}.", mix_grid="Grid in {mode} from {t}.", mix_net="Safety net {mode} from {t}.",
+        mix_net_on="Safety net {mode} is on.",
         ct_evcc_w="evcc charges by this plan.", ct_evcc="Mode evcc: the plan is handed to evcc.",
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
@@ -530,6 +534,18 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
     # start lead for an expected throttling (vorhalt.py): only shown, only while there is one; no message on purpose
     lead_line = ("{% set th = state_attr('" + ids["charge_plan"] + "', 'throttle_lead_min') or 0 %}{% if th > 0 %}\n\n"
                  + t["th_lead"].replace("{n}", "{{ th }}") + "{% endif %}")
+    # mixed mode of a next-trip wallbox (0.11.0, mischbetrieb.py): one line what the wallbox does now and next; only shown
+    hm = " | as_datetime | as_local).strftime('%H:%M') }}"
+    lead_line += (
+        "{% set mx = state_attr('" + ids["charge_plan"] + "', 'mix') or {} %}{% set ms = mx.get('state') %}"
+        "{% set mm = mx.get('modes') or {} %}{% if ms and ms != 'off' %}\n\n"
+        "{% if ms == 'sun' and mx.get('sun_until') %}" + t["mix_sun"].replace("{mode}", "{{ mm.get('sun') or 'Eco' }}")
+        .replace("{t}", "{{ (mx.get('sun_until')" + hm) + " {% endif %}"
+        "{% if ms != 'net' and mx.get('grid_from') %}" + t["mix_grid"].replace("{mode}", "{{ mm.get('grid') or 'Default' }}")
+        .replace("{t}", "{{ (mx.get('grid_from')" + hm) + " {% endif %}"
+        "{% if ms == 'net' %}" + t["mix_net_on"].replace("{mode}", "{{ mm.get('trip') or 'Next Trip' }}")
+        + "{% elif mx.get('flip_at') %}" + t["mix_net"].replace("{mode}", "{{ mm.get('trip') or 'Next Trip' }}")
+        .replace("{t}", "{{ (mx.get('flip_at')" + hm) + "{% endif %}{% endif %}")
     td_left = (
         "{% set a = " + plan_a + " %}{% set d = a.get('today') or {} %}{% if d.get('title') %}"
         "_" + t["td_h"] + "_\n## {{ d.get('title') }}\n{{ d.get('text') or '' }}" + lead_line +

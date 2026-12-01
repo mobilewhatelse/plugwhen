@@ -377,6 +377,16 @@
               "plan": "Plan of the guard",
               "estimate": "Estimated from the forecast"
             }
+          },
+          "mix": {
+            "name": "Mixed mode",
+            "state": {
+              "sun": "Sun (sun mode)",
+              "grid": "Grid (grid mode)",
+              "net": "Safety net (next trip)",
+              "base": "Base setting (next trip)",
+              "off": "Off"
+            }
           }
         }
       },

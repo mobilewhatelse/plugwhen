@@ -152,7 +152,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
 
     _unrecorded_attributes = frozenset({"windows", "chart", "horizon", "horizon_chart", "sun_chart", "evcc_plan", "trips", "today",
                                         "fill_chart", "way_chart", "week_chart", "fill_alt", "way_alt", "week_alt", "next_chart", "next_alt",
-                                        "throttle_lead_min", "p_eff_kw", "throttle_reason", "throttle_source", "sun_plan", "sun_plan_chart", "sun_plan_alt"})
+                                        "throttle_lead_min", "p_eff_kw", "throttle_reason", "throttle_source", "sun_plan", "sun_plan_chart", "sun_plan_alt",
+                                        "mix"})
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = PLAN_STATES
     _attr_icon = "mdi:calendar-clock"
@@ -208,6 +209,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
             "throttle_reason": (v.throttle or {}).get("reason"),
             # the reserve from the guard's own plan (plan) or estimated from its risk windows (estimate, older guard or old plan)
             "throttle_source": (v.throttle or {}).get("source"),
+            # 0.11.0, mixed mode of a next-trip wallbox (mischbetrieb.py): sun, grid, net (next trip), base or off; only shown
+            "mix": v.mix,
             "horizon": v.horizon, "horizon_chart": chart_horizon(v.horizon, self.hass.config.language),
             "sun_chart": chart_sun_windows(v.horizon, dt_util.now(), self.hass.config.language),
             "chart": chart_plan(p, dt_util.now(), float(v.cfg.get("charge_kw_max") or 11.0), self.hass.config.language),
