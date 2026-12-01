@@ -61,7 +61,8 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    **Sun charging plan (0.11.0):** the view *Week* shows a graphic for the next 3 to 7 days (as many as *days at once*, at least 3):
    per day the usable sun (planned and not used), the rest from the grid and the state of charge at the departure; an orange "!"
    marks a day with much sun that does not reach the car, with the reason below (car mostly away, at home but usually not plugged
-   in, or no plug-in times learned yet). Only shown, no message, no table; without a solar forecast there is no card. The plan
+   in, no plug-in times learned yet, or a wallbox with start/stop only and no solar mode: there Plugwhen plans grid only). With the
+   mode *Via evcc* a line says that evcc charges by its own plan and the bars show what Plugwhen expects. Only shown, no message, no table; without a solar forecast there is no card. The plan
    sensor carries it as `sun_plan`, `sun_plan_chart` and `sun_plan_alt` (not in the recorder). Create the dashboard again.
 2. **Sun first:** while the car is at home, the expected solar surplus is used first. It comes from the **solar forecast of the
    Energy dashboard** (any forecast set up there: Forecast.Solar, Solcast, Open-Meteo ...) minus a deduction for the house and a
@@ -209,7 +210,9 @@ Put it in the calendar and the car is still ready in time.
   Plugged in and charging come from evcc as long as no sensor is set for them; a sensor always wins.
 - Card **Plan for evcc**: the plan Plugwhen would write into evcc for the **first departure that needs charging** (from the look-ahead,
   so early, e.g. "34 % by Friday 07:00" already on Monday, and adjusted as things change), plus **repeating plans per weekday** from the
-  learned week (evcc's `repeatingPlans`, equal times and targets grouped), each next to what evcc has now and whether they are the same. Nothing is written yet (learn mode). A plan set in evcc by hand that differs is shown as
+  learned week (evcc's `repeatingPlans`, equal times and targets grouped), each next to what evcc has now and whether they are the same. Notes from the car's loadpoint (only read, Plugwhen changes
+  nothing there): ⚠️ when the loadpoint is *off* in evcc (the plan does not charge) or a charge limit in evcc or in the car is below the
+  target (the charge stops there), and evcc's planned start next to the latest grid start Plugwhen counts on. Nothing is written yet (learn mode). A plan set in evcc by hand that differs is shown as
   your own plan, which Plugwhen would never overwrite. **Without evcc** Plugwhen will switch the wallbox itself later; in learn mode
   *Would switch* shows what it would do.
 - **Mode "Via evcc"** (per car, next to off and learn, only for a car linked to evcc; kept over a restart; only one ever switches, evcc or later Plugwhen directly, you choose): the plan for the first needed departure is written into evcc and kept up to date;
@@ -412,7 +415,8 @@ what it can do (the card *Ready to switch?* shows it):
   and switches to this mode when charging is needed for a departure in the next 24 hours. The wallbox still uses the sun first and
   charges the rest in time. Afterwards Plugwhen sets the wallbox to its solar mode (for example Eco). What exactly is written: see below.
 - **Mode change** (charging mode with a solar and a grid mode): grid mode in the planned grid windows, otherwise back.
-- **Start/stop only:** start at the beginning, stop at the end of a planned window.
+- **Start/stop only:** start at the beginning, stop at the end of a planned grid window. Without a solar mode the wallbox cannot charge
+  with the sun on purpose, so Plugwhen plans no sun here, only grid (0.11.0).
 
 Plugwhen only changes back what it set itself. If you change the wallbox yourself in between, Plugwhen leaves it alone until the
 next departure; only the safety check ("charge now") still steps in. While the wallbox is not reachable, Plugwhen waits and
@@ -463,7 +467,8 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    stops by itself when it is done. The lead is the extra time at the expected mean power (plus 10 %), at most 3 hours, every day. Only
    when the guard is chosen in the connections, its mode is *active*, it is not paused, the switch *Throttle ahead by forecast* is on and
    the plan takes energy from the grid; otherwise, in a pause and with lead 0 the real departure is written. Only written while the car
-   does not charge yet: a running charge keeps its time (until unplugged), and a moved time is never in the past (then the real departure).
+   does not charge yet: a running charge in next trip keeps its time (until unplugged; while the car charges in the solar or grid
+   mode of the mixed mode, the lead keeps following), and a moved time is never in the past (then the real departure).
    The dashboard shows "Start {n} min earlier because throttling is expected" (*Today* and the plan), the plan sensor the attributes
    `throttle_lead_min`, `p_eff_kw`, `throttle_reason` and `throttle_source`; no message is sent. The mode *Via evcc* is not changed.
    **Where the reserve comes from:** a guard with its own reserve plan (attribute `reserve_plan` of its status sensor) gives the target
@@ -478,11 +483,14 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    the latest start on: 20 minutes before the time the energy needs at full power before the departure the wallbox was given (with the
    start lead), or before the start the wallbox is expected at by itself (learned), whichever is earlier. Time and energy are written at
    once as before (2.), so the safety net is ready. Once the next-trip mode was switched on for a departure (the latest start, a plan that
-   cannot make it, or the wallbox charges in next trip by itself), it stays until the departure or the unplugging. A change between solar,
-   grid and base waits 10 minutes after Plugwhen's last switch (clouds), and a running window ends at its end; at the quarter-hour border
-   Plugwhen runs once more (2 seconds after it). Your own change of the mode, a pause, *Learn*, *Off* and *Via evcc* work as before; a wallbox
+   cannot make it, or the wallbox charges in next trip by itself), it stays until that departure or the unplugging; once the departure has
+   passed and the car is still plugged in, Plugwhen plans quarter hour by quarter hour again. A change between solar,
+   grid and base waits 10 minutes after Plugwhen's last switch (clouds), and a running window ends at its end, but a grid quarter hour
+   ends a sun window at once; at the quarter-hour border Plugwhen runs once more (2 seconds after it). In the mixed mode the safety check
+   "time tight" only steps in when the energy no longer suffices even from the latest start. Your own change of the mode, a pause, *Learn*, *Off* and *Via evcc* work as before; a wallbox
    two cars use stays in next trip. The safety check counts the wallbox as "deciding itself" only while it is in next trip, and a window
-   without charging counts as a stall only in a grid quarter hour (a cloud in the sun is normal). Shown on *Today* and at the plan
+   without charging counts as a stall only while Plugwhen holds the wallbox in the grid mode (a cloud in the sun is normal, and in the
+   waiting time after a change the wallbox is still in the solar mode). Shown on *Today* and at the plan
    ("Sun: Eco until 15:00", "Grid in Default from 02:15", "Safety net Next Trip from 04:00") and as the attribute `mix` of *Charge plan*;
    no message. Switch it off and the wallbox is in next trip for the whole time again, as before. **Not yet checked at a real Wattpilot:**
    whether it keeps counting the next-trip energy after a part of the charge in Default, and whether switching Eco - next trip - Eco makes it
