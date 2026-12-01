@@ -257,6 +257,22 @@ fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfa
    Pause) heißt: keine Drosselung erwartet, Vorhalt 0. Eine Viertelstunde, die der Plan nicht enthält, nimmt das zuletzt bekannte Ziel
    aus dem Plan ohne Reserve. Ein älterer Wächter ohne Plan oder ein Plan, der älter als eine Stunde ist: die bisherige Schätzung aus
    seinen Risikofenstern (`throttle_source` *estimate*).
+9. **Mischbetrieb (0.11.0, Schalter „Mischbetrieb“ je Auto, standardmäßig an):** Statt die ganze Zeit vor einer Abfahrt im Abfahrtsmodus
+   folgt Plugwhen seinem Plan Viertelstunde für Viertelstunde: die Sonnen-Viertelstunden im Sonnenmodus (z. B. „Eco“), die
+   Netz-Viertelstunden im Netzmodus (z. B. „Default“), dazwischen (Grundstellung) und als Sicherheitsnetz ab dem spätesten Start der
+   Abfahrtsmodus: 20 Minuten vor der Zeit, die die Energie bei voller Leistung vor der an die Wallbox geschriebenen Abfahrt (mit
+   Startvorhalt) braucht, oder vor dem Start, mit dem die Wallbox von selbst gerechnet wird (gelernt), je nachdem, was früher ist. Uhrzeit
+   und Energie werden wie bisher sofort geschrieben (2.), damit das Sicherheitsnetz bereitsteht. Wurde der Abfahrtsmodus für eine Abfahrt
+   einmal eingeschaltet (spätester Start, ein Plan, der es nicht schafft, oder die Wallbox lädt von selbst im Abfahrtsmodus), bleibt er bis
+   zur Abfahrt oder zum Abstecken. Ein Wechsel zwischen Sonne, Netz und Grundstellung wartet 10 Minuten nach Plugwhens letzter Umschaltung
+   (Wolken), ein laufendes Fenster endet an seinem Ende; an der Viertelstundengrenze rechnet Plugwhen 2 Sekunden danach noch einmal. Deine
+   eigene Änderung des Modus, eine Pause, „Lernen“, „Aus“ und „Über evcc“ wirken wie bisher; eine Wallbox, die zwei Autos nutzen, bleibt im
+   Abfahrtsmodus. Die Sicherheitsprüfung behandelt die Wallbox nur dann als „entscheidet selbst“, wenn sie im Abfahrtsmodus steht, und ein
+   Fenster ohne Laden gilt nur in einer Netz-Viertelstunde als Stillstand (eine Wolke in der Sonne ist normal). Angezeigt auf *Heute* und
+   beim Plan („Sonne: Eco bis 15:00“, „Netz in Default ab 02:15“, „Sicherheitsnetz Next Trip ab 04:00“) und als Attribut `mix` des
+   *Ladeplans*; eine Meldung gibt es nicht. Schaltest du ihn aus, steht die Wallbox wieder die ganze Zeit im Abfahrtsmodus wie bisher.
+   **Am echten Wattpilot noch nicht geprüft:** ob er die Next-Trip-Energie nach einem Teil der Ladung in „Default“ weiterzählt, und ob ein
+   Wechsel Eco – Next Trip – Eco die Ladesitzung neu beginnen lässt.
 
 **Mit evcc steuert evcc, ohne evcc Plugwhen:** Ein Auto, das mit einem evcc-Fahrzeug verknüpft ist, bekommt die Betriebsart „Über evcc“,
 ein Auto ohne evcc-Verknüpfung „Direkt“. Nie beides: „Off“ heißt in evcc „Laden gesperrt“, Plugwhen kann also keine Wallbox steuern, die

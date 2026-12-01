@@ -429,6 +429,21 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    example in its pause) means no throttling expected: lead 0. A quarter hour the plan does not hold takes the last target known from
    the plan without a reserve. An older guard without the plan, or a plan computed more than an hour ago: the estimate from its risk
    windows as before (`throttle_source` *estimate*).
+9. **Mixed mode (0.11.0, switch *Mixed mode* per car, default on):** instead of the next-trip mode for the whole time before a
+   departure, Plugwhen follows its plan quarter hour by quarter hour: the sun quarter hours in the solar mode (for example Eco), the grid
+   quarter hours in the grid mode (for example Default), and the next-trip mode in between (the base setting) and as the safety net from
+   the latest start on: 20 minutes before the time the energy needs at full power before the departure the wallbox was given (with the
+   start lead), or before the start the wallbox is expected at by itself (learned), whichever is earlier. Time and energy are written at
+   once as before (2.), so the safety net is ready. Once the next-trip mode was switched on for a departure (the latest start, a plan that
+   cannot make it, or the wallbox charges in next trip by itself), it stays until the departure or the unplugging. A change between solar,
+   grid and base waits 10 minutes after Plugwhen's last switch (clouds), and a running window ends at its end; at the quarter-hour border
+   Plugwhen runs once more (2 seconds after it). Your own change of the mode, a pause, *Learn*, *Off* and *Via evcc* work as before; a wallbox
+   two cars use stays in next trip. The safety check counts the wallbox as "deciding itself" only while it is in next trip, and a window
+   without charging counts as a stall only in a grid quarter hour (a cloud in the sun is normal). Shown on *Today* and at the plan
+   ("Sun: Eco until 15:00", "Grid in Default from 02:15", "Safety net Next Trip from 04:00") and as the attribute `mix` of *Charge plan*;
+   no message. Switch it off and the wallbox is in next trip for the whole time again, as before. **Not yet checked at a real Wattpilot:**
+   whether it keeps counting the next-trip energy after a part of the charge in Default, and whether switching Eco - next trip - Eco makes it
+   start the session anew.
 
 **With evcc, evcc controls; without evcc, Plugwhen does.** A car linked to an evcc vehicle gets the mode *Via evcc*, a car without that
 link gets *Direct*. Never both. To test *Direct*, remove the evcc link of the car. The peak guard still has the last word.
