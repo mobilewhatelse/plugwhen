@@ -387,6 +387,9 @@
               "base": "Base setting (next trip)",
               "off": "Off"
             }
+          },
+          "deadline": {
+            "name": "Deadline"
           }
         }
       },

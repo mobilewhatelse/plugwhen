@@ -65,6 +65,7 @@ from . import vollladen as vl
 from . import mischbetrieb as mb
 from . import sicherheit
 from . import sonnenplan
+from . import sonnenfrist as sf
 from . import unterwegs as uw
 from .shadow import Decision, ShadowLog, decide
 from .potential import Prices, calculate as calculate_potential, clean_grid
@@ -2839,13 +2840,15 @@ class Plugwhen:
         own_pref = float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF))
         early = not self._peak_matters()   # where peaks cost nothing: charge as soon as plugged in (a slow car has the whole night)
 
-        def plan_for(kwh: float) -> dict[str, Any]:
+        def plan_for(kwh: float, grid_from: datetime | None = None) -> dict[str, Any]:
             return make_plan(
                 now, plan_departure or now, kwh, max_kw, float(v.cfg.get(V_CHARGE_MIN, DEFAULT_CHARGE_MIN)),
                 load=load, target_kw=target_kw if load is not None else None, available_kw=avail,
-                pref_kw=pref, others_kw=others, blocked=blocked, pref_kw2=own_pref if own_pref < pref else None, early=early)
+                pref_kw=pref, others_kw=others, blocked=blocked, pref_kw2=own_pref if own_pref < pref else None, early=early,
+                grid_from=grid_from)
 
         v.charge_plan = self._fit_ahead(v, plan_for)
+        v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, avail, min(pref, own_pref))
         self._throttle_step(v, now, load, target_kw, others)
         hours =(v.departure - now).total_seconds() / 3600.0 if v.departure else None
         planned = v.charge_plan["planned_kwh"] if v.charge_plan["status"] == "planned" else None
@@ -2926,6 +2929,45 @@ class Plugwhen:
             v.ahead = {**v.ahead, "target_soc": v.need.target_soc, "cut_to_fit": True, "wanted_kwh": wanted.charge_kwh,
                        "wanted_soc": wanted.target_soc}
         return plan_for(v.need.charge_kwh)
+
+    def _known_departures(self, v: Vehicle, now: datetime) -> list[datetime]:
+        """The departures the deadlines are taken from (sonnenfrist.py): the coming ones (learned, entity, calendar, as the
+        look-ahead sees them) and the learned ones of this week that are past already - a weekend is over once the car left."""
+        capacity = float(v.cfg.get(V_CAPACITY) or 60.0)
+        out = [t.departure for t in self._trips(v, now, capacity)]
+        if v.departure is not None:
+            out.append(v.departure)
+        monday = now.date() - timedelta(days=now.weekday())
+        for d in range(now.weekday() + 1):
+            day = monday + timedelta(days=d)
+            p = v.model.plan(day.weekday())
+            target = p.departure_early if p.departure_early is not None else p.departure_hour
+            if target is None or p.samples < MIN_SAMPLES or (p.drive_share or 0.0) < MIN_DRIVE_SHARE:
+                continue
+            hour = int(target)
+            dep = datetime.combine(day, time(hour, int(round((target - hour) * 60)) % 60), tzinfo=now.tzinfo)
+            if dep <= now:
+                out.append(dep)
+        return out
+
+    def _deadline_plan(self, v: Vehicle, now: datetime, first: dict[str, Any], plan_for, plan_departure: datetime | None,
+                       avail: dict[datetime, float] | None, pref_kw: float) -> dict[str, Any]:
+        """The deadline rule (0.11.0, sonnenfrist.py): a plan to the weekend's deadline (the first departure after Sunday 24:00)
+        takes the grid as late as it can - before `grid_from` only the sun. The plan as always stays when there is no forecast,
+        the plan goes to another departure, or the late grid would not reach the target. Never stops the plan."""
+        if avail is None or plan_departure is None or v.need is None:
+            return first
+        try:
+            deadline = sf.weekend_deadline(now, self._known_departures(v, now))
+            plan, gf, why = sf.two_stage(first, plan_for, v.need.charge_kwh, now=now, plan_departure=plan_departure,
+                                         deadline=deadline, pref_kw=pref_kw, forecast=avail is not None)
+        except Exception as err:  # noqa: BLE001 - a deadline only moves the grid later; without it the plan as always
+            _LOGGER.debug("Plugwhen: deadline of %s not computed: %s", v.name, err)
+            return first
+        if deadline is not None and sf.applies(plan_departure, deadline):
+            plan = {**plan, "deadline": {"kind": "weekend", "departure": deadline.isoformat(),
+                                         "grid_from": gf.isoformat() if gf else None, "reason": why}}
+        return plan
 
     def _look_ahead(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None, max_kw: float) -> None:
         """Charging for several days at once (voraus.py): below the need of the next trip a charge starts and fills to the

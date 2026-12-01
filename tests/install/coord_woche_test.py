@@ -20,6 +20,7 @@ import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -286,6 +287,298 @@ class WattpilotWeekTests(Checks, unittest.TestCase):
         self.assertTrue(any(x.endswith("NextTrip") for x in sunny + cloudy))
         for t, m in w.modes:
             self.assertIn(m, ("Eco", "Default", "NextTrip"), t)
+
+VIE = ZoneInfo("Europe/Vienna")
+# a car that drives Monday to Friday at 07:00 (40 km) and rarely on the weekend (learned: no weekend departure)
+WORKWEEK = {wd: (8, 40.0, 60.0, 1.0 if wd < 5 else 0.25, 7.0) for wd in range(7)}
+
+
+def workweek_plan(wd: int) -> WeekdayPlan:
+    s, kt, kh, ds, h = WORKWEEK[wd]
+    return WeekdayPlan(wd, s, kt, kh, ds, h, 0.9, h)
+
+
+def utc_steps(a: datetime, b: datetime):
+    """Every quarter hour from a to b in real time (the clock may change in between)."""
+    t = a.astimezone(timezone.utc)
+    while t < b.astimezone(timezone.utc):
+        yield t.astimezone(a.tzinfo)
+        t += Q
+
+
+class Weekend:
+    """F (KONZEPT_SONNENAUSBAU_E_H): a weekend from Friday 18:00 to Monday 08:00 with the coordinator's whole plan computation every
+    quarter hour; the car charges what the plan says (sun or grid by the kind of the quarter hour) and drives the calendar trips.
+    Optionally the wallbox step of the mode direct runs against a stand-in (variant trip with the mixed mode, mode, buttons)."""
+
+    MODE, TIME, ENERGY, START_B, STOP_B = "select.wb_mode", "time.wb_trip", "number.wb_energy", "button.start", "button.stop"
+    CAPS = {
+        "trip": {"variant": "trip", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco", "mode_trip": "NextTrip",
+                 "trip_time": TIME, "trip_energy": ENERGY, "trip_energy_unit": "kWh"},
+        "mode": {"variant": "mode", "mode": MODE, "mode_grid": "Default", "mode_sun": "Eco"},
+        "buttons": {"variant": "buttons", "start": START_B, "stop": STOP_B},
+    }
+
+    def __init__(self, friday: datetime, soc: float, sun: dict[datetime, float] | None, *, calendar=(), variant: str | None = None,
+                 mode: str = "direct", days_ahead: int = 1, cap: float = 85.0, pause: tuple[datetime, datetime] | None = None,
+                 waechter: bool = False):
+        import asyncio
+
+        from custom_components.plugwhen.pause import Pause
+
+        self.start, self.end = friday, (friday + timedelta(days=3)).replace(hour=8, minute=0)
+        self.soc, self.home, self.plugged, self.back_at, self.charging = soc, True, True, None, False
+        self.variant, self.pause_span, self._run = variant, pause, asyncio.run
+        self.states = {self.MODE: "Eco", self.TIME: "07:00:00", self.ENERGY: "0.0"}
+        self.pressed: list[tuple[datetime, str]] = []
+        self.modes: list[tuple[datetime, str]] = []
+        self.charged: list[tuple[datetime, float, str]] = []   # when, kWh, sun or grid
+        self.left: list[dict] = []
+        self.plans: list[tuple[datetime, dict]] = []
+        self.calendar = list(calendar)
+        p = co.Plugwhen.__new__(co.Plugwhen)
+        p.efficiency_of = lambda v: EFF
+        p._direct, p._evcc_data, p._fleet, p.share_usage, p.vehicles, p.evcc_state = {}, {}, {}, False, {}, None
+        p._evcc_store = SimpleNamespace(async_delay_save=lambda *a, **k: None)
+        # without a guard (no peak costs) today's plan charges as soon as plugged in: on Friday evening already
+        p.entry = SimpleNamespace(options={co.O_WAECHTER: "guard"} if waechter else {})
+        p._float = lambda eid: self.soc if eid == "sensor.soc" else None
+        p._age_s = lambda eid, now: 60.0
+        p._is_on = lambda eid: self.plugged if eid == "binary_sensor.plug" else self.charging
+        p._track_plug = lambda v, now: None
+        p._temp_at = lambda when, now: None
+        p._load_inputs = lambda now: (None, None)
+        p._availability = lambda now: (sun, "solar") if sun is not None else (None, None)
+        p.wallboxes = lambda v: []
+        p.shared_wallboxes = lambda: set()
+        states = self.states
+        p.hass = SimpleNamespace(
+            config=SimpleNamespace(language="de"), config_entries=SimpleNamespace(async_get_entry=lambda eid: None),
+            states=SimpleNamespace(get=lambda e: SimpleNamespace(state=states[e], attributes={}) if e in states else None),
+            services=SimpleNamespace(async_call=None))
+        p.wallbox_control = lambda v: self.CAPS.get(self.variant or "", {})
+        p._diag_action = lambda v, now, text: None
+        p.pause, p.protokoll, p.evcc_connection = Pause(), None, lambda: None
+        p._guard_view = lambda now: None
+
+        async def set_entity(eid, value):
+            if value is None:
+                self.pressed.append((self.now, eid))
+            else:
+                states[eid] = str(value)
+        p._set_entity = set_entity
+        v = co.Vehicle("sub", "Auto", {co.V_CAPACITY: CAP, co.V_SOC: "sensor.soc", co.V_PLUGGED: "binary_sensor.plug",
+                                       co.V_CHARGING: "binary_sensor.charging", co.V_DAYS_AHEAD: days_ahead, co.V_DAILY_CAP: cap,
+                                       co.V_CHARGE_MAX: 11.0})
+        v.model = SimpleNamespace(plan=workweek_plan, consumption_at=lambda t, f: (CONS, "curve"))
+        v.reserve_km, v.learn_km, v.trips, v.mode = RESERVE_KM, True, self.calendar, mode
+        v.weekly_full = False
+        p.vehicles = {"sub": v}
+        self.p, self.v, self.now = p, v, friday
+        self.departures = sorted([datetime.fromisoformat(t["departure"]) for t in self.calendar]
+                                 + [d.replace(hour=7, minute=0) for d in (friday + timedelta(days=3),)])
+
+    def run(self) -> "Weekend":
+        for t in utc_steps(self.start, self.end):
+            self.now = t
+            if not self.home and self.back_at and t >= self.back_at:
+                self.home, self.plugged, self.back_at = True, True, None
+            leaving = [d for d in self.departures if d == t]
+            kw = 0.0
+            if self.home:
+                self.p._compute_plan(self.v, t)
+                self.plans.append((t, self.v.charge_plan))
+                cp = self.v.charge_plan
+                kw = float((cp.get("quarters") or {}).get(t) or 0.0) if self.plugged else 0.0
+                self.charging = kw > 0
+                if self.variant:
+                    hold = self.pause_span is not None and self.pause_span[0] <= t < self.pause_span[1]
+                    self._run(self.p._direct_step(self.v, t, hold=hold))
+                    if not self.modes or self.modes[-1][1] != self.states[self.MODE]:
+                        self.modes.append((t, self.states[self.MODE]))
+                if kw:
+                    self.charged.append((t, kw * 0.25, (cp.get("quarter_kinds") or {}).get(t, "grid")))
+                    self.soc = min(100.0, self.soc + kw * 0.25 * EFF / CAP * 100.0)
+            if leaving and self.home:
+                km = next((float(c["km"]) for c in self.calendar if datetime.fromisoformat(c["departure"]) == t), 40.0)
+                self.left.append({"at": t, "soc": self.soc, "must": self.v.need_must.target_soc if self.v.need_must else None})
+                self.soc -= km * CONS / CAP * 100.0
+                self.home, self.plugged, self.charging, self.back_at = False, False, False, t + timedelta(hours=3)
+        return self
+
+    def grid(self, a: datetime, b: datetime) -> float:
+        """kWh charged from the grid between a and b."""
+        return sum(k for t, k, kind in self.charged if kind == "grid" and a <= t < b)
+
+    def monday(self) -> dict:
+        return next(x for x in self.left if x["at"].weekday() == 0)
+
+    def day_modes(self, wd: int) -> list[str]:
+        return [f"{t:%H:%M} {m}" for t, m in self.modes if t.weekday() == wd]
+
+
+def dull(friday: datetime, sat: float = 3.0, sun_: float = 2.0) -> dict[datetime, float]:
+    """`sat` and `sun_` kWh of sun at 2 kW from 11:00 on Saturday and Sunday (a dull weekend)."""
+    out = {}
+    for d, kwh in ((friday + timedelta(days=1), sat), (friday + timedelta(days=2), sun_)):
+        t, left = d.replace(hour=11, minute=0), kwh
+        while left > 1e-9:
+            out[t] = min(2.0, left / 0.25)
+            left -= out[t] * 0.25
+            t += Q
+    return out
+
+
+def sunny(friday: datetime) -> dict[datetime, float]:
+    """25 kWh on Saturday (5 kW from 10:00 to 15:00), 20 kWh on Sunday."""
+    out = {}
+    for d, kw in ((friday + timedelta(days=1), 5.0), (friday + timedelta(days=2), 4.0)):
+        for t in utc_steps(d.replace(hour=10, minute=0), d.replace(hour=15, minute=0)):
+            out[t] = kw
+    return out
+
+
+FRI = datetime(2027, 1, 15, 18, 0, tzinfo=VIE)
+SAT0, MON0 = datetime(2027, 1, 16, 0, 0, tzinfo=VIE), datetime(2027, 1, 18, 0, 0, tzinfo=VIE)
+
+
+class WeekendTests(unittest.TestCase):
+    """F 6 (coordinator): four weekends (sunny, dull, a trip, no forecast) and both Sundays the clock changes."""
+
+    def check_monday(self, w: Weekend):
+        m = w.monday()
+        self.assertEqual(m["at"].hour, 7)
+        self.assertGreaterEqual(m["soc"], m["must"] - 1.0, f"Monday with {m['soc']:.1f} %, promised {m['must']} %")
+
+    def test_sunny_weekend_no_grid(self):
+        w = Weekend(FRI, 45.0, sunny(FRI)).run()
+        self.check_monday(w)
+        self.assertEqual(w.grid(FRI, w.end), 0.0, w.charged)
+        self.assertTrue(any(t.weekday() == 5 for t, _, kind in w.charged if kind == "sun"))
+
+    def test_dull_weekend_the_grid_on_monday_night(self):
+        w = Weekend(FRI, 45.0, dull(FRI)).run()
+        self.check_monday(w)
+        self.assertEqual(w.grid(FRI, MON0), 0.0, [c for c in w.charged if c[2] == "grid"][:3])   # Friday to Sunday: sun only
+        self.assertGreater(w.grid(MON0, MON0.replace(hour=7)), 1.0)
+        dl = [cp.get("deadline") for t, cp in w.plans if t.weekday() == 5]
+        self.assertTrue(dl and all(d and d["kind"] == "weekend" for d in dl), dl[:2])
+        self.assertTrue(all(d["departure"].startswith("2027-01-18T07:00") for d in dl))
+
+    def test_dull_weekend_with_a_peak_guard(self):
+        w = Weekend(FRI, 45.0, dull(FRI), waechter=True).run()
+        self.check_monday(w)
+        self.assertEqual(w.grid(FRI, MON0), 0.0)
+
+    def test_without_the_rule_the_grid_would_come_on_the_weekend(self):
+        # the same weekend as today (the rule switched off in the planner): the grid comes before Monday - the test above proves something
+        import custom_components.plugwhen.sonnenfrist as sf
+        keep = sf.two_stage
+        sf.two_stage = lambda first, *a, **k: (first, None, "off")
+        try:
+            w = Weekend(FRI, 45.0, dull(FRI)).run()
+        finally:
+            sf.two_stage = keep
+        self.assertGreater(w.grid(FRI, MON0), 1.0)
+
+    def test_a_trip_on_saturday_evening_poor_sun(self):
+        trip = [{"departure": "2027-01-16T19:00:00+01:00", "km": 90.0, "range_km": 160.0}]
+        w = Weekend(FRI, 35.0, dull(FRI, 1.0, 1.0), calendar=trip).run()
+        self.check_monday(w)
+        sat = next(x for x in w.left if x["at"].weekday() == 5)
+        self.assertGreaterEqual(sat["soc"], sat["must"] - 1.0)                   # the trip first
+        back = datetime(2027, 1, 16, 22, 0, tzinfo=VIE)
+        self.assertEqual(w.grid(back, MON0), 0.0)                                # after the trip again only the sun until Monday night
+        self.assertGreater(w.grid(MON0, MON0.replace(hour=7)), 1.0)
+
+    def test_a_trip_on_sunday_noon_back_in_the_evening(self):
+        trip = [{"departure": "2027-01-17T12:00:00+01:00", "km": 60.0, "range_km": 120.0}]
+        w = Weekend(FRI, 50.0, dull(FRI), calendar=trip).run()
+        self.check_monday(w)
+        self.assertEqual(w.grid(datetime(2027, 1, 17, 15, 0, tzinfo=VIE), MON0), 0.0)
+
+    def test_without_a_forecast_as_today(self):
+        w = Weekend(FRI, 45.0, None).run()
+        self.check_monday(w)
+        self.assertTrue(all(not cp.get("deadline") for _, cp in w.plans))
+
+    def test_the_change_of_the_clock_in_spring_and_autumn(self):
+        for fri in (datetime(2027, 3, 26, 18, 0, tzinfo=VIE), datetime(2027, 10, 29, 18, 0, tzinfo=VIE)):
+            w = Weekend(fri, 45.0, dull(fri)).run()
+            mon0 = (fri + timedelta(days=3)).replace(hour=0)
+            self.check_monday(w)
+            self.assertEqual(w.grid(fri, mon0), 0.0, fri)
+            self.assertGreater(w.grid(mon0, mon0.replace(hour=7)), 1.0, fri)
+            gf = [cp["deadline"]["grid_from"] for t, cp in w.plans if cp.get("deadline") and t.weekday() == 5]
+            self.assertTrue(gf, fri)
+            # the latest grid start on Saturday is in the Monday night (it moves a little later with every sun quarter hour charged)
+            self.assertTrue(all(datetime.fromisoformat(g).astimezone(VIE).date() == mon0.date() and
+                                datetime.fromisoformat(g).astimezone(VIE).hour < 7 for g in gf), (fri, sorted(set(gf))))
+
+    def test_charging_ahead_does_not_pull_the_grid_forward(self):
+        # F 5: Friday, trips Monday to Wednesday and charging for three days: no grid before Monday night either
+        w = Weekend(FRI, 30.0, dull(FRI), days_ahead=3, cap=100.0).run()
+        self.check_monday(w)
+        first = w.plans[0][1]
+        self.assertGreater(first["needed_kwh"], 40.0)   # the fill for three days (to 100 %) is part of the plan to Monday
+        gf = datetime.fromisoformat(first["deadline"]["grid_from"])
+        self.assertEqual(gf.weekday(), 6)                # a big need: the grid from Sunday evening, not from Friday
+        self.assertEqual(w.grid(FRI, gf), 0.0)
+
+
+class WeekendWallboxTests(unittest.TestCase):
+    """F 4 cases 9, 10, 12, 14 and the modes per day with the mixed mode (E)."""
+
+    def test_trip_saturday_only_eco_and_no_default_before_monday(self):
+        w = Weekend(FRI, 45.0, dull(FRI), variant="trip").run()
+        sat, sun_, mon = w.day_modes(5), w.day_modes(6), w.day_modes(0)
+        self.assertTrue(all(x.endswith("Eco") for x in sat), sat)                # Saturday: Eco only
+        self.assertFalse(any(x.endswith("Default") for x in sat + sun_), sun_)  # no grid mode on the weekend
+        self.assertTrue(any(x.endswith("NextTrip") for x in sun_), sun_)        # Sunday from 07:00: the base setting next trip
+        self.assertTrue(any(x.endswith("Default") for x in mon), mon)           # the grid in the Monday night
+        self.assertEqual(w.grid(FRI, MON0), 0.0)
+
+    def test_mode_and_buttons_no_grid_switching_on_the_weekend(self):
+        w = Weekend(FRI, 45.0, dull(FRI), variant="mode").run()
+        self.assertFalse(any(m == "Default" for t, m in w.modes if t < MON0), w.modes)
+        self.assertTrue(any(m == "Default" for t, m in w.modes if t >= MON0), w.modes)
+        w = Weekend(FRI, 45.0, dull(FRI), variant="buttons").run()
+        starts = [t for t, e in w.pressed if e == Weekend.START_B]
+        self.assertTrue(starts and all(t >= MON0 for t in starts), starts)
+
+    def test_a_pause_on_saturday_switches_nothing_the_plan_goes_on(self):
+        pause = (datetime(2027, 1, 16, 8, 0, tzinfo=VIE), datetime(2027, 1, 16, 20, 0, tzinfo=VIE))
+        w = Weekend(FRI, 45.0, dull(FRI), variant="trip", pause=pause).run()
+        self.assertFalse(any(pause[0] < t < pause[1] for t, m in w.modes), w.modes)
+        self.assertTrue(all(cp.get("deadline") for t, cp in w.plans if pause[0] <= t < pause[1]))
+        WeekendTests.check_monday(self, w)
+
+    def test_a_restart_on_sunday_gives_the_same_plan(self):
+        w = Weekend(FRI, 45.0, dull(FRI)).run()
+        t = datetime(2027, 1, 17, 14, 0, tzinfo=VIE)
+        before = next(cp for x, cp in w.plans if x == t)
+        fresh = Weekend(FRI, 45.0, dull(FRI))   # a new coordinator: nothing stored, the rule has no memory of its own
+        fresh.soc = 45.0 + sum(k for x, k, _ in w.charged if x < t) * EFF / CAP * 100.0
+        fresh.p._compute_plan(fresh.v, t)
+        self.assertEqual(fresh.v.charge_plan.get("deadline"), before.get("deadline"))
+        self.assertEqual(fresh.v.charge_plan["quarters"], before["quarters"])
+
+    def test_evcc_writes_the_same_target_and_time(self):
+        import custom_components.plugwhen.sonnenfrist as sf
+        w = Weekend(FRI, 45.0, dull(FRI), mode="evcc")
+        t = datetime(2027, 1, 16, 12, 0, tzinfo=VIE)
+        w.p._compute_plan(w.v, t)
+        self.assertTrue(w.v.charge_plan.get("deadline"))
+        with_rule = w.p.evcc_plan_inputs(w.v, t)
+        keep = sf.two_stage
+        sf.two_stage = lambda first, *a, **k: (first, None, "off")
+        try:
+            w.p._compute_plan(w.v, t)
+            without = w.p.evcc_plan_inputs(w.v, t)
+        finally:
+            sf.two_stage = keep
+        self.assertEqual(with_rule, without)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

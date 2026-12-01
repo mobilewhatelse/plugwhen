@@ -387,6 +387,9 @@
               "base": "Grundstellung (nächste Fahrt)",
               "off": "Aus"
             }
+          },
+          "deadline": {
+            "name": "Frist"
           }
         }
       },
