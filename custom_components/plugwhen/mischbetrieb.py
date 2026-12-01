@@ -31,9 +31,12 @@ except ImportError:  # pragma: no cover
     from plan import next_quarter
 
 MIN_DWELL = timedelta(minutes=10)        # a switch between sun, grid and base waits this long after the last switch
+MIN_DWELL_TO_SUN = timedelta(minutes=30)  # grid back to sun waits longer: more than a quarter hour (review fund 8, E10 clouds)
 SAFETY_MARGIN = timedelta(minutes=20)    # next trip this much before the latest start
 QUARTER = timedelta(minutes=15)
-KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for")
+GRID_SLACK_KWH = 0.05                    # a grid window counts as delivered this close to its planned energy
+GRID_KEYS = ("mix_grid_kwh", "mix_grid_c0", "mix_grid_s0", "mix_grid_until", "mix_grid_done")
+KEYS = ("mix_net", "mix_state", "mix_since", "mix_until", "mix_switched", "mix_net_for") + GRID_KEYS
 MODE_KEY = {"sun": "mode_sun", "grid": "mode_grid", "net": "mode_trip", "base": "mode_trip"}   # state -> option of the wallbox
 STATES = ("sun", "grid", "net", "base", "off")
 
@@ -150,12 +153,15 @@ def release(mem: dict[str, Any], now: datetime) -> bool:
     return False
 
 
-def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None, dep: datetime | None = None) -> str:
+def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | None, dep: datetime | None = None,
+           ended: bool = False) -> str:
     """The state to switch to, from the wanted one and the memory `mem` (changed in place). Next trip is never held back. A
     window that runs (sun or grid) keeps its state until its end (`until` of when it began; a sun window never against the
-    grid), and a change between sun, grid and
-    base waits `MIN_DWELL` after the last switch Plugwhen made (`mix_switched`, set by the caller when the mode was written).
-    Without a time in the memory (a restart, an older store) nothing is held."""
+    grid; a grid window that delivered its energy, `ended` from `grid_window`, not either), and a change between sun, grid and
+    base waits `MIN_DWELL` after the last switch Plugwhen made (`mix_switched`, set by the caller when the mode was written),
+    grid back to sun `MIN_DWELL_TO_SUN` (clouds: a plan that changes the kind every quarter hour must not switch the wallbox every
+    15 minutes; Default charges on and uses the sun too). Without a time in the memory (a restart, an older store) nothing is
+    held."""
     cur, asked = mem.get("mix_state"), wanted
     if wanted == "off":
         clear(mem)
@@ -170,13 +176,15 @@ def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | No
         return "net"
     # a running window ends at its end - except a sun window when the plan wants the grid now: holding Eco against it would leave
     # the grid energy out (review 01.12.2026); the minimum time below still applies
-    if cur in ("sun", "grid") and wanted != cur and not (cur == "sun" and wanted == "grid"):
+    if (cur in ("sun", "grid") and wanted != cur and not (cur == "sun" and wanted == "grid")
+            and not (cur == "grid" and ended)):
         held = _parse(mem.get("mix_until"))
         if held is not None and not reached(now, held):
             wanted = cur   # the running window ends at its end
     if cur in ("sun", "grid", "base") and wanted != cur:
         switched = _parse(mem.get("mix_switched"))
-        if switched is not None and _utc(now) - _utc(switched) < MIN_DWELL:
+        dwell = MIN_DWELL_TO_SUN if (cur == "grid" and wanted == "sun") else MIN_DWELL
+        if switched is not None and _utc(now) - _utc(switched) < dwell:
             wanted = cur   # clouds: not again within a few minutes
     if wanted != cur:
         mem["mix_state"], mem["mix_since"] = wanted, now.isoformat()
@@ -186,6 +194,66 @@ def settle(mem: dict[str, Any], wanted: str, now: datetime, until: datetime | No
         if held is None or _utc(until) > _utc(held):
             mem["mix_until"] = until.isoformat()   # the window may grow, never shrink while it runs
     mem.setdefault("mix_net", False)
+    return wanted
+
+
+def run_kwh(plan: dict[str, Any] | None, now: datetime, until: datetime | None) -> float:
+    """The energy the plan puts into the grid quarter hours from now (the running one from now on) to `until`."""
+    quarters = (plan or {}).get("quarters") or {}
+    kinds = (plan or {}).get("quarter_kinds")
+    q0 = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+    total = 0.0
+    for t, kw in quarters.items():
+        if _utc(t) < _utc(q0) or (until is not None and _utc(t) >= _utc(until)):
+            continue
+        if kinds is not None and kinds.get(t) != "grid":
+            continue
+        frac = 1.0 if t != q0 else max(0.0, min(1.0, (_utc(q0 + QUARTER) - _utc(now)).total_seconds() / 900.0))
+        total += float(kw) * 0.25 * frac
+    return total
+
+
+def _forget_grid(mem: dict[str, Any]) -> None:
+    for k in GRID_KEYS:
+        mem.pop(k, None)
+
+
+def grid_window(mem: dict[str, Any], wanted: str, now: datetime, plan: dict[str, Any] | None, until: datetime | None, *,
+                counter: float | None, soc: float | None, capacity: float, efficiency: float) -> str:
+    """The energy limit of a grid window (review B3): the grid mode (Default, start, on) charges at the wallbox's power, the plan
+    counted with less. At its beginning the window notes the energy the plan puts into it (`run_kwh`), the wallbox counter and the
+    state of charge; once that energy is in (counter, else the state of charge), it ends: base until the run's end, also when the
+    plan still reads grid (a car that does not report its state of charge: the need does not fall) and also against the hold of
+    the running window (the caller passes `ended` to `settle`). Neither a counter nor a state of charge: no limit (H sets the
+    current, if on). Returns the wanted state, "base" in place of "grid" when the window is done; changes `mem` in place."""
+    active = wanted == "grid" or mem.get("mix_state") == "grid"
+    if not active or wanted in ("net", "off"):
+        _forget_grid(mem)
+        return wanted
+    held = _parse(mem.get("mix_grid_until"))
+    if "mix_grid_kwh" in mem and wanted == "grid" and held is not None and reached(now, held) and mem.get("mix_grid_done"):
+        _forget_grid(mem)   # the run it was for is over: the next grid run is a window of its own
+    if "mix_grid_kwh" not in mem:
+        if wanted != "grid":
+            return wanted
+        kwh = run_kwh(plan, now, until)
+        mem["mix_grid_kwh"] = round(kwh, 3) if kwh > GRID_SLACK_KWH else None   # no energy in the plan: no limit
+        mem["mix_grid_c0"], mem["mix_grid_s0"] = counter, soc
+        mem["mix_grid_until"] = until.isoformat() if until is not None else None
+        mem.pop("mix_grid_done", None)
+    elif wanted == "grid" and until is not None and (held is None or _utc(until) > _utc(held)) and not mem.get("mix_grid_done"):
+        mem["mix_grid_until"] = until.isoformat()
+    if not mem.get("mix_grid_done") and mem.get("mix_grid_kwh") is not None:
+        delivered = None
+        c0, s0 = mem.get("mix_grid_c0"), mem.get("mix_grid_s0")
+        if c0 is not None and counter is not None and float(counter) >= float(c0):
+            delivered = float(counter) - float(c0)
+        elif s0 is not None and soc is not None and capacity and efficiency:
+            delivered = max(0.0, float(soc) - float(s0)) / 100.0 * float(capacity) / max(0.1, float(efficiency))
+        if delivered is not None and delivered >= float(mem["mix_grid_kwh"]) - GRID_SLACK_KWH:
+            mem["mix_grid_done"] = True
+    if mem.get("mix_grid_done"):
+        return "base" if wanted == "grid" else wanted
     return wanted
 
 

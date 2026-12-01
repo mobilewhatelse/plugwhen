@@ -77,6 +77,18 @@ class GridFromTests(unittest.TestCase):
         self.assertIsNone(sf.grid_from(MON7, 0.04, 4.0, FRI))
         self.assertIsNone(sf.grid_from(None, 5.0, 4.0, FRI))
 
+    def test_the_sun_before_the_deadline_counts_only_with_the_trust(self):
+        # review fund 5: the sun planned before the deadline may fail; its untrusted share (1 - SUN_TRUST) is added to the grid
+        # part: 13.3 kWh grid plus 0.3 x 10 kWh sun = 16.3 kWh at 4 kW plus 1 h before Mo 07:00
+        self.assertEqual(sf.SUN_TRUST, 0.7)
+        gf = sf.grid_from(MON7, 13.3, 4.0, FRI, sun_kwh=10.0)
+        self.assertEqual(gf, MON7 - timedelta(hours=(13.3 + 0.3 * 10.0) / 4.0 + 1.0))
+        self.assertEqual(sf.grid_from(MON7, 13.3, 4.0, FRI, sun_kwh=0.0), sf.grid_from(MON7, 13.3, 4.0, FRI))
+
+    def test_the_trust_is_the_one_of_voraus(self):
+        import voraus
+        self.assertEqual(sf.SUN_TRUST, voraus.SUN_TRUST)
+
     def test_real_hours_over_the_change_of_the_clock(self):
         vie = ZoneInfo("Europe/Vienna")
         # Sun 28.03.2027 has 23 hours: Mon 29.03 07:00 (+02:00) minus 29 real hours is Sun 01:00 (+01:00)
@@ -154,7 +166,9 @@ class TwoStageTests(unittest.TestCase):
         self.assertEqual(why, "deadline")
         # today the grid part comes right behind Sunday's sun (Sunday afternoon), with the rule not before Monday 02:40
         self.assertTrue(any(q < gf for q, k in first["quarter_kinds"].items() if k == "grid"))
-        self.assertEqual((gf.weekday(), gf.hour, gf.minute), (0, 2, 40))
+        # fund 5: plus 0.3 x 5 kWh of sun that may fail: (13.3 + 1.5) / 4 + 1 h before Mo 07:00 = Mo 02:18 (before: 02:40)
+        self.assertEqual(gf, MON7 - timedelta(hours=(first["grid_kwh"] + 0.3 * first["available_kwh"]) / 4.0 + 1.0))
+        self.assertEqual((gf.weekday(), gf.hour, gf.minute), (0, 2, 17))
         self.assertEqual(p["status"], "planned")
         self.assertEqual(set(kinds_before(p, gf)), {"sun"})       # before 02:40 only the sun of Saturday and Sunday
         self.assertTrue(all(q >= gf for q, k in p["quarter_kinds"].items() if k == "grid"))
@@ -189,7 +203,7 @@ class TwoStageTests(unittest.TestCase):
         dep = at(MON7, 5, 30)
         now = at(SUN, 12)
         first, (p, gf, why) = self.stage(now, dep, sun(SUN, 2.0, start_h=13), deadline=dep, kwh=40.0)
-        self.assertEqual(gf, dep - timedelta(hours=(40.0 - 2.0) / 4.0 + 1.0))
+        self.assertEqual(gf, dep - timedelta(hours=(40.0 - 2.0 + 0.3 * 2.0) / 4.0 + 1.0))   # fund 5: plus 0.3 x the sun
         self.assertEqual(p["status"], "planned")
         self.assertAlmostEqual(p["planned_kwh"], 40.0, delta=0.1)
 
@@ -269,6 +283,50 @@ class FullDeadlineTests(unittest.TestCase):
             self.assertEqual((ev.day, ev.hour, ev.utcoffset()), ((sat + timedelta(days=1)).day, 20, (sat + timedelta(days=1)).utcoffset()))
 
 
+class FullOpenTests(unittest.TestCase):
+    """Review fund 10: without a known departure the full charge starts only on the evening before the first ticked day (not on
+    Monday for a Saturday, with no forecast and "early" the car would be at 100 % all week)."""
+
+    def test_from_the_evening_before_the_first_ticked_day(self):
+        mon = at(MON7, 9) - timedelta(days=7)            # Monday 11.01.2027
+        self.assertFalse(sf.full_open(mon, WEEKEND_DAYS))
+        self.assertFalse(sf.full_open(at(FRI, sf.PRE_EVENING_H - 1, 59), WEEKEND_DAYS))
+        self.assertTrue(sf.full_open(at(FRI, sf.PRE_EVENING_H), WEEKEND_DAYS))
+        self.assertTrue(sf.full_open(at(SAT, 9), WEEKEND_DAYS))
+        self.assertTrue(sf.full_open(at(SUN, 15), WEEKEND_DAYS))
+
+    def test_the_first_ticked_day_counts_not_the_last(self):
+        tue = at(TUE7, 10) - timedelta(days=7)           # Tuesday 12.01.2027, ticked Wednesday and Sunday
+        self.assertFalse(sf.full_open(tue, frozenset({2, 6})))
+        self.assertTrue(sf.full_open(at(tue, sf.PRE_EVENING_H), frozenset({2, 6})))
+
+    def test_a_ticked_monday_from_sunday_evening(self):
+        self.assertFalse(sf.full_open(at(SUN, 12), frozenset({0})))
+        self.assertTrue(sf.full_open(at(SUN, sf.PRE_EVENING_H), frozenset({0})))
+        self.assertTrue(sf.full_open(at(MON7, 0), frozenset({0})))
+
+    def test_nothing_ticked(self):
+        self.assertFalse(sf.full_open(FRI, frozenset()))
+
+
+class KnownDeparturesTests(unittest.TestCase):
+    """Review B5: an entity departure wins - a learned departure before it is not a departure of the car (the weekly full charge's
+    deadline would fall on it, and the plan to the entity's departure would never get the full target)."""
+
+    def test_learned_ones_before_the_entity_departure_go(self):
+        coming = [at(SAT, 9), MON7, TUE7]
+        self.assertEqual(sf.known(coming, FRI, entity=TUE7), [TUE7])
+        self.assertEqual(sf.full_deadline(FRI, WEEKEND_DAYS, sf.known(coming, FRI, entity=TUE7))[0], TUE7)
+
+    def test_past_and_later_ones_stay(self):
+        past = at(FRI, 7)
+        self.assertEqual(sf.known([past, MON7, TUE7], FRI, entity=MON7), [past, MON7, TUE7])
+
+    def test_without_an_entity_nothing_changes(self):
+        deps = [at(SAT, 9), MON7]
+        self.assertEqual(sf.known(deps, FRI, entity=None), deps)
+
+
 class FullTripTests(unittest.TestCase):
     """G 6 test 2: the range of the full target only for the deadline's departure (not the first one on the chosen day)."""
 
@@ -302,7 +360,9 @@ class FullChargeNumbersTests(unittest.TestCase):
         first = pf(need)
         self.assertAlmostEqual(first["grid_kwh"], 12.0, delta=0.05)
         p, gf, why = sf.two_stage(first, pf, need, now=back, plan_departure=MON7, deadline=dl, pref_kw=4.0)
-        self.assertEqual((gf.weekday(), gf.hour, gf.minute), (0, 3, 0))   # Mo 07:00 - 12/4 h - 1 h = 03:00
+        # fund 5: Mo 07:00 - (12 + 0.3 x 28.3 kWh sun) / 4 h - 1 h = Mo 00:52 (before: 03:00, the sun counted in full)
+        self.assertEqual(gf, MON7 - timedelta(hours=(first["grid_kwh"] + 0.3 * first["available_kwh"]) / 4.0 + 1.0))
+        self.assertEqual((gf.weekday(), gf.hour, gf.minute), (0, 0, 52))
         self.assertEqual(p["status"], "planned")
         self.assertTrue(all(q >= gf for q, k in p["quarter_kinds"].items() if k == "grid"))
         self.assertAlmostEqual(p["available_kwh"], need - 12.0, delta=0.05)

@@ -96,7 +96,9 @@ comes first: the plan to it is the normal one, after it the deadline counts agai
 one stays; without a forecast, without a known departure in 7 days or after the Monday departure everything is as before. There is no
 new setting; the deadline is planning only and carried out in the mode *Direct* (with the mixed mode: Saturday Eco, Sunday Eco and the
 base setting next trip, the grid in Default only in the night). evcc gets target and departure as before. The attribute `deadline` of
-the charge plan shows the deadline and the latest grid start (`grid_from`). Known difference: the sun charging plan of the view *Week*
+the charge plan shows the deadline and the latest grid start (`grid_from`): the deadline less the grid energy plus 30 % of the planned
+sun (it may not come) at the preferred power, less one hour. A departure from an entity wins here too: a learned departure before it
+does not count. Without a known departure the weekly full charge starts on the evening (18:00) before the first ticked day. Known difference: the sun charging plan of the view *Week*
 still computes its grid part per day without the deadline and may show "grid" on Saturday although the plan moved it into the night to
 Monday.
 
@@ -425,7 +427,8 @@ what it can do (the card *Ready to switch?* shows it):
   switch?* shows the switch, so check it before you choose *Direct*. With *Charging current to plan* the current is set before
   switching on and given back after switching off, as with start/stop. Not built: stopping with 0 A instead of a switch.
 - **Calm and safe for *Mode change* and *Start/stop only* too (0.11.0):** the same core as the mixed mode, without a switch. A change
-  waits at least 10 minutes after the last one, a running grid window ends at its end, and right after every quarter-hour border
+  waits at least 10 minutes after the last one (from grid back to solar 30 minutes), a running grid window ends at its end or as soon
+  as the energy planned for it is in (wallbox counter, else the state of charge), and right after every quarter-hour border
   Plugwhen runs once more. From the latest start (the energy at the full power of the wallbox before the real departure, less 20
   minutes) or when the plan cannot make it any more, the wallbox charges from the grid (grid mode, or start) until the target or the
   departure, and does not go back to the solar mode in between (safety net). Unlike next trip this safety net needs Home Assistant
@@ -499,8 +502,9 @@ five minutes, shortly after a change of the state of charge, the plug, charging 
    once as before (2.), so the safety net is ready. Once the next-trip mode was switched on for a departure (the latest start, a plan that
    cannot make it, or the wallbox charges in next trip by itself), it stays until that departure or the unplugging; once the departure has
    passed and the car is still plugged in, Plugwhen plans quarter hour by quarter hour again. A change between solar,
-   grid and base waits 10 minutes after Plugwhen's last switch (clouds), and a running window ends at its end, but a grid quarter hour
-   ends a sun window at once; at the quarter-hour border Plugwhen runs once more (2 seconds after it). In the mixed mode the safety check
+   grid and base waits 10 minutes after Plugwhen's last switch (clouds; from grid back to solar 30 minutes), and a running window ends
+   at its end, but a grid quarter hour ends a sun window at once, and a grid window ends as soon as the energy planned for it is in
+   (wallbox counter, else the state of charge); at the quarter-hour border Plugwhen runs once more (2 seconds after it). In the mixed mode the safety check
    "time tight" only steps in when the energy no longer suffices even from the latest start. Your own change of the mode, a pause, *Learn*, *Off* and *Via evcc* work as before; a wallbox
    two cars use stays in next trip. The safety check counts the wallbox as "deciding itself" only while it is in next trip, and a window
    without charging counts as a stall only while Plugwhen holds the wallbox in the grid mode (a cloud in the sun is normal, and in the

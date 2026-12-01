@@ -217,6 +217,97 @@ class SettleTests(unittest.TestCase):
         self.assertFalse(mb.release(mem, DEP + timedelta(days=1)))
         self.assertTrue(mem["mix_net"])
 
+    def test_clouds_grid_back_to_sun_waits_longer(self):
+        # review fund 8 (E10): a plan that changes sun and grid every quarter hour (forecast around the minimum power) must not
+        # switch the wallbox every 15 minutes. Grid back to sun waits MIN_DWELL_TO_SUN (Default charges on, it uses the sun too);
+        # sun to grid keeps the short MIN_DWELL (holding Eco against the grid would leave the grid energy out, review B2)
+        self.assertGreater(mb.MIN_DWELL_TO_SUN, Q)
+        mem: dict = {}
+        mb.settle(mem, "grid", at(12, 0), at(12, 15))
+        mem["mix_switched"] = at(12, 0).isoformat()
+        self.assertEqual(mb.settle(mem, "sun", at(12, 15), at(12, 30)), "grid")    # 15 minutes: Default stays
+        self.assertEqual(mb.settle(mem, "sun", at(12, 31), at(12, 45)), "sun")     # 31 minutes: allowed
+        mem["mix_switched"] = at(12, 31).isoformat()
+        self.assertEqual(mb.settle(mem, "grid", at(12, 45), at(13, 0)), "grid")    # 14 minutes: sun to grid as before
+
+    def test_the_flicker_sequence_switches_less(self):
+        mem, seen, t = {}, [], at(11, 0)
+        kinds = ["sun", "grid"] * 6
+        for i, k in enumerate(kinds):
+            for m in (0, 5, 10):
+                now = t + i * Q + timedelta(minutes=m)
+                s = mb.settle(mem, k, now, t + (i + 1) * Q)
+                if not seen or seen[-1] != s:
+                    seen.append(s)
+                    mem["mix_switched"] = now.isoformat()
+        self.assertLess(len(seen) - 1, len(kinds) - 1)      # fewer switches than the plan's changes (11)
+        self.assertLessEqual(len(seen) - 1, 8)
+
+    def test_a_grid_window_ends_when_its_energy_is_delivered(self):
+        # review B3: Default charges at the wallbox's power, the plan counted ~4 kW. The window ends (base) once the energy it was
+        # planned for is in, measured by the wallbox counter, else by the state of charge; even while the window would still run
+        plan = {"status": "planned", "quarters": {at(2, 0, day=16) + i * Q: 4.0 for i in range(4)},
+                "quarter_kinds": {at(2, 0, day=16) + i * Q: "grid" for i in range(4)}}
+        mem: dict = {}
+        now = at(2, 0, day=16)
+        self.assertEqual(mb.grid_window(mem, "grid", now, plan, at(3, 0, day=16), counter=100.0, soc=None, capacity=60.0,
+                                        efficiency=0.9), "grid")
+        self.assertAlmostEqual(mem["mix_grid_kwh"], 4.0)
+        self.assertEqual(mb.settle(mem, "grid", now, at(3, 0, day=16)), "grid")
+        mem["mix_switched"] = now.isoformat()
+        # 11 kW for 15 minutes: 2.75 kWh - not yet
+        self.assertEqual(mb.grid_window(mem, "grid", at(2, 15, day=16), plan, at(3, 0, day=16), counter=102.75, soc=None,
+                                        capacity=60.0, efficiency=0.9), "grid")
+        # 22 minutes: 4.0 kWh in - the window ends, also against its hold until 03:00
+        want = mb.grid_window(mem, "grid", at(2, 22, day=16), plan, at(3, 0, day=16), counter=104.0, soc=None, capacity=60.0,
+                              efficiency=0.9)
+        self.assertEqual(want, "base")
+        self.assertEqual(mb.settle(mem, want, at(2, 22, day=16), None, ended=True), "base")
+        # the plan still reads grid (no state of charge: the need does not fall): no new window before this run ends
+        self.assertEqual(mb.grid_window(mem, "grid", at(2, 40, day=16), plan, at(3, 0, day=16), counter=104.0, soc=None,
+                                        capacity=60.0, efficiency=0.9), "base")
+
+    def test_the_grid_energy_by_the_state_of_charge(self):
+        plan = {"status": "planned", "quarters": {at(2, 0, day=16) + i * Q: 4.0 for i in range(4)},
+                "quarter_kinds": {at(2, 0, day=16) + i * Q: "grid" for i in range(4)}}
+        mem: dict = {}
+        mb.grid_window(mem, "grid", at(2, 0, day=16), plan, at(3, 0, day=16), counter=None, soc=50.0, capacity=60.0, efficiency=0.9)
+        # 6 % of 60 kWh / 0.9 = 4.0 kWh from the wallbox
+        self.assertEqual(mb.grid_window(mem, "grid", at(2, 20, day=16), plan, at(3, 0, day=16), counter=None, soc=55.0,
+                                        capacity=60.0, efficiency=0.9), "grid")
+        self.assertEqual(mb.grid_window(mem, "grid", at(2, 25, day=16), plan, at(3, 0, day=16), counter=None, soc=56.0,
+                                        capacity=60.0, efficiency=0.9), "base")
+
+    def test_without_a_measurement_no_limit(self):
+        # neither a counter nor a state of charge: nothing is known, the window runs as planned (H sets the current, if on)
+        plan = {"status": "planned", "quarters": {at(2, 0, day=16): 4.0}, "quarter_kinds": {at(2, 0, day=16): "grid"}}
+        mem: dict = {}
+        for m in (0, 10, 14):
+            self.assertEqual(mb.grid_window(mem, "grid", at(2, m, day=16), plan, at(2, 15, day=16), counter=None, soc=None,
+                                            capacity=60.0, efficiency=0.9), "grid")
+
+    def test_a_plan_without_energies_has_no_limit(self):
+        plan = {"status": "planned", "quarter_kinds": {at(2, 0, day=16): "grid"}}
+        mem: dict = {}
+        for m in (0, 10):
+            self.assertEqual(mb.grid_window(mem, "grid", at(2, m, day=16), plan, at(2, 15, day=16), counter=10.0 + m, soc=None,
+                                            capacity=60.0, efficiency=0.9), "grid")
+
+    def test_a_new_window_starts_afresh_and_other_states_forget(self):
+        plan = {"status": "planned", "quarters": {at(2, 0, day=16): 4.0, at(4, 0, day=16): 2.0},
+                "quarter_kinds": {at(2, 0, day=16): "grid", at(4, 0, day=16): "grid"}}
+        mem: dict = {}
+        mb.grid_window(mem, "grid", at(2, 0, day=16), plan, at(2, 15, day=16), counter=10.0, soc=None, capacity=60.0, efficiency=0.9)
+        self.assertEqual(mb.grid_window(mem, "grid", at(2, 10, day=16), plan, at(2, 15, day=16), counter=11.5, soc=None,
+                                        capacity=60.0, efficiency=0.9), "base")
+        self.assertEqual(mb.grid_window(mem, "base", at(3, 0, day=16), plan, None, counter=11.5, soc=None, capacity=60.0,
+                                        efficiency=0.9), "base")
+        self.assertNotIn("mix_grid_kwh", mem)
+        self.assertEqual(mb.grid_window(mem, "grid", at(4, 0, day=16), plan, at(4, 15, day=16), counter=11.5, soc=None,
+                                        capacity=60.0, efficiency=0.9), "grid")
+        self.assertAlmostEqual(mem["mix_grid_kwh"], 0.5)
+        self.assertIn("mix_grid_kwh", mb.KEYS)
+
     def test_off_clears_everything(self):
         mem = {"mix_net": True, "mix_state": "net", "mix_since": "x", "mix_until": "y", "mix_switched": "z", "trip_written": {"kwh": 1}}
         self.assertEqual(mb.settle(mem, "off", NOW, None), "off")

@@ -234,6 +234,21 @@ class MixedModeTests(unittest.TestCase):
         self.assertEqual([x for e, x in p.written if e == TIME], [])   # 07:00 was there already
         self.assertEqual([x for e, x in p.written if e == ENERGY], [29.3])   # written once, at 09:00
 
+    def test_a_grid_window_ends_when_its_energy_is_in(self):
+        # review B3: the plan puts 4 kWh into 02:00-03:00 (4 kW), Default charges at 11 kW; the car reports no state of charge.
+        # The wallbox counter shows the 4 kWh at 02:25: the window ends there (next trip), not at 03:00 with 11 kWh from the grid
+        kinds = {at(2, 0, FRI) + i * Q: "grid" for i in range(4)}
+        plan = {"status": "planned", "quarter_kinds": kinds, "quarters": {t: 4.0 for t in kinds},
+                "windows": [{"start": at(2, 0, FRI), "end": at(3, 0, FRI), "energy_kwh": 4.0, "available_kwh": 0.0, "peak_kw": 4.0}]}
+        states = {**trip_states(), "sensor.wb_energy": "100.0"}
+        p, v = plugwhen(states), car(charge_kwh=4.0, plan=plan)   # the state of charge stays at 40 % (not reported anew)
+        p.wallbox_now = lambda v_: "sensor.wb_energy"
+
+        def meter(t):
+            states["sensor.wb_energy"] = str(100.0 + max(0.0, (t - at(2, 0, FRI)).total_seconds() / 3600.0) * 11.0)
+        seq = drive(p, v, at(1, 45, FRI), at(3, 30, FRI), each=meter)
+        self.assertEqual(seq, [("01:45", "NextTrip"), ("02:00", "Default"), ("02:25", "NextTrip")])
+
     def test_default_eco_next_trip(self):
         # RELEASEPLAN line 105: the sequence Default, Eco, Next Trip with the wallbox (grid 08:00-08:30, sun 10:00-12:00, dep 15:00)
         day = at(0)

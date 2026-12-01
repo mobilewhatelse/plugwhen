@@ -609,6 +609,27 @@ class DeadlineTests(unittest.TestCase):
         self.assertTrue(v.weekly_active)
         self.assertEqual(v.need.target_soc, 100.0)
 
+    def test_without_a_departure_not_before_the_evening_before_the_first_day(self):
+        # review fund 10: on Monday (or Friday noon) for a Saturday no full charge yet - from Friday evening on
+        for now in (FRI_EVENING - timedelta(days=4), FRI_EVENING - timedelta(hours=6)):
+            v = car(50.0, departure=None)
+            bare()._weekly_full(v, now, None)
+            self.assertFalse(v.weekly_active, now)
+            self.assertEqual(v.need.target_soc, 45.0, now)
+
+    def test_an_entity_departure_drops_a_learned_one_before_it(self):
+        # review B5: the entity says Tuesday 07:00 (a holiday Monday), learned is Monday 07:00: the deadline is Tuesday, the plan
+        # to it gets the full target (before: the deadline fell on the learned Monday and the full charge never came)
+        tue = MON_MORNING + timedelta(days=1)
+        v = car(50.0, departure=tue)
+        v.departure_source = "entity"
+        p = bare()
+        p._trips = lambda v_, now_, cap_: [type("T", (), {"departure": MON_MORNING})(), type("T", (), {"departure": tue})()]
+        p._weekly_full(v, FRI_EVENING, None)
+        self.assertEqual(v.weekly_deadline, tue)
+        self.assertTrue(v.weekly_active)
+        self.assertEqual(v.need.target_soc, 100.0)
+
     def test_a_restored_hold_after_a_restart(self):
         v = car(50.0)
         v.weekly_hold, v.weekly_hold_day = MON_MORNING, date(2026, 11, 21)

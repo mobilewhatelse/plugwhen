@@ -1795,7 +1795,12 @@ class Plugwhen:
             until = mb.kind_until(plan, now)
             if state == "sun" and until is None:   # the sun bonus (G): one quarter hour at a time, decided again at its end
                 until = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0) + mb.QUARTER
-            state = mb.settle(mine, state, now, until, dep=by)
+            # review B3: a grid window ends once the energy planned for it is in (wallbox counter, else the state of charge)
+            wb = self.wallbox_now(v)
+            state = mb.grid_window(mine, state, now, plan, until,
+                                   counter=to_kwh(self._float(wb), self._unit(wb)) if wb else None, soc=v.soc,
+                                   capacity=float(v.cfg.get(V_CAPACITY) or 60.0), efficiency=self.efficiency_of(v))
+            state = mb.settle(mine, state, now, until, dep=by, ended=bool(mine.get("mix_grid_done")))
         v.mix = mb.view(mine, state, now, flip, plan, modes)
         return state
 
@@ -3198,7 +3203,8 @@ class Plugwhen:
             dep = datetime.combine(day, time(hour, int(round((target - hour) * 60)) % 60), tzinfo=now.tzinfo)
             if dep <= now:
                 out.append(dep)
-        return out
+        # review B5: an entity departure wins - a learned departure before it is not the car's (sonnenfrist.known)
+        return sf.known(out, now, v.departure if v.departure_source == "entity" else None)
 
     def _deadline_plan(self, v: Vehicle, now: datetime, first: dict[str, Any], plan_for, plan_departure: datetime | None,
                        avail: dict[datetime, float] | None, pref_kw: float) -> dict[str, Any]:
@@ -3339,7 +3345,8 @@ class Plugwhen:
             fd = sf.full_deadline(now, v.weekly_days, self._known_departures(v, now)) if v.weekly_day is not None else None
             v.weekly_deadline, v.weekly_last_day = fd if fd else (None, None)
             v.weekly_active = (sf.applies(v.departure, v.weekly_deadline) if v.departure is not None
-                               else v.weekly_deadline is not None and now < v.weekly_deadline)
+                               else v.weekly_deadline is not None and now < v.weekly_deadline
+                               and sf.full_open(now, v.weekly_days))   # review fund 10: from the evening before the first day
             if v.weekly_active and v.departure is not None:
                 v.weekly_hold, v.weekly_hold_day = v.weekly_deadline, v.weekly_last_day
         if v.need is None or v.weekly_day is None:

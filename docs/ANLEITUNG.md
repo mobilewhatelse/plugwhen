@@ -103,7 +103,10 @@ Fahrt am Wochenende geht vor: der Plan zu ihr ist der normale, danach gilt die F
 der normale; ohne Prognose, ohne bekannte Abfahrt in 7 Tagen oder nach der Abfahrt am Montag ist alles wie bisher. Es gibt keine neue
 Einstellung; die Frist ist reine Planung und wird in der Betriebsart *Direkt* ausgeführt (mit dem Mischbetrieb: Samstag Eco, Sonntag
 Eco und die Grundstellung Next Trip, Netz in Default erst in der Nacht). evcc bekommt Ziel und Abfahrt wie bisher. Das Attribut
-`deadline` am Ladeplan zeigt Frist und spätesten Netzbeginn (`grid_from`). Bekannte Abweichung: der Sonnenladeplan der Ansicht *Woche*
+`deadline` am Ladeplan zeigt Frist und spätesten Netzbeginn (`grid_from`): die Frist weniger Netzenergie plus 30 % der eingeplanten
+Sonne (sie kann ausbleiben) bei der bevorzugten Leistung, weniger eine Stunde. Eine Abfahrt aus einer Entität gewinnt auch hier: Eine
+gelernte Abfahrt davor zählt nicht. Ohne bekannte Abfahrt beginnt das Volladen am Vorabend (18:00) des ersten angetippten Tages.
+Bekannte Abweichung: der Sonnenladeplan der Ansicht *Woche*
 rechnet seinen Netzanteil je Tag weiter ohne die Frist und kann am Samstag „Netz“ zeigen, obwohl der Plan es auf die Nacht zum Montag
 gelegt hat.
 
@@ -251,7 +254,8 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   Strom vor dem Einschalten gesetzt und nach dem Ausschalten zurückgegeben, wie bei Start/Stopp. Nicht gebaut: Stoppen mit 0 A statt
   eines Schalters.
 - **Ruhig und sicher auch bei *Moduswechsel* und *nur Start/Stopp* (0.11.0):** derselbe Kern wie beim Mischbetrieb, ohne Schalter. Ein
-  Wechsel wartet mindestens 10 Minuten nach dem letzten, ein laufendes Netz-Fenster endet an seinem Ende, und gleich nach jeder
+  Wechsel wartet mindestens 10 Minuten nach dem letzten (von Netz zurück auf Sonne 30 Minuten), ein laufendes Netz-Fenster endet an
+  seinem Ende oder sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst Ladestand), und gleich nach jeder
   Viertelstundengrenze läuft Plugwhen einmal mehr. Ab dem spätesten Start (die Energie mit voller Leistung der Wallbox vor der echten
   Abfahrt, weniger 20 Minuten) oder wenn der Plan es nicht mehr schafft, lädt die Wallbox aus dem Netz (Netzmodus oder Start) bis zum
   Ziel oder zur Abfahrt und geht dazwischen nicht zurück in den Sonnenmodus (Sicherheitsnetz). Anders als beim Abfahrtsmodus braucht
@@ -328,7 +332,9 @@ fünf Minuten, kurz nach einer Änderung von Ladestand, Stecker, Laden oder Abfa
    einmal eingeschaltet (spätester Start, ein Plan, der es nicht schafft, oder die Wallbox lädt von selbst im Abfahrtsmodus), bleibt er bis
    zu dieser Abfahrt oder zum Abstecken; ist die Abfahrt vorbei und das Auto noch angesteckt, plant Plugwhen wieder Viertelstunde für
    Viertelstunde. Ein Wechsel zwischen Sonne, Netz und Grundstellung wartet 10 Minuten nach Plugwhens letzter Umschaltung
-   (Wolken), ein laufendes Fenster endet an seinem Ende; eine Netz-Viertelstunde beendet ein Sonnenfenster aber sofort. An der
+   (Wolken; von Netz zurück auf Sonne 30 Minuten), ein laufendes Fenster endet an seinem Ende; eine Netz-Viertelstunde beendet ein
+   Sonnenfenster aber sofort, und ein Netzfenster endet, sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst
+   Ladestand). An der
    Viertelstundengrenze rechnet Plugwhen 2 Sekunden danach noch einmal. Die Sicherheitsprüfung „Zeit knapp“ greift im Mischbetrieb erst,
    wenn die Energie auch ab dem spätesten Start nicht mehr reicht. Deine
    eigene Änderung des Modus, eine Pause, „Lernen“, „Aus“ und „Über evcc“ wirken wie bisher; eine Wallbox, die zwei Autos nutzen, bleibt im

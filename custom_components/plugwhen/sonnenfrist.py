@@ -11,7 +11,7 @@ sun of the days before it is used first, the grid part only in the last hours.
   same departure they are the same (the earlier latest grid start wins).
 
 The plan is made in two stages (`two_stage`): first as always; if it goes to the deadline and takes energy from the grid, a
-second time with `grid_from` = deadline - grid energy / preferred power - 1 hour, before which only the sun may be planned. If
+second time with `grid_from` = deadline - (grid energy + 0.3 x planned sun) / preferred power - 1 hour, before which only the sun may be planned. If
 the second plan does not reach the target (infeasible), the first one stays: a deadline never puts a target at risk. The rule
 has no state of its own (a restart computes it again).
 """
@@ -31,6 +31,8 @@ MIN_BONUS_KWH = 4.0                      # the sun bonus of the full charge only
 MIN_SUN_KW = 1.0                         # a quarter hour with real sun (horizon.MIN_SUN_KW)
 EVENING_H = 20                           # without a departure: full by this hour of the last day (vollladen.EVENING_H)
 DONE_MARGIN = 1.0                        # full counts this many percent below the target (vollladen.DONE_MARGIN)
+PRE_EVENING_H = 18                       # without a departure the full charge opens at this hour the evening before (fund 10)
+SUN_TRUST = 0.7                         # share of the planned sun that is counted on (voraus.SUN_TRUST, a test keeps them equal)
 
 
 def _utc(t: datetime) -> datetime:
@@ -80,12 +82,17 @@ def applies(plan_departure: datetime | None, deadline: datetime | None) -> bool:
             and abs(_utc(plan_departure) - _utc(deadline)) <= TOLERANCE)
 
 
-def grid_from(deadline: datetime | None, grid_kwh: float | None, pref_kw: float, now: datetime) -> datetime | None:
+def grid_from(deadline: datetime | None, grid_kwh: float | None, pref_kw: float, now: datetime,
+              sun_kwh: float | None = 0.0) -> datetime | None:
     """The latest sensible start of the grid part: the deadline less the grid energy at the preferred power (the longest sensible
-    duration) less `RESERVE`, in real hours (also over the change of the clock), never before `now`. None without grid energy."""
+    duration) less `RESERVE`, in real hours (also over the change of the clock), never before `now`. None without grid energy.
+    `sun_kwh`, the sun planned before the deadline: its untrusted share (1 - `SUN_TRUST`) counts as grid energy too (review fund
+    5: a forecast is no promise; if the sun stays away, the time behind `grid_from` must still be enough for more than the grid
+    part)."""
     if deadline is None or not grid_kwh or grid_kwh < MIN_GRID_KWH or not pref_kw or pref_kw <= 0:
         return None
-    t = _utc(deadline) - timedelta(hours=float(grid_kwh) / float(pref_kw)) - RESERVE
+    energy = float(grid_kwh) + (1.0 - SUN_TRUST) * max(0.0, float(sun_kwh or 0.0))
+    t = _utc(deadline) - timedelta(hours=energy / float(pref_kw)) - RESERVE
     return now if t <= _utc(now) else _in_zone(t, deadline)
 
 
@@ -105,6 +112,27 @@ def full_deadline(now: datetime, days, departures) -> tuple[datetime, date] | No
     if nxt is not None and _utc(nxt) - _utc(border) <= HORIZON:
         return nxt, last
     return datetime(last.year, last.month, last.day, EVENING_H, 0, tzinfo=now.tzinfo), last
+
+
+def full_open(now: datetime, days) -> bool:
+    """Without a known departure the weekly full charge is open only from the evening (`PRE_EVENING_H`) before the first ticked
+    day of the next 7 days (review fund 10: for a Saturday not on Monday already; without a forecast and with "early" the car would
+    be at 100 % for the whole week). A ticked today counts as open."""
+    ticked = set(days or ())
+    first = next((now.date() + timedelta(days=k) for k in range(7) if (now.date() + timedelta(days=k)).weekday() in ticked), None)
+    if first is None:
+        return False
+    eve = first - timedelta(days=1)
+    return _utc(now) >= _utc(datetime(eve.year, eve.month, eve.day, PRE_EVENING_H, 0, tzinfo=now.tzinfo))
+
+
+def known(departures, now: datetime, entity: datetime | None = None) -> list[datetime]:
+    """The departures the deadlines are taken from. An entity departure wins (review B5): a coming departure before it (learned,
+    e.g. Monday when the entity says Tuesday) is not a departure of the car and goes; past ones and later ones stay."""
+    deps = [d for d in departures if d is not None]
+    if entity is None:
+        return deps
+    return [d for d in deps if not (_utc(now) < _utc(d) < _utc(entity))]
 
 
 def full_trip_index(departures: list[datetime], deadline: datetime | None) -> int | None:
@@ -143,7 +171,7 @@ def two_stage(first: dict[str, Any], plan_for: Callable[..., dict[str, Any]], kw
         return first, None, "not_planned"
     if not applies(plan_departure, deadline):
         return first, None, "other_departure" if deadline is not None else "no_deadline"
-    gf = grid_from(deadline, first.get("grid_kwh"), pref_kw, now)
+    gf = grid_from(deadline, first.get("grid_kwh"), pref_kw, now, first.get("available_kwh"))
     if gf is None:
         return first, None, "no_grid"
     if _utc(gf) <= _utc(now):
