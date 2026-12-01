@@ -572,6 +572,45 @@ class KernelTests(unittest.TestCase):
         self.assertEqual(p.written, [(START, None), (STOP, None)])     # 11 kWh in at 06:40: stop, not at 07:00
         self.assertEqual(v.mix["state"], "base")
 
+    def test_a_short_gap_of_the_state_of_charge_keeps_the_safety_net(self):
+        # review 2 (01.12.2026), B: the net runs since 05:40 (start), at 05:50 the state of charge is `unavailable` for a moment
+        # (field case 23.11.) and the plan of that run is "unknown_soc". Before, stop at 05:50, start again at 05:55 with a new c0
+        states = {START: "x", STOP: "x", "sensor.wb_energy": "100.0"}
+        p, v = plugwhen(states, CAPS_BUTTONS), car(charge_kwh=11.0, plan={"status": "planned", "quarter_kinds": {}, "windows": []})
+        p.wallbox_now = lambda v_: "sensor.wb_energy"
+        v.need_must = v.need
+        plan = v.charge_plan
+
+        def meter(t):
+            states["sensor.wb_energy"] = str(100.0 + max(0.0, (t - at(5, 40, FRI)).total_seconds() / 3600.0) * 11.0)
+            gap = t == at(5, 50, FRI)
+            v.soc, v.charge_plan = (None, {"status": "unknown_soc", "windows": []}) if gap else (40.0, plan)
+        drive(p, v, at(5, 30, FRI), DEP, each=meter)
+        self.assertEqual(p.written, [(START, None), (STOP, None)])     # one start, the stop at 06:40 by the counter
+        self.assertEqual(v.mix["state"], "base")
+
+    def test_a_long_gap_of_the_state_of_charge_ends_the_net_by_the_counter(self):
+        # review 2, B: the car's cloud is gone from 05:50 to the departure. Before, the net ended at once (stop, and nothing
+        # charged until 07:00); now it goes on by the wallbox counter until the energy it was started for is in
+        states = {START: "x", STOP: "x", "sensor.wb_energy": "100.0"}
+        p, v = plugwhen(states, CAPS_BUTTONS), car(charge_kwh=11.0, plan={"status": "planned", "quarter_kinds": {}, "windows": []})
+        p.wallbox_now = lambda v_: "sensor.wb_energy"
+        v.need_must = v.need
+
+        def meter(t):
+            states["sensor.wb_energy"] = str(100.0 + max(0.0, (t - at(5, 40, FRI)).total_seconds() / 3600.0) * 11.0)
+            if t >= at(5, 50, FRI):
+                v.soc, v.charge_plan = None, {"status": "unknown_soc", "windows": []}
+        seq = []
+        t = at(5, 30, FRI)
+        while t < DEP:
+            meter(t)
+            n = len(p.written)
+            run(p._direct_step(v, t))
+            seq += [(t.strftime("%H:%M"), e) for e, x in p.written[n:]]
+            t += timedelta(minutes=5)
+        self.assertEqual(seq, [("05:40", START), ("06:40", STOP)])
+
     def test_the_start_lead_also_for_mode(self):
         # fund 3c: the guard throttles - the start lead (vorhalt.py) now also moves the safety net of mode, buttons and switch
         saved = co.throttle_lead

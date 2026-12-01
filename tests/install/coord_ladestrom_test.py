@@ -31,6 +31,7 @@ NUM = {"current": AMPS, "current_kind": "number", "current_min": 6, "current_max
        "current_source": "guard", "current_ambiguous": False}
 LIST = {"current": SEL, "current_kind": "select", "current_min": 6, "current_max": 16, "current_step": None,
         "current_options": ["6 A", "8 A", "10 A", "13 A", "16 A"], "current_source": "device", "current_ambiguous": False}
+DEVICE = {**NUM, "current_source": "device"}   # a current the guard does not regulate
 
 
 def grid_plan(kw: dict | None = None) -> dict:
@@ -185,7 +186,7 @@ class GuardTests(unittest.TestCase):
             if t == at(13, 20):
                 p.states[AMPS] = "10"                                    # the guard gives back to its original (Plugwhen's 10)
         seq = drive(p, v, at(12), at(14), each=guard)
-        self.assertEqual(amps(seq), [("12:00", 10), ("13:20", 16)])
+        self.assertEqual(amps(seq), [("12:00", 10), ("13:25", 16)])       # review 2, C: once 10 A stood one run
         self.assertNotIn("amps", p._direct["sub"])
 
     def test_raised_by_hand_while_the_give_back_waits(self):
@@ -196,8 +197,9 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("amps", p._direct["sub"])
 
     def test_a_lower_current_moves_the_latest_start(self):
-        # fund 1, second part: 10 A left on the wallbox (not Plugwhen's): 6.9 kW, not 11 kW. 29.3 kWh: 4.25 h + 20 min before 07:00
-        p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, plan=spring())
+        # fund 1, second part: 10 A left on the wallbox (not Plugwhen's): 6.9 kW, not 11 kW. 29.3 kWh: 4.25 h + 20 min before 07:00.
+        # Review 2 (01.12.2026), A: at once only for a current the guard does not regulate (here set by the wallbox's own app)
+        p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, DEVICE, plan=spring())
         run(p._direct_step(v, at(1, 0, FRI)))
         flip = datetime.fromisoformat(v.mix["flip_at"])
         self.assertTrue(at(2, 24, FRI) <= flip <= at(2, 26, FRI), flip)
@@ -212,7 +214,7 @@ class GuardTests(unittest.TestCase):
         saved = sicherheit.check
         sicherheit.check = lambda *a, **kw: seen.update(kw) or None
         try:
-            p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, plan=spring())
+            p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, DEVICE, plan=spring())
             p.can_charge_now = lambda v: True
             p._speed_up_possible = lambda v: True
             v.promise = SimpleNamespace(departure=DEP, target=80.0)
@@ -223,6 +225,31 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(seen["max_kw"], 11.0)
         finally:
             sicherheit.check = saved
+
+    def test_a_short_throttle_of_the_guard_moves_nothing(self):
+        # review 2 (01.12.2026), A: the switch H off, the cooker runs at 01:20 and the guard lowers to 7 A for 20 minutes. Before,
+        # the latest start moved to 00:27 (4.83 kW), was reached at once and the one way held until the departure
+        p, v = plug({**trip_states(), AMPS: "16"}, CAPS_TRIP, on=False, plan=spring())
+        drive(p, v, at(0, 0, FRI), at(2, 0, FRI),
+              each=lambda t: p.states.update({AMPS: "7" if at(1, 20, FRI) <= t < at(1, 40, FRI) else "16"}))
+        self.assertFalse(p._direct["sub"].get("mix_net"))
+        self.assertEqual(datetime.fromisoformat(v.mix["flip_at"]).strftime("%H:%M"), "04:00")
+
+    def test_a_long_throttle_of_the_guard_counts(self):
+        # the guard holds 10 A for longer than an hour (a heat pump): then the latest start counts with 6.9 kW
+        p, v = plug({**trip_states(), AMPS: "10"}, CAPS_TRIP, on=False, plan=spring())
+        run(p._direct_step(v, at(0, 0, FRI)))
+        self.assertEqual(datetime.fromisoformat(v.mix["flip_at"]).strftime("%H:%M"), "04:00")
+        run(p._direct_step(v, at(1, 0, FRI)))
+        flip = datetime.fromisoformat(v.mix["flip_at"])
+        self.assertTrue(at(2, 24, FRI) <= flip <= at(2, 26, FRI), flip)
+
+    def test_a_pending_give_back_counts_the_full_power(self):
+        # review 2, A: at the window's end the guard still throttles below Plugwhen's 10 A, the give-back is on its way
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(13, 5), each=lambda t: p.states.update({AMPS: "8"}) if t == at(12, 50) else None)
+        self.assertTrue(p._direct["sub"]["amps"].get("pending"))
+        self.assertEqual(p._charge_kw(v, None, at(13, 5)), 11.0)
 
     def test_raised_from_outside_keeps_hands_off(self):
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, plan=grid_plan({at(12, 30): 4.0}))
