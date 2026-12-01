@@ -1,5 +1,6 @@
 """Installation test of Plugwhen against a fresh Home Assistant (Docker, localhost). Takes about five minutes."""
 import json
+import os
 import secrets
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 BASE = "http://localhost:18124"
-CONTAINER = "pw-test"
+CONTAINER = os.environ.get("PW_CONTAINER", "pw-test")   # name of the Home Assistant container (the restart check stops/starts it)
 REPORT = []
 TOKEN = None
 
@@ -114,6 +115,23 @@ def notification(nid):
                     if got == nid or (nid.endswith("*") and got.startswith(nid[:-1])):
                         return n.get("message")
                 return None
+    return None
+
+
+def ws_command(cmd):
+    """One websocket command; returns the result message (dict) or None."""
+    from websockets.sync.client import connect
+
+    with connect(BASE.replace("http", "ws") + "/api/websocket", max_size=None) as ws:
+        ws.recv()
+        ws.send(json.dumps({"type": "auth", "access_token": TOKEN}))
+        if json.loads(ws.recv()).get("type") != "auth_ok":
+            return None
+        ws.send(json.dumps(dict(cmd, id=1)))
+        for _ in range(10):
+            m = json.loads(ws.recv())
+            if m.get("id") == 1 and m.get("type") == "result":
+                return m
     return None
 
 
@@ -260,7 +278,7 @@ def main():
 
     time.sleep(15)
     ents = states_like("testauto")
-    log(len(ents) == 30, "entities of the vehicle exist (30 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, 'Charge now' and 'Message: charge done')",
+    log(len(ents) == 33, "entities of the vehicle exist (33 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, the mixed-operation switch and choice, the charging current for planning, charging in the sun, 'Charge now' and 'Message: charge done')",
         f"{len(ents)}: " + ", ".join(sorted(e["entity_id"].split(".")[1] for e in ents)))
     wf = find("switch", "once_a_week_full")
     wt = find("number", "target_of_the_weekly")
@@ -357,6 +375,11 @@ def main():
         f"eff {ca.get('efficiency')} learned {ca.get('efficiency_learned')} deduct {pa0.get('solar_deduct_source')} pref {pa0.get('pref_kw')}")
     log(num(resid) == 100.0, "reserve starts at the value of the set-up")
 
+    # Since 0.11 (block C: with one trip and "days at once" above 1 a charge that starts anyway fills up to the limit for several days,
+    # here (0.80 - 0.10) * 60 / 0.889 = 47.2 kWh) the following checks of the plain need run with ONE day, as they were meant to:
+    # each day on its own. The several-days behaviour is covered by the unit tests and the checks above.
+    svc("number", "set_value", {"entity_id": da["entity_id"], "value": 1}) if da else None
+    wait_for(lambda: da is None or num(da["entity_id"]) == 1, 20)
     # a low battery: 10 % -> (33.3 - 10) % of 60 kWh / 0.889 = 15.7 kWh (start value of the charge loss at the preferred 4 kW;
     # recomputed when a setting changes)
     svc("input_number", "set_value", {"entity_id": "input_number.auto_soc", "value": 10})
@@ -530,6 +553,14 @@ def main():
         ok = wait_for(lambda: (state(oid) or {}).get("attributes", {}).get("soc_stale") is False and state(oid)["state"] != "unknown", 60)
         log(bool(ok), "a new value: believed again", state(oid)["state"])
         svc("input_number", "set_value", {"entity_id": "input_number.auto_soc", "value": 25})
+        # The second car was only there for the age check. Since block B it plans its own fill (several days at once, 37 kWh) and,
+        # as "other car", takes the available power first - the following sun checks are about ONE car, so it is removed again.
+        lst = ws_command({"type": "config_entries/subentries/list", "entry_id": entry_id}) or {}
+        gone = [x.get("subentry_id") for x in (lst.get("result") or []) if "altauto" in str(x.get("title", "")).lower()]
+        for sid in gone:
+            ws_command({"type": "config_entries/subentries/delete", "entry_id": entry_id, "subentry_id": sid})
+        log(bool(gone), "the second car (age check) is removed again", str(gone) + " " + json.dumps(lst)[:400])
+        time.sleep(10)
 
     # ---------- potential calculator ----------
     pot = wait_for(lambda: find("sensor", "testauto_potential"), 60)
@@ -562,6 +593,10 @@ def main():
         a0 = datetime.now(tzv).replace(minute=0, second=0, microsecond=0) + timedelta(hours=2)
         log(all(a0 <= s0 and e0 <= a0 + timedelta(hours=3) for s0, e0 in zip(starts, ends)), "all windows lie inside the availability window",
             str([x.strftime("%H:%M") for x in starts]))
+    # (block B and L1: without a learned plug-in habit the several-days plan counts no sun beyond today, so the checks above ran with one day)
+    if da:
+        svc("number", "set_value", {"entity_id": da["entity_id"], "value": 3})
+        wait_for(lambda: num(da["entity_id"]) == 3, 20)
 
     if pot:
         s_p, d_p = api("POST", "/api/services/plugwhen/calculate_potential?return_response", {"days": 30})
