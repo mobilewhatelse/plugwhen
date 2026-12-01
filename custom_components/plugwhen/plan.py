@@ -24,13 +24,15 @@ Order of choice:
    highest grid import rises by at most `FOLD_KW`: the car is not started for a few minutes and a single kWh.
 5. If the energy cannot be delivered by departure the plan says so and how much is missing; it never pretends.
 
+With `grid_from` (a deadline, sonnenfrist.py) steps 2 to 4 use only the quarter hours from then on; the sun before stays.
+
 The plan is advice. Carrying it out is a separate, optional step.
 """
 
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 QUARTER_H = 0.25
@@ -38,6 +40,11 @@ DEFAULT_HIGH_KW = 1.0  # expected import for a quarter hour without learned data
 SMALL_PIECE_QUARTERS = 2   # a grid piece of at most half an hour next to other pieces is folded into them ...
 FOLD_KW = 0.5              # ... if the highest grid import of the house rises by no more than this
 GRID_KW_MIN = 0.1          # a planned quarter hour that takes less than this from the grid is a sun quarter hour
+
+
+def _utc(t: datetime) -> datetime:
+    """Real time (two times of one zone compare by the clock, which is wrong on the night the clock goes back)."""
+    return t.astimezone(timezone.utc) if t.tzinfo is not None else t
 
 
 def make_plan(
@@ -55,6 +62,7 @@ def make_plan(
     blocked: set[datetime] | None = None,
     pref_kw2: float | None = None,
     early: bool = False,
+    grid_from: datetime | None = None,
 ) -> dict[str, Any]:
     """Return the plan. `load` is a list of quarter hours {t, typical, high, n}; quarter hours not listed there count as
     unknown (`DEFAULT_HIGH_KW`). `available_kw` maps a quarter-hour start to the usable available power in kW.
@@ -65,13 +73,20 @@ def make_plan(
     `pref_kw2`: a lower preferred power to try when the energy does not fit at `pref_kw` (compact charging: three quarters of
     the wallbox power, then the car's own preferred power, and only then the wallbox minimum).
     `early`: among equal quarter hours the earlier ones are used (where the height of the grid import costs nothing: the
-    car is charged as soon as it is plugged in, so a car that charges slower than set still has the whole parking time)."""
+    car is charged as soon as it is plugged in, so a car that charges slower than set still has the whole parking time).
+    `grid_from` (0.11.0, sonnenfrist.py): quarter hours that begin before it take only the available power (step 1), never the
+    grid part (steps 2 to 4): the grid comes as late as the deadline allows. If the need does not fit then, the plan says
+    infeasible; the caller keeps the plan without it."""
     result: dict[str, Any] = {
         "status": "planned", "needed_kwh": round(need_kwh, 2), "planned_kwh": 0.0, "available_kwh": 0.0, "grid_kwh": 0.0,
         "shortfall_kwh": 0.0, "windows": [], "quarters": {}, "quarter_kinds": {}, "quarter_sun_kw": {}, "ready_at": None,
         "latest_start": None,
         "availability_used": available_kw is not None, "departure": departure,
     }
+    if grid_from is not None and _utc(grid_from) > _utc(now):
+        result["grid_from"] = grid_from
+    else:
+        grid_from = None
     if departure <= now:
         result["status"] = "no_departure"
         return result
@@ -118,7 +133,10 @@ def make_plan(
 
     # 2. the rest spread over the parking time with the lowest even grid import (quiet quarter hours get more); no flatter
     #    than the preferred power, and only when that does not fit down to the wallbox minimum
-    rest = [q for q in quarters if q["t"] not in plan]
+    def grid_ok(q: dict[str, Any]) -> bool:   # may this quarter hour take from the grid (not before grid_from)?
+        return grid_from is None or _utc(q["t"]) >= _utc(grid_from)
+
+    rest = [q for q in quarters if q["t"] not in plan and grid_ok(q)]
     floor = max(min_kw, min(max_kw, pref_kw)) if pref_kw else min_kw
     floors = [floor]   # the lowest powers to try, one after the other: preferred, the lower preferred one, the minimum
     for lower in (max(min_kw, min(max_kw, pref_kw2)) if pref_kw2 else None, min_kw):
@@ -158,7 +176,7 @@ def make_plan(
     for q in sorted(quarters, key=lambda x: (x["high"], x["t"].timestamp() if early else -x["t"].timestamp())):
         if remaining < 0.05:
             break
-        if q["t"] in plan:
+        if q["t"] in plan or not grid_ok(q):
             continue
         room = max_kw if target_kw is None else target_kw - q["high"] + q["avail"]
         if room < min_kw:

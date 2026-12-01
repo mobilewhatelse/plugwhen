@@ -271,5 +271,57 @@ class QuarterKindTest(unittest.TestCase):
         self.assertEqual(set(p["quarter_kinds"].values()), {"grid"})
 
 
+class GridFromTest(unittest.TestCase):
+    """F 3 step 3 (Sonnenausbau E-H): quarter hours before `grid_from` take only the sun, the grid part comes after it."""
+
+    NOW = datetime(2027, 1, 15, 18, 0, tzinfo=TZ)     # Friday evening
+    DEP = datetime(2027, 1, 18, 7, 0, tzinfo=TZ)      # Monday 07:00
+    GF = datetime(2027, 1, 18, 2, 40, 30, tzinfo=TZ)
+
+    def sun(self):
+        return {datetime(2027, 1, 16, 11, 0, tzinfo=TZ) + timedelta(minutes=15 * i): 2.0 for i in range(6)}   # Sat 3 kWh
+
+    def test_before_grid_from_only_the_sun(self):
+        for early in (False, True):
+            p = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0, early=early, grid_from=self.GF)
+            self.assertEqual(p["status"], "planned")
+            self.assertAlmostEqual(p["planned_kwh"], 18.3, delta=0.1)
+            before = {t: k for t, k in p["quarter_kinds"].items() if t < self.GF}
+            self.assertEqual(set(before.values()), {"sun"}, early)
+            self.assertEqual(len(before), 6)
+            self.assertTrue(all(t >= self.GF for t, k in p["quarter_kinds"].items() if k == "grid"))
+            self.assertEqual(p["grid_from"], self.GF)
+
+    def test_also_with_a_load_forecast_and_a_peak_target(self):
+        ld, t = [], self.NOW
+        while t < self.DEP:
+            ld.append({"t": t, "typical": 0.5, "high": 3.0 if t.hour == 6 else 0.6, "n": 4})   # Monday 06:00 busy
+            t += timedelta(minutes=15)
+        p = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, load=ld, target_kw=5.0, available_kw=self.sun(), pref_kw=4.0,
+                      grid_from=self.GF)
+        self.assertEqual(p["status"], "planned")
+        self.assertTrue(all(t >= self.GF for t, k in p["quarter_kinds"].items() if k == "grid"))
+        for t, kw in p["quarters"].items():   # never above the peak target, also not in the busy hour
+            q = next(x for x in ld if x["t"] == t)
+            self.assertLessEqual(q["high"] + kw - p["quarter_sun_kw"][t], 5.0 + 1e-6, t)
+
+    def test_too_late_says_infeasible(self):
+        late = self.DEP - timedelta(hours=1)
+        p = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0, grid_from=late)
+        self.assertEqual(p["status"], "infeasible")
+        self.assertTrue(all(t >= late for t, k in p["quarter_kinds"].items() if k == "grid"))
+
+    def test_without_grid_from_as_before(self):
+        a = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0)
+        b = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0, grid_from=None)
+        self.assertEqual(a, b)
+        self.assertIsNone(a.get("grid_from"))
+
+    def test_a_grid_from_in_the_past_changes_nothing(self):
+        a = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0)
+        b = make_plan(self.NOW, self.DEP, 18.3, 11.0, 1.4, available_kw=self.sun(), pref_kw=4.0, grid_from=self.NOW - timedelta(hours=1))
+        self.assertEqual(a["quarters"], b["quarters"])
+
+
 if __name__ == "__main__":
     unittest.main()

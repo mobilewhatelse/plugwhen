@@ -1,0 +1,102 @@
+"""Deadlines for the sun (pure Python, no Home Assistant imports; docs: KONZEPT_SONNENAUSBAU_E_H, F and G).
+
+A deadline is a departure by which the car must have its target, and before which the grid should come as late as possible: the
+sun of the days before it is used first, the grid part only in the last hours.
+
+* The weekend (F, fixed days Saturday and Sunday): the deadline is the first known departure after Sunday 24:00 (Monday, or the
+  day it really is after a holiday). A plan to an earlier departure (a trip on the weekend) is planned as always: trips first.
+
+The plan is made in two stages (`two_stage`): first as always; if it goes to the deadline and takes energy from the grid, a
+second time with `grid_from` = deadline - grid energy / preferred power - 1 hour, before which only the sun may be planned. If
+the second plan does not reach the target (infeasible), the first one stays: a deadline never puts a target at risk. The rule
+has no state of its own (a restart computes it again).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+WEEKEND = (5, 6)                         # Saturday and Sunday (decision of 01.12.2026: fixed days)
+HORIZON = timedelta(days=7)              # a deadline further away than this is none (holidays, no departure known)
+TOLERANCE = timedelta(hours=3)           # the plan's departure counts as the deadline this close to it (vollladen.HOLD_SLACK_H)
+RESERVE = timedelta(hours=1)             # the grid part starts this much earlier than it would need at the preferred power
+LONG_WEEKEND_DAYS = 2                    # the weekend may go on into Monday and Tuesday (holidays) while the car stays home
+MIN_GRID_KWH = 0.05                     # less grid than this: nothing to move
+
+
+def _utc(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc) if t.tzinfo is not None else t
+
+
+def _in_zone(t_utc: datetime, like: datetime) -> datetime:
+    return t_utc.astimezone(like.tzinfo) if like.tzinfo is not None else t_utc
+
+
+def _midnight(d, like: datetime) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=like.tzinfo)
+
+
+def first_after(border: datetime, now: datetime, departures) -> datetime | None:
+    """The first departure after `border` if no departure lies between `border` and `now` (the car has not left since) and it is
+    still ahead, within `HORIZON` of now; else None."""
+    deps = sorted((d for d in departures if d is not None), key=_utc)
+    if any(_utc(border) <= _utc(d) <= _utc(now) for d in deps):
+        return None
+    nxt = next((d for d in deps if _utc(d) > _utc(border) and _utc(d) > _utc(now)), None)
+    if nxt is None or _utc(nxt) - _utc(now) > HORIZON:
+        return None
+    return nxt
+
+
+def weekend_deadline(now: datetime, departures) -> datetime | None:
+    """The weekend's deadline: the first known departure after Sunday 24:00. From Wednesday to Sunday the coming Monday 00:00
+    counts; on Monday and Tuesday (a long weekend: a holiday or two) the Monday of this week as long as the car has not left since
+    (`departures` may contain the past departures of the week: one after Monday 00:00 that is past ends the weekend), else the
+    coming one. None without a departure in the next 7 days."""
+    today = now.date()
+    monday = today - timedelta(days=today.weekday())
+    if today.weekday() <= LONG_WEEKEND_DAYS - 1:
+        dl = first_after(_midnight(monday, now), now, departures)
+        if dl is not None:
+            return dl
+    return first_after(_midnight(monday + timedelta(days=7), now), now, departures)
+
+
+def applies(plan_departure: datetime | None, deadline: datetime | None) -> bool:
+    """Does the plan go to the deadline (within `TOLERANCE`)?"""
+    return (plan_departure is not None and deadline is not None
+            and abs(_utc(plan_departure) - _utc(deadline)) <= TOLERANCE)
+
+
+def grid_from(deadline: datetime | None, grid_kwh: float | None, pref_kw: float, now: datetime) -> datetime | None:
+    """The latest sensible start of the grid part: the deadline less the grid energy at the preferred power (the longest sensible
+    duration) less `RESERVE`, in real hours (also over the change of the clock), never before `now`. None without grid energy."""
+    if deadline is None or not grid_kwh or grid_kwh < MIN_GRID_KWH or not pref_kw or pref_kw <= 0:
+        return None
+    t = _utc(deadline) - timedelta(hours=float(grid_kwh) / float(pref_kw)) - RESERVE
+    return now if t <= _utc(now) else _in_zone(t, deadline)
+
+
+def two_stage(first: dict[str, Any], plan_for: Callable[..., dict[str, Any]], kwh: float, *, now: datetime,
+              plan_departure: datetime | None, deadline: datetime | None, pref_kw: float,
+              forecast: bool = True) -> tuple[dict[str, Any], datetime | None, str]:
+    """(plan, grid_from or None, why). `first` is the plan as always, `plan_for(kwh, grid_from)` makes the second one. The first
+    plan stays without a forecast (nobody knows where the sun would be), without a deadline, for a plan to another departure, when
+    it is not planned or takes nothing from the grid, when the grid would have to start now anyway, and when the second plan
+    does not reach the target."""
+    if not forecast:
+        return first, None, "no_forecast"
+    if first.get("status") != "planned":
+        return first, None, "not_planned"
+    if not applies(plan_departure, deadline):
+        return first, None, "other_departure" if deadline is not None else "no_deadline"
+    gf = grid_from(deadline, first.get("grid_kwh"), pref_kw, now)
+    if gf is None:
+        return first, None, "no_grid"
+    if _utc(gf) <= _utc(now):
+        return first, None, "now"
+    second = plan_for(kwh, gf)
+    if second.get("status") != "planned":
+        return first, None, "infeasible"
+    return second, gf, "deadline"
