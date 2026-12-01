@@ -3023,7 +3023,8 @@ class Plugwhen:
                 grid_from=grid_from)
 
         v.charge_plan = self._fit_ahead(v, plan_for)
-        v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, plan_avail, min(pref, own_pref))
+        # the deadline (F) only needs a forecast to exist; its late plan comes from plan_for, so a start/stop wallbox stays grid only
+        v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, avail, min(pref, own_pref))
         v.weekly_bonus = self._weekly_bonus(v, now, avail, max_kw)
         self._throttle_step(v, now, load, target_kw, others)
         hours =(v.departure - now).total_seconds() / 3600.0 if v.departure else None
