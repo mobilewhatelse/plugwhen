@@ -431,6 +431,26 @@ class MixedModeSafetyTests(unittest.TestCase):
         v.charge_plan["quarter_kinds"][at(12, 15)] = "grid"
         self.assertEqual(drive(p, v, at(11, 55), at(12, 35)), [("12:00", "Default"), ("12:30", "Eco")])
 
+    def tight_case(self, written_kwh: float):
+        """Review 01.12.2026 (Opus 1, computed): departure 17:00, 10 kWh missing, 11 kW, Eco in the sun; the mixed mode's latest
+        start (next trip) is 15:45. At 15:30 "tight" (0.6 x 1.5 h x 11 kW = 9.9 kWh) came before it."""
+        from custom_components.plugwhen import sicherheit
+
+        p, v = plugwhen(trip_states("Eco")), car(charge_kwh=written_kwh)
+        v.departure = at(17)
+        v.soc = 80.0 - 10.0 * 0.9 / 66 * 100
+        v.promise = sicherheit.Promise(at(17), 80.0)
+        v.mix = {"state": "sun", "flip_at": at(15, 45).isoformat()}
+        run(p._safety_step(v, at(15, 30)))
+        return v
+
+    def test_no_tight_alarm_before_the_mixed_modes_latest_start(self):
+        self.assertIsNone(self.tight_case(10.0).safety)           # next trip takes over at 15:45 with these 10 kWh
+
+    def test_tight_alarm_when_the_latest_start_is_short_of_energy(self):
+        v = self.tight_case(5.0)                                   # the latest start was computed for less than is missing
+        self.assertEqual((v.safety or {}).get("reason"), "tight")
+
     def test_the_check_gets_trip_false_in_eco(self):
         from custom_components.plugwhen import sicherheit
 

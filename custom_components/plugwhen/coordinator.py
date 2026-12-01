@@ -2085,6 +2085,16 @@ class Plugwhen:
         st = self.hass.states.get(caps.get("mode") or "")
         return mb.safety_view(None, st.state if st is not None and st.state not in _BAD else None, caps.get("mode_trip"))[1]
 
+    def _mix_net_ahead(self, v: Vehicle) -> tuple[datetime | None, float | None]:
+        """(latest start, energy) of the mixed mode for the safety check: when Plugwhen puts the wallbox into next trip, and the
+        energy that start was computed for (`_trip_target`). (None, None) outside the mixed mode or once next trip runs."""
+        mix = v.mix or {}
+        if v.mode != "direct" or mix.get("state") not in ("sun", "grid", "base"):
+            return None, None
+        flip = dt_util.parse_datetime(str(mix.get("flip_at") or ""))
+        want, _by = self._trip_target(v)
+        return (flip, float(want)) if flip is not None and want else (None, None)
+
     async def _safety_step(self, v: Vehicle, now: datetime) -> None:
         """Safety check before every departure: from three hours before, compare the promise with reality; if the car would not
         be charged, switch to "charge now" (when Plugwhen controls the wallbox) and tell the user why."""
@@ -2094,12 +2104,13 @@ class Plugwhen:
         if v.safety is not None or not self.can_charge_now(v):
             return   # without control of the wallbox (off, learn) the readiness warning tells the user, as set by the user
         stalled = (now - v.stall_since).total_seconds() / 60.0 if v.stall_since else 0.0
+        net_at, net_kwh = self._mix_net_ahead(v)
         alarm = sicherheit.check(
             now, v.promise, v.need.target_soc if v.need else None, v.soc, plugged=v.plugged, charging=v.charging,
             stalled_min=stalled, capacity_kwh=float(v.cfg.get(V_CAPACITY) or 60.0),
             efficiency=self.efficiency_of(v), max_kw=float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
             can_speed_up=self._speed_up_possible(v),
-            trip=self._wallbox_decides_now(v))
+            trip=self._wallbox_decides_now(v), net_at=net_at, net_kwh=net_kwh)
         if alarm is None:
             return
         departure = v.promise.departure

@@ -164,6 +164,34 @@ class NextTripTests(unittest.TestCase):
         self.assertEqual(chk(self.AT, self.P, planned, 28.0, charging=True, can_speed_up=False, trip=True).reason, "target_fell")
 
 
+class MixedModeTightTests(unittest.TestCase):
+    """Review 01.12.2026 (Opus 1): in the mixed mode the wallbox is in Eco or Default until its latest start (`net_at`), then
+    next trip takes over with the energy it was given (`net_kwh`). "tight" before that start was a false alarm in the afternoon."""
+
+    DEP = MON_7 + timedelta(hours=10)                       # 17:00
+    P = s.Promise(DEP, 80.0)
+
+    def test_no_tight_before_the_latest_start_that_covers_it(self):
+        now = self.DEP - timedelta(hours=1, minutes=30)     # 10 kWh missing, 9.9 kWh would be "tight"
+        net_at = self.DEP - timedelta(minutes=75)           # 15:45
+        args = dict(charging=False, can_speed_up=True, trip=False)
+        self.assertEqual(chk(now, self.P, 80.0, soc_missing(10.0, 80.0), **args).reason, "tight")   # as before without it
+        self.assertIsNone(chk(now, self.P, 80.0, soc_missing(10.0, 80.0), net_at=net_at, net_kwh=10.0, **args))
+
+    def test_tight_when_the_latest_start_has_passed_or_is_short(self):
+        now = self.DEP - timedelta(hours=1, minutes=30)
+        args = dict(charging=False, can_speed_up=True, trip=False)
+        self.assertEqual(chk(now, self.P, 80.0, soc_missing(10.0, 80.0), net_at=now, net_kwh=10.0, **args).reason, "tight")
+        self.assertEqual(chk(now, self.P, 80.0, soc_missing(10.0, 80.0), net_at=self.DEP - timedelta(minutes=75), net_kwh=5.0,
+                             **args).reason, "tight")
+
+    def test_a_stall_and_a_fallen_target_still_count(self):
+        now = self.DEP - timedelta(hours=1, minutes=30)
+        net = dict(net_at=self.DEP - timedelta(minutes=75), net_kwh=10.0)
+        self.assertEqual(chk(now, self.P, 80.0, soc_missing(10.0, 80.0), stalled=15, **net).reason, "stalled")
+        self.assertEqual(chk(now, self.P, 70.0, soc_missing(10.0, 80.0), **net).reason, "target_fell")
+
+
 class DoneTests(unittest.TestCase):
     def test_ends(self):
         p = s.Promise(MON_7, 100.0)

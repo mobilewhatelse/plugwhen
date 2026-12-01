@@ -73,8 +73,13 @@ def missing_kwh(target: float, soc: float | None, capacity_kwh: float, efficienc
 
 def check(now: datetime, promise: Promise | None, planned_target: float | None, soc: float | None, *, plugged: bool | None,
           charging: bool, stalled_min: float, capacity_kwh: float, efficiency: float, max_kw: float | None,
-          can_speed_up: bool = True, trip: bool = False) -> Alarm | None:
+          can_speed_up: bool = True, trip: bool = False, net_at: datetime | None = None,
+          net_kwh: float | None = None) -> Alarm | None:
     """None, or why the car must charge now. `stalled_min` = minutes a planned window has been running without charging.
+
+    `net_at`, `net_kwh` (the mixed mode, 0.11.0): Plugwhen puts the wallbox into next trip at `net_at` (its latest start),
+    computed for `net_kwh` at the wallbox's full power. Before that time "tight" waits as long as the missing energy is covered
+    by it (review 01.12.2026: a false alarm in the afternoon took the sun away); a stall and a fallen target still count.
 
     `can_speed_up` = switching to "charge now" would change something (False: the wallbox charges from the grid already, in its
     grid or next-trip mode). `trip` = the wallbox was given the departure and the energy and decides itself when to charge:
@@ -104,6 +109,8 @@ def check(now: datetime, promise: Promise | None, planned_target: float | None, 
         return None
     if not charging and not trip and stalled_min >= STALL_MIN:
         return alarm("stalled")
+    if net_at is not None and now.timestamp() < net_at.timestamp() and net_kwh is not None and need <= float(net_kwh) + MIN_KWH:
+        return None   # next trip comes in time for this energy (mixed mode)
     tight = TIGHT_TRIP if trip and not charging else TIGHT
     if max_kw and need >= tight * hours * max_kw:
         return alarm("tight")
