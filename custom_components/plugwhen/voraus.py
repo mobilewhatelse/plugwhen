@@ -13,8 +13,8 @@ Two targets:
 
 Charging **starts** only when the battery is below must, and then **fills** to comfort. Without that a car that is always plugged
 in would again top up a few kWh every night. With only **one trip** in the next `days` days (0.11.0) a charge that starts anyway
-fills up to the limit for several days, less the usable sun until that departure: the days after it are not known yet, and the
-car is charged from the grid in any case. No trip at all: no fill.
+fills up to the limit for several days (the plan to that departure uses the sun until then itself, so it is not taken off the
+target as well): the days after it are not known yet, and the car is charged from the grid in any case. No trip at all: no fill.
 
 **With a solar plant the sun comes first:** what the forecast says the sun can deliver while the car stands at home between the
 coming trips - and is usually plugged in then, as learned from the plug-in times - is left to the sun; only the rest of the
@@ -175,11 +175,12 @@ def look_ahead(now: datetime, trips: list[Trip], first: datetime | None, soc: fl
     limit = max(cap_soc, must_soc)
     per_kwh = max(0.1, efficiency) / capacity_kwh * 100.0
     if len(ahead) == 1:
-        # one trip only (0.11.0): a charge from the grid that starts anyway goes up to the limit for several days, less the sun
-        # the car can use until that departure (at home now, usually plugged in then; none without a learned habit)
+        # one trip only (0.11.0): a charge from the grid that starts anyway goes up to the limit for several days. The sun until
+        # that departure is not taken off: the plan to this very departure fills with it itself (review 01.12.2026, fund 6 - taken
+        # off here as well, it counted twice and the car ended about the sun short of the limit)
         comfort = limit
-        sun = sun_between_kwh(now, ahead[0].departure, sun_kw, max_kw, plug_share) * SUN_TRUST
-        with_sun = max(must_soc, limit - sun * per_kwh)
+        sun = 0.0
+        with_sun = limit
     else:
         points = [km * consumption / capacity_kwh * 100.0 for km in comfort_points(ahead)]
         comfort = max(must_soc, min(limit, max(points)))

@@ -4,7 +4,8 @@ B - the sun counts only when the car can use it: at home AND usually plugged in 
     (fewer than plugs.SHARE_MIN_DAYS = 14 days recorded) no sun is counted at all (`sun_basis` "none") - careful until enough is
     learned.
 C - filling from the grid with only one trip ahead: with "several days" above 1 and the battery below must (a charge from the grid
-    starts anyway) the fill goes up to the limit for several days (`cap_soc`), minus the usable sun until the departure. Must stays
+    starts anyway) the fill goes up to the limit for several days (`cap_soc`); the sun until the departure is the plan's (review
+    01.12.2026, fund 6: not taken off the target as well). Must stays
     a must; no trip, no fill; the fill ends as in `decide` (DONE_MARGIN, unplugged), HOLD_BAND keeps a running target.
 """
 
@@ -118,14 +119,14 @@ class OneTripFillTests(unittest.TestCase):
         a = ahead(self.trip, 30.0, self.must, first=None)
         self.assertEqual((a.target_soc, a.filling), (round(self.must, 1), False))
 
-    def test_the_usable_sun_until_the_departure_is_taken_off(self):
+    def test_the_sun_until_the_departure_is_not_taken_off_twice(self):
+        # review 01.12.2026, fund 6: the plan to this very departure fills with that sun itself (available_kw). Taking it off the
+        # target as well counted it twice: 80 % - 14 kWh x 1.5 %/kWh = 59 %, the plan covered that with sun, the car ended at ~60 %
         now = MON_7                                             # Monday morning, the trip is on Tuesday 07:00
         s = sun(now, 4.0, range(10, 15))                        # Monday 10 to 15 h at 4 kW: 20 kWh
         a = ahead(self.trip, 30.0, self.must, now=now, sun_kw=s, share=ALWAYS)
-        expected = 80.0 - 20.0 * vo.SUN_TRUST * per_kwh()
-        self.assertAlmostEqual(a.target_soc, round(expected, 1), delta=0.11)
-        self.assertTrue(a.filling)
-        self.assertAlmostEqual(a.sun_kwh, 20.0 * vo.SUN_TRUST, delta=0.1)
+        self.assertEqual((a.target_soc, a.filling), (80.0, True))
+        self.assertEqual(a.sun_kwh, 0.0)                        # the sun is the plan's business, as before the first of two trips
         self.assertEqual(a.sun_basis, "plug_times")
 
     def test_without_a_habit_the_sun_is_not_taken_off(self):
@@ -133,10 +134,10 @@ class OneTripFillTests(unittest.TestCase):
         a = ahead(self.trip, 30.0, self.must, now=now, sun_kw=sun(now, 4.0, range(10, 15)))
         self.assertEqual((a.target_soc, a.sun_kwh, a.sun_basis), (80.0, 0.0, "none"))
 
-    def test_much_sun_never_below_must(self):
+    def test_much_sun_the_limit_as_without(self):
         now = MON_7
         a = ahead(self.trip, 30.0, self.must, now=now, sun_kw=sun(now, 11.0, range(8, 17)), share=ALWAYS)
-        self.assertEqual(a.target_soc, round(self.must, 1))
+        self.assertEqual(a.target_soc, 80.0)
         self.assertGreaterEqual(a.target_soc, round(self.must, 1))
 
     def test_a_limit_below_must_must_wins(self):
