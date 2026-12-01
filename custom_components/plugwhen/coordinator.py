@@ -3129,7 +3129,9 @@ class Plugwhen:
         early = not self._peak_matters()   # where peaks cost nothing: charge as soon as plugged in (a slow car has the whole night)
         # a wallbox without a sun mode (start/stop, mode direct): the plan promises only what it can carry out - grid only, as
         # without a forecast (KONZEPT_ALLE_WALLBOXEN L2); the display keeps the forecast and says so
-        plan_avail = avail if self._sun_exec(v) else None
+        # L1: the sun only in hours in which the car is usually plugged in (the running plug-in time in full; without a learned
+        # habit only today) - more grid is planned, the sun still comes in through the sun mode (voraus.usable_avail)
+        plan_avail = self._usable_avail(v, now, avail) if self._sun_exec(v) else None
 
         def plan_for(kwh: float, grid_from: datetime | None = None) -> dict[str, Any]:
             return make_plan(
@@ -3199,6 +3201,14 @@ class Plugwhen:
         if not self._peak_matters() or set(self.wallboxes(v)) & self.shared_wallboxes():
             return max(SHARED_COMPACT * max_kw, pref)
         return pref
+
+    def _usable_avail(self, v: Vehicle, now: datetime, avail: dict[datetime, float] | None) -> dict[datetime, float] | None:
+        """L1: the forecast for the plan. A failure in the habit never stops the plan: then the forecast counts as without a habit."""
+        try:
+            share = self._plug_share(v, now)
+        except Exception:  # noqa: BLE001 - the habit only refines the plan
+            share = None
+        return voraus.usable_avail(now, avail, share, v.plugged)
 
     @staticmethod
     def _plug_share(v: Vehicle, now: datetime) -> dict[tuple[int, int], float] | None:

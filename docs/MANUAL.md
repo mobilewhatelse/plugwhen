@@ -54,6 +54,12 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    at that weekday and hour. Until about two weeks of plug-in times are recorded (14 days) no sun is counted at all: the plan is
    made as if there were none (attribute `sun_basis` of the look-ahead: `none`; with a learned habit `plug_times`). Sun that comes
    anyway is still used by the wallbox's sun mode.
+   **The plan to the next departure follows the same habit (0.11.0):** the charge plan (windows, latest start, grid share) counts the
+   forecast sun only in hours in which the car is usually plugged in. The running plug-in time stays in full (the car stands there
+   now), also when its plug state is not known; if the car is not plugged in, the sun counts from now on only as often as the car is
+   usually plugged in at that weekday and hour. Without a learned habit only the sun of today counts. The plan thus takes more from
+   the grid on a day the car is away by day; sun that comes anyway is still used by the wallbox's sun mode. A failure in the habit
+   never stops the plan (then as without a habit). A wallbox with start/stop only plans grid only, as before.
    **One trip ahead (0.11.0):** with *Charge for this many days at once* above 1 and only one trip in those days, a charge that
    starts anyway (the battery below what that trip needs) now fills up to the *limit for several days*, less the sun the car can
    use until that departure (as above). The next trip stays a must; without any trip nothing is filled; the fill ends near the

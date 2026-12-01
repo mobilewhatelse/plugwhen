@@ -59,6 +59,13 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    diesem Wochentag und dieser Stunde üblicherweise angesteckt ist. Bis etwa zwei Wochen Steckzeiten mitgeschrieben sind (14 Tage),
    zählt gar keine Sonne: Geplant wird, als gäbe es keine (Attribut `sun_basis` der Vorschau: `none`; mit gelernter Gewohnheit
    `plug_times`). Sonne, die trotzdem kommt, nutzt der Sonnenmodus der Wallbox weiterhin.
+   **Der Plan bis zur nächsten Abfahrt folgt derselben Gewohnheit (0.11.0):** Der Ladeplan (Fenster, spätester Start, Netzanteil) zählt
+   die Prognose-Sonne nur in Stunden, in denen das Auto üblicherweise angesteckt ist. Die laufende Steckzeit bleibt voll (das Auto steht
+   jetzt da), auch wenn der Steckzustand nicht bekannt ist; ist das Auto nicht angesteckt, zählt die Sonne ab jetzt nur so oft, wie das
+   Auto an diesem Wochentag und dieser Stunde üblicherweise angesteckt ist. Ohne gelernte Gewohnheit zählt nur die Sonne von heute. An
+   einem Tag, an dem das Auto tagsüber weg ist, nimmt der Plan so mehr aus dem Netz; Sonne, die trotzdem kommt, nutzt der Sonnenmodus der
+   Wallbox weiterhin. Ein Fehler bei der Gewohnheit stoppt den Plan nie (dann wie ohne Gewohnheit). Eine Wallbox nur mit Start/Stopp plant
+   wie bisher nur Netz.
    **Nur eine Fahrt vor dem Auto (0.11.0):** Steht *Für so viele Tage auf einmal laden* über 1 und liegt in diesen Tagen nur eine Fahrt,
    füllt eine Ladung, die ohnehin beginnt (Akku unter dem Bedarf dieser Fahrt), jetzt bis zur *Grenze für mehrere Tage* auf, abzüglich
    der Sonne, die das Auto bis zu dieser Abfahrt nutzen kann (wie oben). Die nächste Fahrt bleibt Pflicht; ohne Fahrt wird nichts

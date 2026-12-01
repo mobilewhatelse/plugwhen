@@ -158,6 +158,66 @@ class NoSunModeTests(unittest.TestCase):
         self.assertIn("Start/Stopp", attrs(v)["sun_plan_chart"])
 
 
+class UsableSunTests(unittest.TestCase):
+    """KONZEPT_ALLE_WALLBOXEN L1: the plan to the next departure counts the sun only in hours in which the car is usually plugged
+    in (the running plug-in time in full; without a learned habit only today). Friday 20:00 after the trip, the next departure is
+    Saturday 13:00 (field week), sun on Friday afternoon (little) and Saturday morning, the car usually away on Saturday morning."""
+
+    NOW = wk.START + timedelta(days=2, hours=3)
+    FRI, SAT = NOW.date(), (NOW + timedelta(days=1)).date()
+
+    def plan(self, share, plugged=True) -> dict:
+        fc = {t: 6.0 for t in sunny() if t.date() in (self.FRI, self.SAT) and t.hour < 13}
+        fc.update({t: 6.0 for t in sunny() if t.date() == self.FRI})
+        w = week(fc)
+        w.soc = 8.0
+        w.p.wallbox_control = lambda v: CAPS_MODE
+        w.p._plug_share = lambda v, now: share
+        w.plugged = plugged
+        w.p._compute_plan(w.v, self.NOW)
+        self.departure = w.v.departure
+        return w.v.charge_plan
+
+    @staticmethod
+    def sun_days(plan: dict) -> set:
+        return {t.date() for t, k in plan["quarter_kinds"].items() if k == "sun"}
+
+    def away_saturday(self) -> dict:
+        return {(wd, h): (0.0 if wd == 5 and 8 <= h < 14 else 1.0) for wd in range(7) for h in range(24)}
+
+    def test_no_sun_on_the_day_the_car_is_away(self):
+        plan = self.plan(self.away_saturday())
+        self.assertEqual((plan["status"], self.departure.date()), ("planned", self.SAT))
+        self.assertNotIn(self.SAT, self.sun_days(plan))
+
+    def test_the_sun_counts_where_the_car_is_usually_home(self):
+        plan = self.plan({(wd, h): 1.0 for wd in range(7) for h in range(24)})
+        self.assertIn(self.SAT, self.sun_days(plan))
+
+    def test_without_a_habit_only_today(self):
+        plan = self.plan(None)
+        self.assertNotIn(self.SAT, self.sun_days(plan))
+
+    def test_plugged_in_unknown_counts_as_plugged_in(self):
+        plan = self.plan(self.away_saturday(), plugged=None)
+        self.assertNotIn(self.SAT, self.sun_days(plan))
+
+    def test_the_car_is_away_the_sun_is_weighted_from_now(self):
+        share = self.away_saturday()
+        share.update({(4, h): 0.0 for h in range(24)})          # Friday: usually away all day, and the car is not plugged in now
+        plan = self.plan(share, plugged=False)
+        self.assertEqual(self.sun_days(plan), set())
+        self.assertEqual(plan["status"], "planned")
+
+    def test_a_failing_habit_counts_as_no_habit(self):
+        w = week(sunny())
+        w.soc = 8.0
+        w.p.wallbox_control = lambda v: CAPS_MODE
+        w.p._plug_share = lambda v, now: 1 / 0
+        w.p._compute_plan(w.v, self.NOW)
+        self.assertIn(w.v.charge_plan["status"], ("planned", "not_needed"))
+
+
 class WeekWithSunTests(wk.Checks, unittest.TestCase):
     def test_a_week_with_a_forecast_and_no_habit(self):
         # B: no plug-in times learned in this setup, so the forecast sun is not counted on; C: a single trip fills to the

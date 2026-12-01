@@ -103,6 +103,32 @@ def sun_between_kwh(home_from: datetime, until: datetime, sun_kw: dict[datetime,
     return total
 
 
+def usable_avail(now: datetime, sun_kw: dict[datetime, float] | None, plug_share: dict[tuple[int, int], float] | None,
+                 plugged: bool | None) -> dict[datetime, float] | None:
+    """L1 (KONZEPT_ALLE_WALLBOXEN): the forecast for the plan to the next departure, only where the car can use it. The running
+    plug-in time stays in full - plugged in (or not known), the rest of today; later quarter hours are weighted with how often the
+    car is plugged in at that weekday and hour (`plug_share`). Not plugged in: weighted from now on. Without a learned habit (None)
+    the forecast counts only until the end of today. The plan (plan.py) stays as it is; this only changes what it gets."""
+    if sun_kw is None:
+        return None
+    midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), tzinfo=now.tzinfo)
+    q0 = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+    out: dict[datetime, float] = {}
+    for t, kw in sun_kw.items():
+        if t < q0:
+            continue
+        today = t < midnight
+        if plug_share is None:
+            if today:
+                out[t] = kw
+            continue
+        if today and plugged is not False:
+            out[t] = kw
+        else:
+            out[t] = round(kw * plug_share.get((t.weekday(), t.hour), 0.0), 3)
+    return out
+
+
 def sun_windows_kwh(now: datetime, ahead: list[Trip], sun_kw: dict[datetime, float] | None, max_kw: float,
                     plug_share: dict[tuple[int, int], float] | None = None) -> list[float]:
     """Wallbox energy the forecast sun can be planned to deliver in each home window between these trips (window k lies between
