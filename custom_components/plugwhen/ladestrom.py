@@ -1,0 +1,156 @@
+"""Charging current to the planned power in the mode direct (pure Python, no Home Assistant imports; docs:
+KONZEPT_SONNENAUSBAU_E_H, H).
+
+A wallbox with a current setting (a number or a list in ampere) charges from the grid at full power and the quarter-hour peak guard
+has to pull it back. With the switch "charging current to plan" (default off) Plugwhen sets the current to the power it planned
+for the quarter hour while it lets the wallbox charge from the grid itself, and gives the old value back at the end.
+
+Rules (H 3):
+
+* amps = floor(P * 1000 / (230 V * phases)), at least the minimum (6 A), at most the maximum; up to 0.5 kW below the full power
+  counts as full (nothing to write). Rounded down, never up: the peak comes first, the next run plans the rest again.
+* at the window's beginning at once, then at most every `MIN_GAP`;
+* the guard has the last word: never raise what someone else lowered, never start below the maximum (the guard would take a value
+  of Plugwhen's as its original), and after a change from outside hands off until the window ends;
+* given back at the end, only while the value is still Plugwhen's.
+
+The memory lives with the other values of the mode 'direct' (persistent) under the key "amps" (no "." in it, so the generic
+give-back of mode entities does not touch it): {"entity", "set", "orig", "at", "seen", "foreign", "until"}.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timedelta
+from typing import Any
+
+VOLT = 230.0
+NORM_MIN_A = 6                      # IEC 61851: the smallest current a car charges with
+FULL_MARGIN_A = 1                   # this close to the maximum counts as the maximum (about 0.5 kW on three phases)
+MIN_GAP = timedelta(minutes=5)      # one run between two writes
+GRACE = timedelta(seconds=120)      # a written value may take this long to show up (as OWN_GRACE_S of the coordinator)
+KEY = "amps"
+
+_AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A?\s*$", re.IGNORECASE)
+
+
+def _int(x: float) -> int | float:
+    return int(x) if float(x).is_integer() else x
+
+
+def amps_of(state: Any) -> int | float | None:
+    """The ampere of a state: "10", "10.0", "8 A", "13A" (a list entry); None for anything else."""
+    if isinstance(state, (int, float)):
+        return _int(float(state))
+    m = _AMPS.match(str(state or ""))
+    return _int(float(m.group(1).replace(",", "."))) if m else None
+
+
+def same(a: Any, b: Any) -> bool:
+    x, y = amps_of(a), amps_of(b)
+    return x is not None and y is not None and abs(float(x) - float(y)) < 1e-6
+
+
+def option_for(amps: Any, options: list[Any] | None) -> str | None:
+    """The entry of a list for `amps`, as it is written ("10A", "16 A"); None if there is none (an error, nothing written)."""
+    return next((str(o) for o in options or [] if same(o, amps)), None)
+
+
+def phases_guess(max_kw: float | None, current_max: float | None) -> int:
+    """The phases from the car's charging power and the wallbox's maximum: 11 kW and 16 A three, 3.7 kW and 16 A one."""
+    if not max_kw or not current_max:
+        return 3
+    return max(1, min(3, round(float(max_kw) * 1000.0 / (VOLT * float(current_max)))))
+
+
+def amps_for(p_kw: float | None, n: int, current_min: float | None, current_max: float, steps: list[float] | None = None) -> int | float:
+    """The current for the planned power `p_kw` on `n` phases (H 3 step 4). A list (`steps`): its largest entry not above it,
+    else its smallest. Nothing planned (None): the maximum, nothing is lowered."""
+    top = float(current_max)
+    if p_kw is None:
+        return _int(top)
+    low = float(current_min) if current_min is not None else float(NORM_MIN_A)
+    a = math.floor(float(p_kw) * 1000.0 / (VOLT * max(1, int(n))) + 1e-9)
+    a = top if a >= top - FULL_MARGIN_A else max(low, min(top, float(a)))
+    if steps:
+        entries = sorted(float(s) for s in steps)
+        a = max((s for s in entries if s <= a + 1e-9), default=entries[0])
+    return _int(a)
+
+
+def hold_rule(a: Any, current: Any, written: Any, orig: Any = None) -> Any:
+    """What to write for the wanted current `a` (H 3 step 6 a), None = nothing. Below what Plugwhen wrote: someone lowered it,
+    nothing. The same as written: `a` (its own value may go up again, never above the original). Above: only lower. Nothing
+    written yet: only lower."""
+    cur = amps_of(current)
+    if cur is None or a is None:
+        return None
+    if written is None or cur > float(amps_of(written)) + 1e-6:
+        return _int(float(a)) if float(a) < cur - 1e-6 else None
+    if cur < float(amps_of(written)) - 1e-6:
+        return None
+    top = float(amps_of(orig)) if amps_of(orig) is not None else float(a)
+    target = min(float(a), top)
+    return None if abs(target - cur) < 1e-6 else _int(target)
+
+
+def _parse(x: Any) -> datetime | None:
+    if isinstance(x, datetime):
+        return x
+    try:
+        return datetime.fromisoformat(str(x)) if x else None
+    except ValueError:
+        return None
+
+
+def decide(rec: dict[str, Any], *, active: bool, a: Any, current: Any, current_max: Any, now: datetime,
+           window_until: datetime | None) -> tuple[str | None, Any]:
+    """The next step for the current setting: ("set", amps) | ("restore", orig) | ("drop", None) | (None, why).
+
+    `rec` = the memory (changed in place: seen, foreign, until). `active`: Plugwhen lets the wallbox charge from the grid itself
+    now (and may write). `current` None: the wallbox is not reachable - nothing is written and nothing forgotten."""
+    cur = amps_of(current)
+    if cur is None:
+        return None, "unreachable"
+    written = rec.get("set")
+    if not active:
+        if written is None:
+            return None, "nothing"   # nothing of Plugwhen's: never guessed
+        orig = rec.get("orig")
+        if same(cur, written) and orig is not None and not same(orig, cur):
+            return "restore", _int(float(amps_of(orig)))
+        return "drop", None          # changed from outside (it stays as it is), or the original already
+    if window_until is not None:
+        held = _parse(rec.get("until"))
+        if held is None or window_until > held:
+            rec["until"] = window_until.isoformat()   # the window may grow, never shrink while it runs
+    if rec.get("foreign"):
+        return None, "foreign"
+    if written is not None:
+        at = _parse(rec.get("at"))
+        if not same(cur, written):
+            if rec.get("seen") or at is None or now - at >= GRACE:
+                rec["foreign"] = True   # the guard or the user: hands off until the window ends
+                return None, "foreign"
+            return None, "waiting"      # the command is not visible yet
+        rec["seen"] = True
+        value = hold_rule(a, cur, written, rec.get("orig"))
+        if value is None:
+            return None, "same"
+        if at is not None and now - at < MIN_GAP:
+            return None, "too_soon"
+        return "set", value
+    if current_max is None or cur < float(current_max) - 1e-6:
+        return None, "below_max"         # lower already (probably the guard): its original must stay its own
+    value = hold_rule(a, cur, None)
+    return ("set", value) if value is not None else (None, "same")
+
+
+def view(rec: dict[str, Any] | None, why: str | None, entity: str | None = None) -> dict[str, Any] | None:
+    """The attribute `current` of the plan sensor (only shown); None while nothing is to do."""
+    if rec is None and why is None:
+        return None
+    rec = rec or {}
+    return {"entity": rec.get("entity") or entity, "written_a": rec.get("set"), "orig_a": rec.get("orig"),
+            "window_until": rec.get("until"), "why": why}

@@ -1,0 +1,174 @@
+"""Charging current to the planned power (Sonnenausbau H, docs: KONZEPT_SONNENAUSBAU_E_H, H 3 and H 6): the pure rules."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
+
+from ladestrom import (GRACE, MIN_GAP, amps_for, amps_of, decide, hold_rule, option_for, phases_guess,  # noqa: E402
+                       view)
+
+TZ = timezone(timedelta(hours=1))
+T0 = datetime(2026, 12, 3, 2, 15, tzinfo=TZ)
+END = T0 + timedelta(minutes=45)
+
+
+class AmpsForTests(unittest.TestCase):
+    """H 3 step 4: round down, never up; at least the minimum; close to the full power: the maximum (nothing to write)."""
+
+    def test_three_phases(self):
+        self.assertEqual(amps_for(4.0, 3, 6, 16), 6)      # 5.8 A -> the minimum
+        self.assertEqual(amps_for(7.4, 3, 6, 16), 10)     # 10.7 A -> 10 A (6.9 kW)
+        self.assertEqual(amps_for(11.0, 3, 6, 16), 16)    # the full power
+        self.assertEqual(amps_for(10.6, 3, 6, 16), 16)    # 15.4 A: up to 0.5 kW below the full power counts as full
+
+    def test_one_phase(self):
+        self.assertEqual(amps_for(3.7, 1, 6, 16), 16)
+        self.assertEqual(amps_for(2.3, 1, 6, 16), 10)
+
+    def test_below_the_minimum(self):
+        self.assertEqual(amps_for(1.0, 3, 6, 16), 6)
+        self.assertEqual(amps_for(0.0, 3, 6, 16), 6)
+        self.assertEqual(amps_for(None, 3, 6, 16), 16)    # nothing planned for the quarter hour: nothing lowered
+
+    def test_a_list(self):
+        steps = [6, 8, 10, 13, 16]
+        self.assertEqual(amps_for(7.4, 3, 6, 16, steps), 10)    # 10.7 -> 10
+        self.assertEqual(amps_for(8.5, 3, 6, 16, steps), 10)    # 12.3 -> 10 (the next smaller entry)
+        self.assertEqual(amps_for(9.0, 3, 6, 16, steps), 13)    # 13.0 -> 13
+        self.assertEqual(amps_for(4.0, 3, 6, 16, [8, 10, 16]), 8)   # nothing below: the smallest entry
+        self.assertEqual(amps_for(11.0, 3, 6, 16, steps), 16)
+
+    def test_no_minimum_known(self):
+        self.assertEqual(amps_for(1.0, 3, None, 16), 6)   # the norm's 6 A
+
+
+class PhasesTests(unittest.TestCase):
+    def test_guess(self):
+        self.assertEqual(phases_guess(11.0, 16), 3)
+        self.assertEqual(phases_guess(3.7, 16), 1)
+        self.assertEqual(phases_guess(7.4, 16), 2)
+        self.assertEqual(phases_guess(22.0, 16), 3)       # never more than three
+        self.assertEqual(phases_guess(0.5, 16), 1)
+        self.assertEqual(phases_guess(11.0, None), 3)     # without a maximum: three phases
+
+
+class ParseTests(unittest.TestCase):
+    def test_amps_of(self):
+        for state, want in (("10", 10), ("10.0", 10), ("8 A", 8), ("13A", 13), ("6,5 A", 6.5), (16, 16)):
+            self.assertEqual(amps_of(state), want, state)
+        for state in ("unavailable", "", None, "Auto"):
+            self.assertIsNone(amps_of(state), state)
+
+    def test_option_for(self):
+        opts = ["6 A", "8 A", "10A", "16 A"]
+        self.assertEqual(option_for(10, opts), "10A")
+        self.assertEqual(option_for(16.0, opts), "16 A")
+        self.assertIsNone(option_for(12, opts))           # no entry with 12 A: an error, nothing written (H 4 case 1)
+
+
+class HoldRuleTests(unittest.TestCase):
+    """H 3 step 6 (a): Plugwhen never raises what someone else lowered."""
+
+    def test_below_what_was_written(self):
+        self.assertIsNone(hold_rule(10, 8, 12, 16))
+
+    def test_the_same_as_written(self):
+        self.assertEqual(hold_rule(8, 10, 10, 16), 8)
+        self.assertEqual(hold_rule(13, 10, 10, 16), 13)  # its own value may go up again, never above the original
+        self.assertEqual(hold_rule(20, 10, 10, 16), 16)
+        self.assertIsNone(hold_rule(10, 10, 10, 16))
+
+    def test_above_what_was_written(self):
+        self.assertEqual(hold_rule(10, 16, 12, 16), 10)   # only lower
+        self.assertIsNone(hold_rule(16, 13, 12, 16))
+
+    def test_nothing_written_yet(self):
+        self.assertEqual(hold_rule(10, 16, None), 10)
+        self.assertIsNone(hold_rule(16, 16, None))
+        self.assertIsNone(hold_rule(13, 12, None))   # never raised
+
+
+class DecideTests(unittest.TestCase):
+    """H 3 steps 5 to 7: when to write, the guard's last word, giving back."""
+
+    def step(self, rec, **kw):
+        args = {"active": True, "a": 10, "current": 16, "current_max": 16, "now": T0, "window_until": END}
+        args.update(kw)
+        return decide(rec, **args)
+
+    def test_the_first_write_at_the_window_start(self):
+        self.assertEqual(self.step({}), ("set", 10))
+
+    def test_nothing_below_the_maximum_at_the_start(self):
+        # (c): the value is lower already (probably the guard): it would take a value of Plugwhen's as its original
+        self.assertEqual(self.step({}, current=12), (None, "below_max"))
+        self.assertEqual(self.step({}, a=16), (None, "same"))
+
+    def test_five_minutes_between_writes(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
+        self.assertEqual(self.step(rec, a=8, current=10, now=T0 + timedelta(minutes=3)), (None, "too_soon"))
+        self.assertEqual(self.step(rec, a=8, current=10, now=T0 + MIN_GAP), ("set", 8))
+        self.assertEqual(self.step(rec, a=10, current=10, now=T0 + MIN_GAP), (None, "same"))
+
+    def test_its_own_value_may_go_up_to_the_original(self):
+        rec = {"set": 6, "orig": 16, "at": T0.isoformat(), "seen": True}
+        self.assertEqual(self.step(rec, a=10, current=6, now=T0 + MIN_GAP), ("set", 10))
+
+    def test_a_change_from_outside_keeps_hands_off_until_the_window_ends(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
+        self.assertEqual(self.step(rec, a=6, current=8, now=T0 + timedelta(minutes=10)), (None, "foreign"))
+        self.assertTrue(rec["foreign"])
+        # the guard gives back to Plugwhen's value: still hands off, nothing raised or lowered in this window
+        self.assertEqual(self.step(rec, a=6, current=10, now=T0 + timedelta(minutes=20)), (None, "foreign"))
+        self.assertEqual(self.step(rec, a=6, current=16, now=T0 + timedelta(minutes=25)), (None, "foreign"))
+
+    def test_a_command_not_visible_yet(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": False}
+        self.assertEqual(self.step(rec, current=16, now=T0 + timedelta(minutes=1)), (None, "waiting"))
+        self.assertFalse(rec.get("foreign"))
+        self.assertEqual(self.step(rec, current=10, now=T0 + timedelta(minutes=1, seconds=30)), (None, "same"))
+        self.assertTrue(rec["seen"])
+
+    def test_a_command_that_never_showed_up_counts_as_from_outside(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": False}
+        self.assertEqual(self.step(rec, current=16, now=T0 + GRACE), (None, "foreign"))
+
+    def test_given_back_only_while_it_is_its_own_value(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
+        self.assertEqual(self.step(dict(rec), active=False, current=10), ("restore", 16))
+        self.assertEqual(self.step(dict(rec), active=False, current=8), ("drop", None))      # the guard lowered: it stays
+        self.assertEqual(self.step(dict(rec, foreign=True), active=False, current=10), ("restore", 16))
+        self.assertEqual(self.step({}, active=False, current=10), (None, "nothing"))           # nothing of Plugwhen's: never guessed
+
+    def test_a_wallbox_that_is_not_reachable(self):
+        rec = {"set": 10, "orig": 16, "at": T0.isoformat(), "seen": True}
+        self.assertEqual(self.step(rec, active=False, current=None), (None, "unreachable"))
+        self.assertEqual(self.step(rec, current=None), (None, "unreachable"))
+        self.assertEqual(rec["set"], 10)
+
+    def test_the_window_end_is_kept_and_may_grow(self):
+        rec = {}
+        self.step(rec)
+        self.assertEqual(rec["until"], END.isoformat())
+        self.step(rec, window_until=END - timedelta(minutes=15))
+        self.assertEqual(rec["until"], END.isoformat())
+        self.step(rec, window_until=END + timedelta(minutes=15))
+        self.assertEqual(rec["until"], (END + timedelta(minutes=15)).isoformat())
+
+
+class ViewTests(unittest.TestCase):
+    def test_view(self):
+        rec = {"entity": "number.wb_strom", "set": 10, "orig": 16, "until": END.isoformat()}
+        self.assertEqual(view(rec, "set"), {"entity": "number.wb_strom", "written_a": 10, "orig_a": 16,
+                                            "window_until": END.isoformat(), "why": "set"})
+        self.assertIsNone(view(None, None))
+        self.assertEqual(view({}, "below_max", "number.wb_strom")["written_a"], None)
+
+
+if __name__ == "__main__":
+    unittest.main()

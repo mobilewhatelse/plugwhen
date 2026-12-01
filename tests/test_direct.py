@@ -96,6 +96,19 @@ class DetectCurrentTest(unittest.TestCase):
     def test_nothing_found(self):
         self.assertNotIn("current", detect(WATTPILOT[:4]))
 
+    def test_a_list_keeps_its_entries(self):
+        # H: the entries are written as they are ("10A", "16 A"), so they stay with the detection
+        sel = {"entity_id": "select.solix_ladestrom", "domain": "select", "options": ["8 A", "6 A", "10A", "16 A"]}
+        self.assertEqual(detect([sel])["current_options"], ["8 A", "6 A", "10A", "16 A"])
+        self.assertNotIn("current_options", detect([self.USER]))
+
+    def test_several_candidates_without_the_guard_are_ambiguous(self):
+        # H writes only to an entity that is sure: one candidate, or the one the guard regulates
+        other = {"entity_id": "number.box_ampere_limit", "domain": "number", "unit": "A", "min": 0, "max": 32}
+        self.assertTrue(detect([other, self.USER])["current_ambiguous"])
+        self.assertFalse(detect([other, self.USER], guard_current={self.USER["entity_id"]})["current_ambiguous"])
+        self.assertFalse(detect([self.USER])["current_ambiguous"])
+
 
 class TripTest(unittest.TestCase):
     def test_departure_within_24_hours(self):
