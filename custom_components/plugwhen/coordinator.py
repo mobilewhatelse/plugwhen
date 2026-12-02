@@ -105,6 +105,7 @@ class Vehicle:
     cfg: dict[str, Any]
     reserve_km: float = DEFAULT_RESERVE_KM
     learn_km: bool = True
+    long_days: bool = True                   # plan with the longest usual day (high km) or with the usual one (switch, 0.11.0)
     notice_enabled: bool = True
     model: MobilityModel = field(default_factory=MobilityModel)
     plan: WeekdayPlan | None = None
@@ -2468,7 +2469,7 @@ class Plugwhen:
         def target(weekday: int, dep: datetime | None = None) -> float:
             cal = self._trip_at(v, dep) is not None
             t = compute_need(self._plan_for(v, dep, weekday), v.reserve_km, None, capacity, v.consumption,
-                             learn_km=v.learn_km or cal, min_soc=self._min_soc(v), mode=self._need_mode(v)).target_soc
+                             learn_km=v.learn_km or cal, long_days=v.long_days, min_soc=self._min_soc(v), mode=self._need_mode(v)).target_soc
             if dep is not None and dep == v.departure and v.need is not None and v.need.source in ("ahead", "evening_before"):
                 t = max(t, (v.ahead or {}).get("wanted_soc") or v.need.target_soc)   # a fill for several days: evcc charges to it too
             if dep is not None and v.weekly_full and self._weekly_applies(v, now, dep):   # once a week full also into evcc
@@ -3244,7 +3245,7 @@ class Plugwhen:
         v.need = compute_need(
             v.plan, v.reserve_km, v.soc, float(v.cfg.get(V_CAPACITY) or 60.0), v.consumption,
             learn_km=v.learn_km or v.departure_source == "calendar", efficiency=self.efficiency_of(v), min_soc=self._min_soc(v),
-            mode=self._need_mode(v))
+            mode=self._need_mode(v), long_days=v.long_days)
         v.need_must, v.ahead = v.need, None
         v.weekly_bonus = False
 
@@ -3592,9 +3593,9 @@ class Plugwhen:
         """The coming departures (learned, the early hour; an entity departure wins for its day) with the expected and the planned range."""
         def trip_for(departure: datetime, weekday: int) -> Trip:
             p = v.model.plan(weekday)
-            need = compute_need(p, v.reserve_km, None, capacity, v.consumption, learn_km=v.learn_km, mode=self._need_mode(v))
+            need = compute_need(p, v.reserve_km, None, capacity, v.consumption, learn_km=v.learn_km, long_days=v.long_days, mode=self._need_mode(v))
             km = need.km
-            high = p.km_high if v.learn_km and p.samples >= MIN_SAMPLES and p.km_high is not None else None
+            high = p.km_high if v.learn_km and v.long_days and p.samples >= MIN_SAMPLES and p.km_high is not None else None
             return Trip(departure, float(p.km_typical or 0.0), km, high)
 
         out: list[Trip] = []

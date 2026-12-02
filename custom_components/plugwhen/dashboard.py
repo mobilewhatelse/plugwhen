@@ -21,6 +21,7 @@ ENTITY_KEYS = {
     "notice_enabled": "switch", "switch_ready": "sensor", "sun_share": "sensor",
     "weekly_full": "switch", "weekly_target": "number", "days_ahead": "number", "daily_cap": "number",
     "boost": "button", "notify_done": "switch",   # 0.11.0: "Charge now" and the message "charge done"
+    "long_days": "switch",   # 0.11.0: plan with the longest usual day or the usual one
     "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
     "current_plan": "switch",   # 0.11.0: charging current to the planned power (ladestrom.py)
     "sun_charge": "select",   # L11 (J): only sun / sun plus minimum current
@@ -169,7 +170,7 @@ TEXT = {
         ct_learn="Lernmodus: nur eine Empfehlung, es wird nichts geschaltet.", ct_off="Plugwhen ist aus: nur eine Empfehlung.",
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
-        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", current_plan="Ladestrom zur Planung", sun_charge="Sonnenladen",
+        boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", long_days="Mit dem längsten Tag planen", current_plan="Ladestrom zur Planung", sun_charge="Sonnenladen",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -320,7 +321,7 @@ TEXT = {
         ct_learn="Learn mode: a recommendation only, nothing is switched.", ct_off="Plugwhen is off: a recommendation only.",
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
-        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", current_plan="Charging current to plan", sun_charge="Sun charging",
+        boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", long_days="Plan with the longest day", current_plan="Charging current to plan", sun_charge="Sun charging",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -697,6 +698,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             _setting(ids["learn_km"], t["learn"]),
             _setting(ids["notice_enabled"], t["notice"]),
             *([_setting(ids["notify_done"], t["notify_done"])] if ids.get("notify_done") else []),
+            *([_setting(ids["long_days"], t["long_days"])] if ids.get("long_days") else []),
             *([_setting(ids["mix_mode"], t["mix_mode"])] if ids.get("mix_mode") else []),
             *([_setting(ids["current_plan"], t["current_plan"])] if ids.get("current_plan") else []),
             *([_setting(ids["sun_charge"], t["sun_charge"])] if ids.get("sun_charge") else []),

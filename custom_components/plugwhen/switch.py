@@ -21,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddC
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
         add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v),
-             CurrentPlanSwitch(plug, v)]
+             CurrentPlanSwitch(plug, v), LongDaysSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
     add([ShareSwitch(plug), PauseCoupledSwitch(plug)])
 
@@ -50,6 +50,35 @@ class LearnKmSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         self.vehicle.learn_km = False
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+
+class LongDaysSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
+    """On (default): plan with the longest usual day of the weekday (its high value, as before). Off: plan with the usual day
+    (the typical kilometres); a long day is then reacted to the evening before or from the calendar, not in advance."""
+
+    _attr_icon = "mdi:map-marker-distance"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "long_days")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.long_days = last is None or last.state != "off"  # default on
+
+    @property
+    def is_on(self) -> bool:
+        return self.vehicle.long_days
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.vehicle.long_days = True
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.vehicle.long_days = False
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 

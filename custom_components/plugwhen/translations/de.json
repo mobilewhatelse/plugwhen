@@ -470,6 +470,9 @@
       "learn_km": {
         "name": "Kilometer je Wochentag lernen"
       },
+      "long_days": {
+        "name": "Mit dem längsten Tag planen"
+      },
       "notice_enabled": {
         "name": "Warnen, wenn das Auto nicht bereit sein wird"
       },

@@ -73,6 +73,16 @@ class NeedTest(unittest.TestCase):
         self.assertEqual((n.km, n.source), (100.0, "reserve"))
         self.assertEqual(compute_need(plan(high=136), 100, 50, learn_km=False, mode=MODE_PLUS, **CAR).km, 100.0)
 
+    def test_usual_days_plan_with_the_typical_value_not_the_long_day(self):
+        # switch "plan long days" off: the weekday's typical kilometres count instead of its high value
+        pl = plan(high=136)
+        typ = pl.km_typical
+        n = compute_need(pl, 50, 50, long_days=False, **CAR)
+        self.assertEqual((n.km, n.source), (max(typ, 50.0), "learned" if typ > 50 else "reserve"))
+        n = compute_need(pl, 50, 50, long_days=False, mode=MODE_PLUS, **CAR)
+        self.assertEqual(n.km, 50 + typ)
+        self.assertEqual(compute_need(pl, 50, 50, long_days=True, mode=MODE_PLUS, **CAR).km, 50 + 136)
+
     def test_winter_factor(self):
         n = compute_need(plan(high=60), 100, 50, winter_factor=1.25, **CAR)
         self.assertEqual(n.kwh, 25.0)

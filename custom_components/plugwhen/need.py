@@ -56,10 +56,12 @@ def compute_need(
     winter_factor: float = 1.0,
     mode: str = MODE_FLOOR,
     learn_km: bool = True,
+    long_days: bool = True,
 ) -> Need:
     """Need for the departure the `plan` describes. `soc` None = unknown (the whole target is charged).
     `learn_km` False ignores what was learned about the kilometres: the reserve alone counts (switch in the settings)."""
-    learned = plan.km_high if learn_km and plan.samples >= MIN_SAMPLES and plan.km_high is not None else None
+    # `long_days` False (0.11.0, switch "Plan long days"): the weekday's usual kilometres instead of its high value
+    learned = (plan.km_high if long_days else plan.km_typical) if learn_km and plan.samples >= MIN_SAMPLES and plan.km_high is not None else None
     if learned is None:
         km, source = reserve_km, "reserve"
     elif plan.home_charge_share is not None and plan.home_charge_share < AWAY_SHARE:

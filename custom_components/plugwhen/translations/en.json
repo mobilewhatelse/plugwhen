@@ -470,6 +470,9 @@
       "learn_km": {
         "name": "Learn kilometres per weekday"
       },
+      "long_days": {
+        "name": "Plan with the longest day"
+      },
       "notice_enabled": {
         "name": "Warn when the car will not be ready"
       },
