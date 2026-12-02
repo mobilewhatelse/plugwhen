@@ -98,6 +98,19 @@ def quantile_high(values: list[float], q: float = HIGH_QUANTILE) -> float:
     return s[max(0, math.ceil(q * len(s)) - 1)]
 
 
+def km_high_robust(values: list[float], q: float = HIGH_QUANTILE) -> float:
+    """The high value of the kilometres without one-off outliers: the largest value that was reached on at least three days
+    (and on at least the share the quantile leaves above it). With eight days the 80th percentile is the second largest
+    value, which one or two exceptional days set (Dec 2026: Friday typical 35 km, "high" 82 km). With many days it is the same
+    as `quantile_high`; with fewer than six values the largest, as before."""
+    s = sorted(values)
+    n = len(s)
+    if n < 6:
+        return quantile_high(values, q)
+    above = max(3, n - math.ceil(q * n) + 1)
+    return s[n - above]
+
+
 def quantile_low(values: list[float], q: float = 1.0 - HIGH_QUANTILE) -> float:
     """Nearest-rank low quantile; with fewer than four values the smallest one. A car that is ready at the median departure
     is late on about half of the early days, so the plan aims at the early departure."""
@@ -161,7 +174,7 @@ class MobilityModel:
             weekday=weekday,
             samples=len(kms),
             km_typical=round(median(kms), 1),
-            km_high=round(quantile_high(kms), 1),
+            km_high=round(km_high_robust(kms), 1),
             drive_share=round(sum(1 for k in kms if k >= MIN_DRIVE_KM) / len(kms), 2),
             departure_hour=round(median(hours), 1) if len(hours) >= MIN_DEPARTURE_DAYS else None,
             home_charge_share=round(sum(shares) / len(shares), 2) if len(shares) >= MIN_CHARGE_DAYS else None,

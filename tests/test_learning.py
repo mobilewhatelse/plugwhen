@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
 from learning import (  # noqa: E402
-    DEFAULT_CONSUMPTION, MAX_DAYS, DayRecord, MobilityModel, backtest, quantile_high,
+    DEFAULT_CONSUMPTION, MAX_DAYS, DayRecord, MobilityModel, backtest, km_high_robust, quantile_high,
 )
 
 MON = date(2027, 1, 4)  # a Monday
@@ -54,7 +54,7 @@ class PlanTest(unittest.TestCase):
         p = m.plan(0)
         self.assertEqual(p.samples, 8)
         self.assertEqual(p.km_typical, 39.0)       # median of the eight
-        self.assertEqual(p.km_high, 45.0)          # 7th of 8 sorted values: the 120 km outlier stays out
+        self.assertEqual(p.km_high, 42.0)          # 3rd largest of 8 (reached on three days): the 120 km outlier and the 45 km one stay out
         self.assertEqual(p.drive_share, 1.0)
 
     def test_unknown_weekday_has_no_numbers(self):
@@ -175,8 +175,8 @@ class BacktestTest(unittest.TestCase):
         self.assertLess(self.r["typical"], 0.62)
 
     def test_high_value_covers_clearly_more(self):
-        self.assertGreater(self.r["high"], self.r["typical"] + 0.2)
-        self.assertGreater(self.r["high"], 0.70)
+        self.assertGreater(self.r["high"], self.r["typical"] + 0.15)   # 0.11.0: without one-off outliers the high value covers a little less (0.67 instead of 0.69)
+        self.assertGreater(self.r["high"], 0.60)
 
     def test_reserve_floor_with_learned_high_is_best(self):
         self.assertGreaterEqual(self.r["reserve_or_high"], self.r["reserve"])
@@ -194,3 +194,19 @@ class BacktestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RobustHighTests(unittest.TestCase):
+    def test_two_one_off_long_days_do_not_set_the_high_value(self):
+        # eight Fridays, two of them long (field data Dec 2026: the 80th percentile was the second largest = an outlier)
+        self.assertEqual(km_high_robust([30, 32, 33, 35, 35, 38, 82, 90]), 38)
+
+    def test_a_long_day_that_comes_often_counts(self):
+        self.assertEqual(km_high_robust([30, 32, 60, 62, 65, 70, 80, 90]), 70)
+
+    def test_few_values_as_before(self):
+        self.assertEqual(km_high_robust([10, 40, 20]), 40)
+
+    def test_many_values_equal_the_80th_percentile(self):
+        v = list(range(1, 21))
+        self.assertEqual(km_high_robust(v), quantile_high(v))
