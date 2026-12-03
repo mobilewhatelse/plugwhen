@@ -116,6 +116,9 @@ laufende Ladung behält ihre Uhrzeit); eine vorgezogene Uhrzeit liegt nie in der
 Ein Wächter mit eigenem Reserve-Plan (`reserve_plan`) liefert Ziel und Reserve je Viertelstunde (`throttle_source` = `plan`); ein leerer Plan heißt: keine Drosselung erwartet, Vorhalt 0. Ein älterer Wächter oder ein Plan, der älter als eine Stunde ist: eine
 Schätzung (`estimate`). Angezeigt im Dashboard („Start 75 min früher ...“) und als Attribute `throttle_lead_min`, `p_eff_kw`, `throttle_reason`, `throttle_source` des *Ladeplans*. Keine Meldung. *Über evcc* bleibt unverändert.
 
+**Warum war das Auto zur Next-Trip-Zeit nicht ganz voll? (Fall vom 03.12.2026)**
+Die Uhrzeit an der Wallbox (06:47) liegt vor der echten Abfahrt (07:30). Der Startvorhalt hat gewirkt: Die Ladung begann um 04:14. Der Wächter hielt sie dann aber von etwa 04:15 bis 06:15 auf 7 bis 8 A (rund 6 kW) und hob danach nur in kleinen Schritten an (13 A, 11 A, ab 06:41 wieder 16 A); dazu war die Wattpilot um 06:36 kurz nicht erreichbar. Zur Next-Trip-Zeit stand das Auto bei 97 % statt 100 % (1,7 kWh fehlten), zur echten Abfahrt war es voll. Der Vorhalt ist eine Schätzung mit 10 % Zuschlag: Drosselt der Wächter länger oder stärker als erwartet, fehlt zur Uhrzeit der Wallbox ein Rest, zur echten Abfahrt in der Regel nicht. Der Schalter *Ladestrom zur Planung* spielt hier keine Rolle: Er wirkt nie im Abfahrtsmodus (Next Trip).
+
 ## Wochenende und Volladen
 
 **Was ist die Wochenend-Frist?**

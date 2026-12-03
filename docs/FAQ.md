@@ -126,6 +126,9 @@ A guard with its own reserve plan (`reserve_plan`) gives target and reserve per 
 no throttling expected, lead 0. An older guard or a plan older than an hour: an estimate (`estimate`). Shown on the dashboard ("Start 75 min earlier ...") and as the attributes
 `throttle_lead_min`, `p_eff_kw`, `throttle_reason`, `throttle_source` of *Charge plan*. No message. *Via evcc* is unchanged.
 
+**Why was the car not quite full at the next-trip time? (case of 03.12.2026)**
+The time at the wallbox (06:47) is before the real departure (07:30). The start lead worked: charging began at 04:14. But the guard then held it at 7 to 8 A (about 6 kW) from about 04:15 to 06:15 and raised it only in small steps afterwards (13 A, 11 A, from 06:41 16 A again); the Wattpilot was also unreachable for a moment at 06:36. At the next-trip time the car stood at 97 % instead of 100 % (1.7 kWh missing), at the real departure it was full. The lead is an estimate with a 10 % margin: if the guard throttles longer or harder than expected, a rest is missing at the wallbox time, usually not at the real departure. The switch *Charge current for planning* plays no part here: it never acts in departure mode (next trip).
+
 ## Weekend and full charge
 
 **What is the weekend deadline?**
