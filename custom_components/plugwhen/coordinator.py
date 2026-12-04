@@ -1930,7 +1930,7 @@ class Plugwhen:
         if not isinstance(rec, dict):
             rec = None
         if not active and rec is None:
-            v.amps = None
+            v.amps = la.view_released((self._direct.get(v.sub_id) or {}).get("amps_last"), now)
             return None
         mine = self._direct.setdefault(v.sub_id, {})
         eid = (rec or {}).get("entity") or caps.get("current")   # given back to the entity it was written to
@@ -1957,8 +1957,12 @@ class Plugwhen:
         if action in ("restore", "drop") or (action is None and value == "nothing"):
             if action == "restore":
                 await self._write_amps(v, eid, caps, st, value)
+                reason = self._amps_release_reason(v, caps)
+                mine["amps_last"] = {"entity": eid, "a": value, "at": now.isoformat(), "reason": reason}
+                self._diag_action(v, now, f"Ladestrom {value} A zurückgegeben, Grund: {reason}")
+                _LOGGER.info("Plugwhen: charging current given back (%s A), reason: %s", value, reason)
             mine.pop(la.KEY, None)
-            v.amps = None
+            v.amps = la.view_released(mine.get("amps_last"), now)
             return f"{eid}={value}" if action == "restore" else None
         if action is None:   # nothing to write: keep what changed in the memory (seen, hands off, the window's end)
             if rec is not None:
@@ -1973,6 +1977,19 @@ class Plugwhen:
         mine[la.KEY] = work
         v.amps = la.view(work, "set", eid)
         return f"{eid}={value}"
+
+    def _amps_release_reason(self, v: Vehicle, caps: dict[str, Any]) -> str:
+        """Why the current is given back now (ladestrom.release_reason); only a note, never changes anything."""
+        try:
+            cars = getattr(self, "vehicles", None) or {}
+            shared_wb = bool(set(self.wallboxes(v)) & shared({x.sub_id: self.wallboxes(x) for x in cars.values()}))
+            return la.release_reason(
+                charge_now=v.safety is not None or v.boost is not None, mode=getattr(v, "mode", None),
+                plugged=v.plugged, switch_on=bool(v.current_plan),
+                clear=bool(caps.get("current")) and not caps.get("current_ambiguous") and caps.get("current_max") is not None,
+                shared=shared_wb, mix_state=(v.mix or {}).get("state"))
+        except Exception:  # noqa: BLE001 - only a note
+            return "unknown"
 
     def _sun_min(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], state: str | None) -> bool:
         """L11 (J): does "sun plus minimum current" apply now (mischbetrieb.sun_min_on)? Only with one sure current setting with a

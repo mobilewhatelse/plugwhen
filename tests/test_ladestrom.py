@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
 from ladestrom import (GRACE, MIN_GAP, PENDING_MAX, amps_for, amps_of, capped_kw, decide, hold_rule, option_for,  # noqa: E402
-                       phases_guess, view)
+                       phases_guess, release_reason, view, view_released)
 
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2026, 12, 3, 2, 15, tzinfo=TZ)
@@ -228,6 +228,41 @@ class ViewTests(unittest.TestCase):
                                             "window_until": END.isoformat(), "why": "set"})
         self.assertIsNone(view(None, None))
         self.assertEqual(view({}, "below_max", "number.wb_strom")["written_a"], None)
+
+
+class ReleaseReasonTests(unittest.TestCase):
+    base = dict(charge_now=False, mode="direct", plugged=True, switch_on=True, clear=True, shared=False, mix_state="grid")
+
+    def why(self, **kw):
+        return release_reason(**{**self.base, **kw})
+
+    def test_order_of_the_reasons(self):
+        self.assertEqual(self.why(charge_now=True, mode="off"), "charge_now")
+        self.assertEqual(self.why(mode="off"), "mode_off")
+        self.assertEqual(self.why(switch_on=False), "switch_off")
+        self.assertEqual(self.why(plugged=False), "not_plugged")
+        self.assertEqual(self.why(clear=False), "wallbox_unclear")
+        self.assertEqual(self.why(shared=True), "shared")
+        self.assertEqual(self.why(mix_state="base"), "mix_base")
+        self.assertEqual(self.why(mix_state="sun"), "mix_sun")
+
+    def test_nothing_found_is_unknown(self):
+        self.assertEqual(self.why(), "unknown")
+        self.assertEqual(self.why(mix_state=None), "unknown")
+
+
+class ViewReleasedTests(unittest.TestCase):
+    last = {"entity": "number.wb_strom", "a": 16, "at": T0.isoformat(), "reason": "mix_base"}
+
+    def test_shown_for_a_day(self):
+        v = view_released(self.last, T0 + timedelta(hours=23))
+        self.assertEqual(v["why"], "released")
+        self.assertEqual(v["released"], {"at": T0.isoformat(), "reason": "mix_base", "a": 16})
+        self.assertIsNone(view_released(self.last, T0 + timedelta(hours=25)))
+
+    def test_nothing_without_a_record(self):
+        self.assertIsNone(view_released(None, T0))
+        self.assertIsNone(view_released({"reason": "x"}, T0))
 
 
 if __name__ == "__main__":

@@ -76,7 +76,10 @@ class ModeTests(unittest.TestCase):
         seq = drive(p, v, at(11), at(13, 30))
         self.assertEqual(seq, [("12:00", AMPS, 10), ("12:00", MODE, "Default"), ("13:00", MODE, "Eco"), ("13:00", AMPS, 16)])
         self.assertNotIn("amps", p._direct["sub"])
-        self.assertIsNone(v.amps)
+        # night of 03./04.12.2026: the give-back says when and why (here: the mixed mode left its grid state)
+        self.assertEqual(v.amps["why"], "released")
+        self.assertEqual(v.amps["released"]["reason"], "mix_base")
+        self.assertEqual(v.amps["released"]["a"], 16)
 
     def test_the_attribute_while_it_runs(self):
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)

@@ -33,6 +33,7 @@ MIN_GAP = timedelta(minutes=5)      # one run between two writes
 GRACE = timedelta(seconds=120)      # a written value may take this long to show up (as OWN_GRACE_S of the coordinator)
 KEY = "amps"
 PENDING_MAX = timedelta(hours=6)    # a give-back waits this long for the guard to let go (review 01.12.2026, fund 1)
+RELEASED_SHOW = timedelta(hours=24)  # the give-back and its reason stay visible this long (night of 03./04.12.2026)
 LOW_HOLD = timedelta(minutes=60)    # a lower current of the guard counts for the power once it stood this long (review 2, A)
 
 _AMPS = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*A?\s*$", re.IGNORECASE)
@@ -192,3 +193,42 @@ def view(rec: dict[str, Any] | None, why: str | None, entity: str | None = None)
     rec = rec or {}
     return {"entity": rec.get("entity") or entity, "written_a": rec.get("set"), "orig_a": rec.get("orig"),
             "window_until": rec.get("until"), "why": why}
+
+
+def release_reason(*, charge_now: bool, mode: str | None, plugged: bool | None, switch_on: bool, clear: bool, shared: bool,
+                   mix_state: str | None) -> str:
+    """Why Plugwhen gave the charging current back (night of 03./04.12.2026: it stood on 16 A again at 23:44 and nothing in the
+    state said why). Checked in the order the execution decides: "Charge now" (safety check or button), a mode other than direct,
+    the switch "charging current to plan", a car not plugged in, a wallbox without one sure current setting, a shared wallbox, then
+    the mixed mode (not in its grid state any more: "mix_<state>"). Anything else: "unknown"."""
+    if charge_now:
+        return "charge_now"
+    if mode not in ("direct", None):
+        return "mode_" + str(mode)
+    if not switch_on:
+        return "switch_off"
+    if plugged is False:
+        return "not_plugged"
+    if not clear:
+        return "wallbox_unclear"
+    if shared:
+        return "shared"
+    if mix_state and mix_state != "grid":
+        return "mix_" + str(mix_state)
+    return "unknown"
+
+
+def view_released(last: Any, now: datetime) -> dict[str, Any] | None:
+    """The attribute `current` after a give-back: it says when and why (`released`), for `RELEASED_SHOW`; None afterwards."""
+    if not isinstance(last, dict):
+        return None
+    at = _parse(last.get("at"))
+    if at is None:
+        return None
+    try:
+        if now - at > RELEASED_SHOW:
+            return None
+    except TypeError:
+        return None
+    return {"entity": last.get("entity"), "written_a": None, "orig_a": last.get("a"), "window_until": None, "why": "released",
+            "released": {"at": last.get("at"), "reason": last.get("reason"), "a": last.get("a")}}
