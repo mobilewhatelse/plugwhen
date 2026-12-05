@@ -246,6 +246,12 @@ class ReleaseReasonTests(unittest.TestCase):
         self.assertEqual(self.why(mix_state="base"), "mix_base")
         self.assertEqual(self.why(mix_state="sun"), "mix_sun")
 
+    def test_a_pause_is_its_own_reason(self):
+        # review 05.12.2026, N2: in a pause the mode is still direct and the switch on - the reason was "unknown"
+        self.assertEqual(self.why(pause=True, mix_state=None), "pause")
+        self.assertEqual(self.why(pause=True, mode="off"), "pause")
+        self.assertEqual(self.why(pause=False, mix_state=None), "unknown")
+
     def test_nothing_found_is_unknown(self):
         self.assertEqual(self.why(), "unknown")
         self.assertEqual(self.why(mix_state=None), "unknown")

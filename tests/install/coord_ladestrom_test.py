@@ -290,6 +290,7 @@ class EdgeTests(unittest.TestCase):
         run(p._direct_step(v, at(12, 20), hold=True))
         self.assertEqual(p.written[n:], [(MODE, "Eco"), (AMPS, 16)])
         self.assertNotIn("amps", p._direct["sub"])
+        self.assertEqual(p._direct["sub"]["amps_last"]["reason"], "pause")   # review 05.12.2026, N2 (was "unknown")
 
     def test_learn_and_off_give_back(self):
         for mode in ("learn", "off"):

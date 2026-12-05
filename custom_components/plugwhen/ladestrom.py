@@ -208,11 +208,14 @@ def view(rec: dict[str, Any] | None, why: str | None, entity: str | None = None)
 
 
 def release_reason(*, charge_now: bool, mode: str | None, plugged: bool | None, switch_on: bool, clear: bool, shared: bool,
-                   mix_state: str | None) -> str:
+                   mix_state: str | None, pause: bool = False) -> str:
     """Why Plugwhen gave the charging current back (night of 03./04.12.2026: it stood on 16 A again at 23:44 and nothing in the
-    state said why). Checked in the order the execution decides: "Charge now" (safety check or button), a mode other than direct,
+    state said why). Checked in the order the execution decides: a pause (review 05.12.2026, N2), "Charge now" (safety check or
+    button), a mode other than direct,
     the switch "charging current to plan", a car not plugged in, a wallbox without one sure current setting, a shared wallbox, then
     the mixed mode (not in its grid state any more: "mix_<state>"). Anything else: "unknown"."""
+    if pause:
+        return "pause"
     if charge_now:
         return "charge_now"
     if mode not in ("direct", None):

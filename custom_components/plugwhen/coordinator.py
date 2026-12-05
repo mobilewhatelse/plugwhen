@@ -2092,10 +2092,12 @@ class Plugwhen:
             n = None
         return n or la.phases_guess(float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)), caps.get("current_max"))
 
-    async def _amps_step(self, v: Vehicle, caps: dict[str, Any], now: datetime, active: bool, amps: Any = None) -> str | None:
+    async def _amps_step(self, v: Vehicle, caps: dict[str, Any], now: datetime, active: bool, amps: Any = None,
+                         hold: bool = False) -> str | None:
         """Set the charging current to the planned power (`active`: Plugwhen lets the wallbox charge from the grid itself now), or
         give back what Plugwhen set (ladestrom.py, H). Only what Plugwhen set itself is given back, never guessed; a wallbox that
-        is not reachable keeps everything for later. `amps`: this current instead of the planned power (L11, the minimum)."""
+        is not reachable keeps everything for later. `amps`: this current instead of the planned power (L11, the minimum). `hold`: a
+        pause gives it back (only the noted reason)."""
         rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
         if not isinstance(rec, dict):
             rec = None
@@ -2127,7 +2129,7 @@ class Plugwhen:
         if action in ("restore", "drop") or (action is None and value == "nothing"):
             if action == "restore":
                 await self._write_amps(v, eid, caps, st, value)
-                reason = self._amps_release_reason(v, caps)
+                reason = self._amps_release_reason(v, caps, hold)
                 mine["amps_last"] = {"entity": eid, "a": value, "at": now.isoformat(), "reason": reason}
                 self._diag_action(v, now, f"Ladestrom {value} A zurückgegeben, Grund: {reason}")
                 _LOGGER.info("Plugwhen: charging current given back (%s A), reason: %s", value, reason)
@@ -2148,7 +2150,7 @@ class Plugwhen:
         v.amps = la.view(work, "set", eid)
         return f"{eid}={value}"
 
-    def _amps_release_reason(self, v: Vehicle, caps: dict[str, Any]) -> str:
+    def _amps_release_reason(self, v: Vehicle, caps: dict[str, Any], pause: bool = False) -> str:
         """Why the current is given back now (ladestrom.release_reason); only a note, never changes anything."""
         try:
             cars = getattr(self, "vehicles", None) or {}
@@ -2157,7 +2159,7 @@ class Plugwhen:
                 charge_now=v.safety is not None or v.boost is not None, mode=getattr(v, "mode", None),
                 plugged=v.plugged, switch_on=bool(v.current_plan),
                 clear=bool(caps.get("current")) and not caps.get("current_ambiguous") and caps.get("current_max") is not None,
-                shared=shared_wb, mix_state=(v.mix or {}).get("state"))
+                shared=shared_wb, mix_state=(v.mix or {}).get("state"), pause=pause)
         except Exception:  # noqa: BLE001 - only a note
             return "unknown"
 
@@ -2479,7 +2481,7 @@ class Plugwhen:
                         await self._set_entity(caps["stop"], None)
                         done.append(caps["stop"])
                     mine.pop("started", None)
-                r = await self._amps_step(v, caps, now, False)   # after the mode or stop: no jump to full power before it
+                r = await self._amps_step(v, caps, now, False, hold=hold)   # after the mode or stop: no jump to full power before it
                 done += [r] if r else []
                 r = await self._evcc_loadpoint_mode(v, None)
                 done += [r] if r else []
