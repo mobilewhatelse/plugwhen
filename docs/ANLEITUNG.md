@@ -45,6 +45,11 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
 1. **Bedarf:** die Fahrt des Tages (der gelernte hohe Wert des Wochentags, mit *Kilometer je Wochentag lernen*) **plus die Reserve**: Die
    Reserve bleibt nach der Fahrt übrig (Standard ab 0.10). Wer es wie früher will, wählt beim Auto *Mindestreichweite bei der Abfahrt*: dann
    ist die Reserve die Untergrenze, in der die Fahrt schon enthalten ist. Daraus folgen Ziel-Ladestand und Energie (mit Ladeverlusten).
+   **Mit dem längsten Tag planen (ab 0.11.0, Schalter je Auto, standardmäßig an):** An, ein gelernter Wochentag zählt mit seinem hohen
+   Wert (dem längsten üblichen Tag, wie bisher); aus, mit seinen üblichen Kilometern, an Tagen, die nur manchmal lang sind, wird also
+   weniger geladen (ein längerer Tag kann dann eine Ladung zwischendurch brauchen). Er wirkt in jeder Betriebsart auf den Plan (auch auf
+   das Ziel für evcc) und nur, wenn *Kilometer je Wochentag lernen* an ist. Eine Fahrt aus dem Kalender mit Kilometern zählt immer mit
+   ihrer Reichweite (Kilometer plus 15 %, mindestens die Reserve); daran ändert der Schalter nichts.
    **Für mehrere Tage auf einmal (ab 0.10):** Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich
    für die Fahrten der nächsten Tage (Einstellung *Für so viele Tage auf einmal laden*, Standard 3; 1 = jeder Tag für sich), höchstens bis
    zur *Obergrenze im Alltag* (Standard 80 %; eine lange Fahrt oder das wöchentliche Volladen gehen darüber). Das gibt weniger und größere
@@ -699,6 +704,7 @@ Wallbox schalten müssen (und ihre Zeilen auf *Heute*), gehören zu *Direkt*.
 | Ruhiges und sicheres Schalten, Sicherheitsnetz (Moduswechsel, Start/Stopp, Schalter) | ja | nein | nein | kein Schalter |
 | Startvorhalt bei erwarteter Drosselung | ja | nein (evcc plant selbst) | nein (angezeigt als „nicht benutzt“) | kein eigener Schalter (siehe unten) |
 | Ladestrom zur Planung | ja, Schalter standardmäßig **aus** | nein | nein, wird zurückgegeben | Schalter *Ladestrom zur Planung* aus |
+| Mit dem längsten Tag planen (gelernte Tage) | ja | ja (das Ziel für evcc) | geplant und angezeigt | Schalter *Mit dem längsten Tag planen* aus: dann der übliche Tag (standardmäßig an); Kalenderfahrten behalten ihre Reichweite |
 | Sonnenladen: Sonne plus Mindeststrom | ja, Auswahl standardmäßig *Nur Sonne* | nur ein Hinweis in *Plan für evcc* | nein | Auswahl *Sonnenladen* auf *Nur Sonne* |
 | Generische Wallbox (Schalter an/aus) | ja | nein | nein | *Direkt* nicht wählen; oder die Felder *Wallbox-Schalter* / *Ladestrom* leeren |
 | Jetzt laden | ja | ja (evcc-Modus `now`) | nur ein Hinweis | den Knopf nicht drücken |
@@ -783,6 +789,23 @@ Sitzung nicht neu beginnt. Bis das geprüft ist, erreicht Plugwhen das Ziel übe
   Energie, dem Sonnenanteil nur wenn gemessen und dem Akku nur wenn bekannt.
 
 **Nach dem Update:** das Dashboard neu erstellen (*Dashboard erstellen*), damit alle neuen Karten und Zeilen da sind.
+
+## Zurück auf 0.10.2 oder Plugwhen entfernen
+
+0.10.2 kennt einiges nicht, was 0.11.0 an der Wallbox stellt, vor allem einen mit *Ladestrom zur Planung* gesenkten Ladestrom. Deshalb
+**vor** dem Zurückgehen auf 0.10.2 (oder dem Entfernen):
+
+1. Bei jedem Auto die Betriebsart *Lernen* wählen und einen Lauf (5 Minuten) warten. Das gibt alles zurück, was Plugwhen gestellt hat:
+   Modus der Wallbox, Start/Stopp, Schalter und Ladestrom. Drosselt der Wächter noch, kommt der Ladestrom erst zurück, wenn er
+   loslässt; prüf also den Strom an der Wallbox.
+2. Dann im Marketplace 0.10.2 installieren (oder die Integration entfernen) und Home Assistant neu starten.
+3. Nach dem Zurückgehen **das Dashboard neu erstellen** (*Dashboard erstellen*): Die neuen Entitäten von 0.11.0 bleiben als nicht
+   verfügbar zurück.
+
+Das Entfernen der Integration gibt einen gesenkten Ladestrom auch von selbst einmal zurück, aber nur, wo das sicher ist (die Wallbox
+zeigt noch Plugwhens eigenen Wert und der Wächter drosselt sie nicht); Neuladen, Neustart oder Update schalten dafür nie etwas. Was
+0.10.2 aus den Speichern verwirft: die Ladekurve, das Gedächtnis der Nachrichten (ein Hinweis, der einige Tage erscheint, beginnt von
+vorn) und die gelernte wirksame Kapazität (wird neu gelernt). Deine Einstellungen, Autos und gelernten Tage bleiben.
 
 ## Grenzen
 

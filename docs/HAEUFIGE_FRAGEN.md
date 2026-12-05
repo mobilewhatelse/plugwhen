@@ -21,6 +21,7 @@ Siehe [Anleitung, Überblick](ANLEITUNG.md#die-neuen-funktionen-seit-0102-im-üb
 |---|---|
 | Ladestrom zur Planung | Schalter *Ladestrom zur Planung* (standardmäßig aus) |
 | Mischbetrieb | Schalter *Mischbetrieb* (standardmäßig an) |
+| Mit dem längsten Tag planen | Schalter *Mit dem längsten Tag planen* (standardmäßig an; aus = der übliche Tag) |
 | Sonne plus Mindeststrom | Auswahl *Sonnenladen* auf *Nur Sonne* (Standard) |
 | Meldung: Ladung fertig | Schalter (standardmäßig aus) |
 | Pause und ihre Kopplung mit dem Wächter | Auswahl *Pause* auf *Aus*; Schalter *Pause mit Wächter koppeln* (standardmäßig an) |
@@ -214,6 +215,31 @@ in *Ladeplan und Wallbox*, Attribut `costs` des Sensors *Sonnenanteil Laden*. ev
 Kurze Hinweise des Autors (höchstens 3, nur Text, DE/EN), nur wenn es einen gibt. Schalter *Nachrichten* (standardmäßig an, unabhängig von *Anonyme Daten teilen*):
 ein einfacher GET einer festen Datei höchstens alle 12 Stunden, ohne Parameter, ohne Kennung, ohne Werte; der Webserver sieht wie bei jedem Aufruf die IP-Adresse.
 Welche Hinweise passen (Produkt, Version, Tage, Wallbox/evcc/Hausakku/PV), entscheidet dein Home Assistant. Fehler heißen: keine Hinweise, sonst nichts. Aus: kein Abruf, sofort weg.
+
+## Mit dem längsten Tag planen
+
+**Was macht der Schalter *Mit dem längsten Tag planen*?**
+An (Standard): Ein gelernter Wochentag wird mit seinem hohen Wert geplant, dem längsten üblichen Tag (wie bisher). Aus: mit seinen
+üblichen Kilometern, an Tagen, die nur manchmal lang sind, wird also weniger Energie geplant; ein längerer Tag kann dann eine Ladung
+zwischendurch brauchen. Er wirkt in jeder Betriebsart auf den Plan (auch auf das Ziel für evcc) und nur, wenn *Kilometer je Wochentag
+lernen* an ist. Schalter je Auto, in den Einstellungen des Dashboards.
+
+**Ändert er eine Fahrt aus dem Kalender?**
+Nein. Eine Kalenderfahrt mit Kilometern zählt immer mit ihrer Reichweite (Kilometer plus 15 %, mindestens die Reserve), egal ob der
+Schalter an oder aus ist.
+
+## Zurück auf 0.10.2 oder Plugwhen entfernen
+
+**Was mache ich vor dem Zurückgehen auf 0.10.2 oder dem Entfernen?**
+Bei jedem Auto die Betriebsart *Lernen* wählen und einen Lauf (5 Minuten) warten: Das gibt alles zurück, was Plugwhen gestellt hat
+(Modus der Wallbox, Start/Stopp, Schalter, Ladestrom; drosselt der Wächter noch, den Ladestrom erst, wenn er loslässt, also an der
+Wallbox prüfen). Dann im Marketplace 0.10.2 installieren oder die Integration entfernen. Nach dem Zurückgehen **das Dashboard neu
+erstellen**. Warum: 0.10.2 kennt den Ladestrom von *Ladestrom zur Planung* nicht und würde einen gesenkten Wert (z. B. 6 A) an der
+Wallbox stehen lassen.
+
+**Gibt das Entfernen den Strom von selbst zurück?**
+Einmal, und nur, wo es sicher ist: Die Wallbox zeigt noch Plugwhens eigenen Wert, und der Wächter drosselt sie nicht. Neuladen,
+Neustart oder Update schalten dafür nie etwas. Das Zurückgehen auf 0.10.2 ist kein Entfernen: Dort hilft nur der Schritt oben.
 
 ## Lernen und Aus
 

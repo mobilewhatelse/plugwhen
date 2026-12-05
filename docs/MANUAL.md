@@ -41,6 +41,11 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    reserve is left after the trip (default from 0.10). If you want it as before, choose *Least range at the departure* for the car:
    then the reserve is the floor that already contains the trip. Target state of charge = state of charge needed for that range;
    energy = what is missing, with charging losses.
+   **Plan with the longest day (from 0.11.0, switch per car, default on):** on, a learned weekday counts with its high value (the
+   longest usual day, as before); off, with its usual kilometres, so less is charged for days that are only sometimes long (a longer
+   day may then need a charge in between). It acts on the plan in every mode (also the target written into evcc) and only with
+   *Learn kilometres per weekday* on. A trip from the calendar with kilometres always counts with its range (kilometres plus 15 %, at
+   least the reserve); the switch does not change it.
    **For several days at once (from 0.10):** charging starts only when the battery is below what the next trip needs, and then fills
    for the trips of the next days (setting *Charge for this many days at once*, default 3; 1 = every day on its own), at most up to
    the *everyday limit* (default 80 %; a long trip or the weekly full charge go above). Fewer and larger charges, and nobody has to
@@ -602,6 +607,7 @@ the wallbox (and their lines on *Today*) belong to *Direct*.
 | Calm and safe switching, safety net (mode change, start/stop, switch) | yes | no | no | no switch |
 | Start lead for an expected throttling | yes | no (evcc plans itself) | no (shown as "not used") | no own switch (see below) |
 | Charging current to plan | yes, switch default **off** | no | no, given back | switch *Charging current to plan* off |
+| Plan with the longest day (learned days) | yes | yes (the target for evcc) | planned and shown | switch *Plan with the longest day* off: the usual day instead (default on); calendar trips keep their range |
 | Sun charging: sun plus minimum current | yes, select default *Only sun* | only a hint in *Plan for evcc* | no | select *Sun charging* to *Only sun* |
 | Generic wallbox (switch on/off) | yes | no | no | do not choose *Direct*; or remove the fields *Wallbox switch* / *Charging current* |
 | Charge now | yes | yes (evcc mode `now`) | only a hint | do not press the button |
@@ -686,6 +692,22 @@ Eco, next trip, Eco does not start the session anew. Until these are checked, Pl
 
 **After updating:** create the dashboard again (*Create dashboard*) to get all new cards and lines.
 
+## Going back to 0.10.2 or removing Plugwhen
+
+0.10.2 does not know some of what 0.11.0 sets on the wallbox, above all a charging current lowered by *Charging current to plan*.
+So **before** going back to 0.10.2 (or removing Plugwhen):
+
+1. Set the mode of every car to *Learn* and wait one run (5 minutes). This gives back everything Plugwhen set: wallbox mode,
+   start/stop, the switch and the charging current. While the guard still throttles, the current goes back only once it lets go,
+   so check the current on the wallbox.
+2. Then install 0.10.2 in the Marketplace (or remove the integration) and restart Home Assistant.
+3. After going back **create the dashboard again** (*Create dashboard*): the new entities of 0.11.0 stay behind as unavailable.
+
+Removing the integration also gives back a lowered charging current once by itself, but only where that is sure (the wallbox still
+shows Plugwhen's own value and the guard does not throttle it); a reload, restart or update never switches anything for this. What
+0.10.2 drops from the stores: the charge curve, the memory of the news (a note that shows for some days starts again) and the learned
+effective capacity (learned anew). Your settings, cars and learned days stay.
+
 ## Entities per vehicle
 
 | Entity | |
@@ -700,7 +722,7 @@ Eco, next trip, Eco does not start the session anew. Until these are checked, Pl
 | `sensor` Charging habit | share of the energy charged at night; attributes `by_weekday`, `day_share_pct`, `weekend_share_pct`, `chart` |
 | `sensor` Does learning help? | `learning_helps`, `reserve_enough`, `little`, `too_little_data`; attributes `coverage_reserve_pct`, `coverage_learned_pct`, `departure_right_pct`, `chart` |
 | `button` Charge now, `switch` Message: charge done (0.11.0) | see *Pause and Charge now* |
-| `number` Reserve, `switch` Learn kilometres per weekday, `switch` Warn when the car will not be ready, `switch` Once a week full, `select` Days for the weekly full charge, `number` Target of the weekly full charge | settings |
+| `number` Reserve, `switch` Learn kilometres per weekday, `switch` Plan with the longest day, `switch` Warn when the car will not be ready, `switch` Once a week full, `select` Days for the weekly full charge, `number` Target of the weekly full charge | settings |
 
 ## Limits
 

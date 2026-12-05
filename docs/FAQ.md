@@ -21,6 +21,7 @@ See [manual, overview](MANUAL.md#the-new-functions-since-0102-at-a-glance-when-e
 |---|---|
 | Charging current to plan | switch *Charging current to plan* (default off) |
 | Mixed mode | switch *Mixed mode* (default on) |
+| Plan with the longest day | switch *Plan with the longest day* (default on; off = the usual day) |
 | Sun plus minimum current | select *Sun charging* to *Only sun* (default) |
 | Message: charge done | switch (default off) |
 | Pause and its link with the guard | select *Pause* to *Off*; switch *Link pause with Guard* (default on) |
@@ -249,6 +250,28 @@ the price plus sun kWh times the feed-in tariff given up; a charge without a sun
 Short notes from the author (at most 3, plain text, DE/EN), only when there is one. Switch *News* (default on, independent of *Share anonymous data*):
 a plain GET of one fixed file at most every 12 hours, no parameters, no id, no values; the web server sees the IP address as with every web call.
 Which notes fit (product, version, dates, wallbox/evcc/home battery/PV) is decided in your Home Assistant. Errors mean no notes, nothing else. Off: no fetch, gone at once.
+
+## Plan with the longest day
+
+**What does the switch *Plan with the longest day* do?**
+On (default): a learned weekday is planned with its high value, the longest usual day (as before). Off: with its usual kilometres, so
+less energy is planned for days that are only sometimes long; a longer day may then need a charge in between. It acts on the plan in
+every mode (also the target for evcc) and only with *Learn kilometres per weekday* on. Switch per car, in the settings of the dashboard.
+
+**Does it change a trip from the calendar?**
+No. A calendar trip with kilometres always counts with its range (kilometres plus 15 %, at least the reserve), with the switch on or off.
+
+## Going back to 0.10.2 or removing Plugwhen
+
+**What do I do before going back to 0.10.2 or removing Plugwhen?**
+Set the mode of every car to *Learn* and wait one run (5 minutes): this gives back everything Plugwhen set (wallbox mode, start/stop,
+switch, charging current; while the guard still throttles, the current only once it lets go, so check it on the wallbox). Then install
+0.10.2 in the Marketplace or remove the integration. After going back **create the dashboard again**. Why: 0.10.2 does not know the
+charging current of *Charging current to plan* and would leave a lowered value (e.g. 6 A) on the wallbox.
+
+**Does removing Plugwhen give the current back by itself?**
+Once, and only where it is sure: the wallbox still shows Plugwhen's own value and the guard does not throttle it. A reload, restart or
+update never switches anything for this. Going back to 0.10.2 is no removal: there only the step above helps.
 
 ## Learn and Off
 
