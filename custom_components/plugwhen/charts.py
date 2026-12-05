@@ -9,7 +9,7 @@
 * `chart_plugs`: the last 14 days, when the car was plugged in (one strip per day, 0 to 24 h).
 * `chart_habit`: when the car is charged, per weekday: energy during the day, at night and in between.
 * `chart_horizon`: the next departures: where the energy comes from (sun in the same window, sun charged in advance, grid) and the latest start.
-* `chart_costs` (0.11.0, L10): the costs in € per week (kosten.py) as stacked bars, grid and sun; the latest charge below.
+* `chart_costs` (0.11.0, L10): the costs in the currency of Home Assistant per week (kosten.py) as stacked bars, grid and sun; the latest charge below.
 * `chart_sun_plan` (0.11.0): the sun charging plan of the next days (sonnenplan.py): per day the sun planned, the sun not used and
   the grid, the state of charge at the departure and a mark where much sun does not reach the car. A graphic, no table.
 
@@ -659,14 +659,16 @@ def chart_sun_plan(plan: dict[str, Any] | None, lang: str | None = None) -> tupl
     return _svg(W, H, "".join(body)), "; ".join(alt)
 
 
-def _eur(x: float, lang: str | None) -> str:
-    """2,52 € in German, €2.52 in English."""
+def _eur(x: float, lang: str | None, currency: str = "€") -> str:
+    """2,52 € in German, €2.52 in English; another currency of Home Assistant the same way (2,52 CHF, CHF 2.52, $2.52; review
+    05.12.2026, N5)."""
+    cur = currency or "€"
     if (lang or "").lower().startswith("de"):
-        return f"{x:.2f}".replace(".", ",") + " €"
-    return f"€{x:.2f}"
+        return f"{x:.2f}".replace(".", ",") + " " + cur
+    return f"{cur}{x:.2f}" if len(cur) == 1 else f"{cur} {x:.2f}"
 
 
-def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[str | None, str]:
+def chart_costs(costs: dict[str, Any] | None, lang: str | None = None, currency: str = "€") -> tuple[str | None, str]:
     """(SVG, alt text): the costs of the last weeks as bars (kosten.costs), grid blue and sun yellow stacked, the sum above each bar,
     the latest charge below. (None, "") without a price: no chart."""
     if not costs:
@@ -690,7 +692,7 @@ def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[
         if s_ > 0.004:
             body.append(f"<rect x='{x:.1f}' y='{top + ph - hg - hs:.1f}' width='{bw:.1f}' height='{hs:.1f}' fill='{SUN}'/>")
         if w.get("charges"):
-            body.append(_text(x + bw / 2, top + ph - hg - hs - 5, _eur(float(w.get("eur") or 0.0), lang), "middle", size=10))
+            body.append(_text(x + bw / 2, top + ph - hg - hs - 5, _eur(float(w.get("eur") or 0.0), lang, currency), "middle", size=10))
         try:
             d = date.fromisoformat(str(w.get("monday")))
             body.append(_text(x + bw / 2, top + ph + 15, d.strftime("%d.%m."), "middle", size=10))
@@ -701,11 +703,11 @@ def chart_costs(costs: dict[str, Any] | None, lang: str | None = None) -> tuple[
     body.append(f"<rect x='{left + 120}' y='{ly - 9}' width='10' height='10' fill='{SUN}'/>" + _text(left + 135, ly, t["k_sun"], size=11))
     last = costs.get("last")
     if last:
-        line = t["k_last"].format(e=_eur(float(last.get("eur") or 0.0), lang), k=last.get("kwh"))
+        line = t["k_last"].format(e=_eur(float(last.get("eur") or 0.0), lang, currency), k=last.get("kwh"))
         if not last.get("measured"):
             line += " (" + t["k_est"] + ")"
         body.append(_text(left, H - 10, line, size=11))
-    alt = t["k_alt"] + ": " + ", ".join(f"{w.get('monday')} {_eur(float(w.get('eur') or 0.0), lang)}" for w in weeks if w.get("charges"))
+    alt = t["k_alt"] + ": " + ", ".join(f"{w.get('monday')} {_eur(float(w.get('eur') or 0.0), lang, currency)}" for w in weeks if w.get("charges"))
     return _svg(W, H, "".join(body)), alt
 
 

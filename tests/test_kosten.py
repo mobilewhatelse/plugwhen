@@ -92,6 +92,21 @@ class ChartTests(unittest.TestCase):
             self.assertIn("2,52" if lang == "de" else "2.52", alt)
             self.assertNotIn("<table", svg)
 
+    def test_the_currency_of_home_assistant(self):
+        # review 05.12.2026, N5: the option says "in your currency", the chart wrote € always
+        from charts import chart_costs
+        c = kosten.costs([row(1, 10.0, 4.0), row(2, 5.0, 5.0, h=12)], NOW, 0.30, 0.08)
+        svg, alt = chart_costs(c, "de", "CHF")
+        self.assertIn("2,52 CHF", svg)
+        self.assertIn("2,52 CHF", alt)
+        self.assertNotIn("€", svg + alt)
+        svg, alt = chart_costs(c, "en", "CHF")
+        self.assertIn("CHF 2.52", svg)
+        self.assertNotIn("€", svg + alt)
+        svg, _alt = chart_costs(c, "en", "$")
+        self.assertIn("$2.52", svg)
+        self.assertIn("2,52 €", chart_costs(c, "de")[0])                 # without a currency: € as before
+
     def test_without_a_price_no_chart(self):
         from charts import chart_costs
         self.assertEqual(chart_costs(None, "de"), (None, ""))

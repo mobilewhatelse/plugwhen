@@ -523,7 +523,8 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
         out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days", "costs",
                                      "charge_curve")}   # 0.11.0: mean power per state-of-charge band (ladekurve.py)
         try:   # L10: the costs in € as bars per week (only with an energy price)
-            out["cost_chart"], out["cost_chart_alt"] = chart_costs(d.get("costs"), self.hass.config.language)
+            cur = {"EUR": "€", "USD": "$", "GBP": "£"}.get(self.hass.config.currency or "EUR", self.hass.config.currency or "€")
+            out["cost_chart"], out["cost_chart_alt"] = chart_costs(d.get("costs"), self.hass.config.language, cur)   # review N5
         except Exception:  # noqa: BLE001 - a display must never break the sensor
             pass
         try:   # the same numbers as bars (0.10.2, only shown)
