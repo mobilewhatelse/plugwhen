@@ -207,6 +207,14 @@ class RobustHighTests(unittest.TestCase):
     def test_few_values_as_before(self):
         self.assertEqual(km_high_robust([10, 40, 20]), 40)
 
+    def test_five_values_the_80th_percentile_as_before(self):
+        # review 05.12.2026, N1: with five values not the largest, but the 80th percentile as in 0.10.2 (the docs said
+        # "the largest" for fewer than six values; up to four values it is the largest)
+        self.assertEqual(km_high_robust([10, 20, 30, 40, 90]), 40)
+        self.assertEqual(km_high_robust([10, 20, 30, 90]), 90)   # four values: still the largest
+        for v in ([10, 20, 30, 40, 90], [10, 20, 30, 90], [5, 9, 7]):
+            self.assertEqual(km_high_robust(v), quantile_high(v))
+
     def test_many_values_equal_the_80th_percentile(self):
         v = list(range(1, 21))
         self.assertEqual(km_high_robust(v), quantile_high(v))

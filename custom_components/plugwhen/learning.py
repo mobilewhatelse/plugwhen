@@ -102,7 +102,8 @@ def km_high_robust(values: list[float], q: float = HIGH_QUANTILE) -> float:
     """The high value of the kilometres without one-off outliers: the largest value that was reached on at least three days
     (and on at least the share the quantile leaves above it). With eight days the 80th percentile is the second largest
     value, which one or two exceptional days set (Dec 2026: Friday typical 35 km, "high" 82 km). With many days it is the same
-    as `quantile_high`; with fewer than six values the largest, as before."""
+    as `quantile_high`; with fewer than six values `quantile_high` as before (the 80th percentile, up to four values the
+    largest; review 05.12.2026, N1)."""
     s = sorted(values)
     n = len(s)
     if n < 6:
