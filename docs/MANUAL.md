@@ -141,6 +141,14 @@ same for every mode, from the local charge log: grid kWh times the energy price 
 took was not sold). A charge without a sun measurement counts as grid in full. Empty energy price: no costs; empty feed-in tariff:
 the sun costs nothing. evcc's own session costs are not read.
 
+**Charge curve from 80 % (from 0.11.0, only written down).** Plugwhen notes per car the mean power it really charges with in the
+state-of-charge bands 80–85, 85–90, 90–95 and 95–100 %: energy, time, minutes per percent, number of pieces and charges, phases.
+A piece is the time between two changes of the state of charge. It does not count when the power was artificially low (the guard
+throttled, Plugwhen's own current, a current below the maximum set by hand, sun or mixed mode, evcc PV) or the data are unclear
+(state of charge old, jumping or across a band border, a gap, a pause, a change of phases, a restart, a shared wallbox); such pieces
+are counted with their reason (`skipped`, `skipped_why`). You see it in the attribute `charge_curve` of the sensor *Sun share
+charging*, gliding over the latest 20 charges. The planning does not use the values yet, and nothing of it is sent.
+
 **Charging current to the planned power (from 0.11.0).** With the switch *Charging current to plan* (per car, default off)
 Plugwhen sets the wallbox's current to the power it planned for the quarter hour, in the mode *Direct* and only while it lets the
 wallbox charge from the grid itself: with *Mode change* in the grid quarter hours, with *Start/stop only* between start and stop, at a

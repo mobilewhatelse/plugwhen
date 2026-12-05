@@ -151,6 +151,15 @@ Rechnung ist für alle Betriebsarten gleich, aus dem lokalen Ladeprotokoll: Netz
 Einspeisevergütung (die Sonne im Auto wurde nicht verkauft). Eine Ladung ohne Sonnenmessung zählt ganz als Netz. Strompreis leer:
 keine Kosten; Einspeisevergütung leer: Sonne kostet nichts. evccs eigene Sitzungskosten liest Plugwhen nicht.
 
+**Ladekurve ab 80 % (ab 0.11.0, nur mitgeschrieben).** Plugwhen schreibt je Auto mit, mit welcher mittleren Leistung es in den
+Ladestand-Bändern 80–85, 85–90, 90–95 und 95–100 % wirklich lädt: Energie, Zeit, Minuten je Prozent, Anzahl der Stücke und
+Ladungen, Phasen. Ein Stück ist die Zeit zwischen zwei Änderungen des Ladestands. Es zählt nicht, wenn die Leistung künstlich
+niedrig war (der Wächter hat gedrosselt, Plugwhens eigener Ladestrom, ein Strom unter dem Maximum von Hand, Sonnen- oder
+Mischbetrieb, evcc PV) oder die Daten unklar sind (Ladestand alt, gesprungen oder über eine Bandgrenze, Lücke, Pause,
+Phasenwechsel, Neustart, geteilte Wallbox); solche Stücke werden mit Grund gezählt (`skipped`, `skipped_why`). Zu sehen ist das
+im Attribut `charge_curve` des Sensors *Sonnenanteil Laden*, gleitend über die letzten 20 Ladungen. Die Planung nutzt die Werte
+noch nicht, und nichts davon wird gesendet.
+
 **Ladestrom zur geplanten Leistung (ab 0.11.0).** Mit dem Schalter *Ladestrom zur Planung* (je Auto, standardmäßig aus) stellt
 Plugwhen den Strom der Wallbox auf die Leistung, die es für die Viertelstunde geplant hat, in der Betriebsart *Direkt* und nur,
 solange es die Wallbox selbst aus dem Netz laden lässt: bei *Moduswechsel* in den Netz-Viertelstunden, bei *nur Start/Stopp* zwischen
