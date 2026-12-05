@@ -2415,7 +2415,8 @@ class Plugwhen:
                     kernel = self._kernel_applies(v)
                     if kernel:
                         want, by, must = self._kernel_target(v)   # review fund 3: the net for the departure, not the whole wish
-                        if v.soc is None and mine_trip.get("mix_net") and mine_trip.get("mix_net_c0") is not None                                 and mine_trip.get("mix_net_kwh"):
+                        if (v.soc is None and mine_trip.get("mix_net") and mine_trip.get("mix_net_c0") is not None
+                                and mine_trip.get("mix_net_kwh")):
                             # review 2, B: a running net goes on without a state of charge until the wallbox counter shows
                             # the energy it was started for (mischbetrieb.net_limit)
                             want = must = float(mine_trip["mix_net_kwh"])
