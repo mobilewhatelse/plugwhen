@@ -31,7 +31,12 @@ from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Any, Callable
 
-VERSION = 1
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from . import ladekurve
+except ImportError:  # pragma: no cover
+    import ladekurve  # type: ignore[no-redef]
+
+VERSION = 1   # 0.11.0 adds the key "curve" per car (ladekurve.py) and stays version 1: 0.10.2 still reads the store (drops "curve")
 KEEP_DAYS = 400               # like the device check of the peak guard (KEEP_DAYS = 400)
 MAX_STEP_S = 900              # a power value holds at most 15 minutes; a longer silence is a gap, not a measurement
 END_GRACE_S = 900             # a charge that pauses shorter than this goes on (the Wattpilot stops now and then to plan again)
@@ -620,15 +625,29 @@ class Protokoll:
         cars = d.get("cars") if isinstance(d.get("cars"), dict) else {}
         self.charges: dict[str, ChargeLog] = {k: ChargeLog((v or {}).get("charges")) for k, v in cars.items() if isinstance(v, dict)}
         self.days: dict[str, DayLog] = {k: DayLog((v or {}).get("days")) for k, v in cars.items() if isinstance(v, dict)}
+        # 0.11.0: the charge curve per car (ladekurve.py); a store without it (0.10.2) or a broken one starts empty
+        self.curves: dict[str, ladekurve.CurveLog] = {}
+        for k, v in cars.items():
+            if isinstance(v, dict) and v.get("curve") is not None:
+                try:
+                    self.curves[k] = ladekurve.CurveLog(v.get("curve"))
+                except Exception:  # noqa: BLE001 - the curve must never drop the rest of the log
+                    self.curves[k] = ladekurve.CurveLog()
         self.windows = WindowLog(d.get("windows"))
 
     def car(self, sub_id: str) -> tuple[ChargeLog, DayLog]:
         return self.charges.setdefault(sub_id, ChargeLog()), self.days.setdefault(sub_id, DayLog())
 
+    def curve(self, sub_id: str) -> ladekurve.CurveLog:
+        """0.11.0: the charge curve of this car (only written down, the planning does not use it yet)."""
+        return self.curves.setdefault(sub_id, ladekurve.CurveLog())
+
     def to_dict(self) -> dict[str, Any]:
         cars = {k: {"charges": self.charges[k].to_dict(), "days": self.days.setdefault(k, DayLog()).to_dict()} for k in self.charges}
         for k, dl in self.days.items():
             cars.setdefault(k, {"charges": ChargeLog().to_dict(), "days": dl.to_dict()})
+        for k, cl in self.curves.items():
+            cars.setdefault(k, {"charges": ChargeLog().to_dict(), "days": DayLog().to_dict()})["curve"] = cl.to_dict()
         return {"version": VERSION, "cars": cars, "windows": self.windows.to_dict()}
 
     def trim(self, now: datetime) -> None:
@@ -636,6 +655,8 @@ class Protokoll:
             c.trim(now)
         for dl in self.days.values():
             dl.trim(now)
+        for cl in self.curves.values():
+            cl.trim(now)
         self.windows.trim(now)
 
     def days_count(self, sub_id: str) -> int:

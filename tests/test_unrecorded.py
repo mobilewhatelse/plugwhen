@@ -35,9 +35,9 @@ class UnrecordedTests(unittest.TestCase):
 
     def test_sun_share_keeps_its_tables_out_of_the_database(self):
         """0.10.2: last charge, week, month and the sun windows change with every charge; the recorder keeps only the percent."""
-        # L10 (0.11.0): the costs per charge and week and their chart too
+        # L10 (0.11.0): the costs per charge and week and their chart too; the charge curve per band (0.11.0) as well
         self.assertEqual(unrecorded("sensor.py", "SunShareSensor"), {"last", "week", "month", "windows", "chart", "chart_alt",
-                                                                     "costs", "cost_chart", "cost_chart_alt"})
+                                                                     "costs", "cost_chart", "cost_chart_alt", "charge_curve"})
         src = (PKG / "sensor.py").read_text(encoding="utf-8")
         self.assertIn("SunShareSensor(plug, v),", src)
         for key in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days"):

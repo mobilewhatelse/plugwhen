@@ -846,6 +846,7 @@ class Plugwhen:
                 # state of charge rises (ChargeLog decides at the end; evcc's plugged state is per car and never shared)
                 row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
                                    soc=v.soc, shared=self._shares_plug(v))
+                self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
                 if row is not None and v.notify_done:   # 0.11.0: told in the next run ("charge done"), with the battery then
                     v.done_pending.append((row, None if v.soc_stale else v.soc))
                 busy = busy or row is not None or charges.open is not None
@@ -899,6 +900,65 @@ class Plugwhen:
         except Exception as err:  # noqa: BLE001 - the log must never disturb Plugwhen
             _LOGGER.debug("Plugwhen: local log (days) failed: %s", err)
 
+    def _curve_step(self, v: Vehicle, now: datetime, proto: Any, active: bool, kw: float | None, phases: int | None,
+                    charging: bool) -> None:
+        """0.11.0, charge curve step 1 (ladekurve.py): the mean power per state-of-charge band, only written down (the planning
+        does not use it, nothing is sent). The change of the state of charge counts from the state's own last change."""
+        try:
+            st = self._state(v.cfg.get(V_SOC))
+            soc = None if v.soc_stale else self._float(v.cfg.get(V_SOC))
+            soc_at = getattr(st, "last_changed", None) if st is not None else None
+            curve = proto.curve(v.sub_id)
+            # the flags (a look at the wallbox's entities) only where a band can come: from 79 % on, or while a piece runs
+            needed = charging and (soc is None or soc >= 79.0 or curve.pc is not None)
+            curve.step(now, active=active, kw=kw, soc=soc, soc_at=soc_at if isinstance(soc_at, datetime) else None,
+                       phases=phases, flags=self._curve_flags(v) if needed else (), charging=charging,
+                       capacity_kwh=v.cfg.get(V_CAPACITY))
+        except Exception as err:  # noqa: BLE001 - the curve must never disturb the log or Plugwhen
+            _LOGGER.debug("Plugwhen: charge curve step failed: %s", err)
+
+    def _curve_flags(self, v: Vehicle) -> list[str]:
+        """Why the charging power of this car may be artificially low now, or the data unclear (ladekurve.py): the guard holds
+        the current below the wallbox's maximum ("guard"), Plugwhen's own current ("own_current"), lower by hand or app
+        ("current_low"), a linked guard with a current that cannot be read ("guard_unknown"), sun mode or the mixed mode's sun
+        state or evcc pv/minpv ("sun"), a shared wallbox or plug sensor ("shared"), a stale state of charge ("soc_stale")."""
+        flags: list[str] = []
+        if v.soc_stale:
+            flags.append("soc_stale")
+        if self._shares_plug(v) or set(self.wallboxes(v)) & self.shared_wallboxes():
+            flags.append("shared")
+        try:
+            caps = self.wallbox_control(v) or {}
+        except Exception:  # noqa: BLE001 - without the detection nothing is known about the current
+            caps = {}
+        mode = self._state(caps.get("mode"))
+        if (caps.get("mode_sun") and mode is not None and str(mode.state) == str(caps["mode_sun"])) or (v.mix or {}).get("state") == "sun":
+            flags.append("sun")
+        elif v.cfg.get(V_EVCC_VEHICLE):
+            lpi = loadpoint_index(self.evcc_state, v.cfg[V_EVCC_VEHICLE])
+            if lpi is not None and str(lpi[1] or "") in ("pv", "minpv"):
+                flags.append("sun")
+        guard = bool(self.entry.options.get(O_WAECHTER))
+        eid, top = caps.get("current"), la.amps_of(caps.get("current_max"))
+        if not eid or top is None or caps.get("current_ambiguous"):
+            if guard:
+                flags.append("guard_unknown")
+            return flags
+        st = self._state(eid)
+        cur = la.amps_of(st.state) if st is not None and st.state not in _BAD else None
+        if cur is None:
+            if guard:
+                flags.append("guard_unknown")
+        elif float(cur) < float(top) - 1e-6:   # strict: any value below the maximum (rather nothing than wrong)
+            rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
+            if isinstance(rec, dict) and rec.get("set") is not None and la.same(cur, rec["set"]):
+                flags.append("own_current")
+            elif caps.get("current_source") == "guard" or eid in self._guard_currents():
+                flags.append("guard")
+            else:
+                flags.append("current_low")
+        return flags
+
     def _shares_plug(self, v: Vehicle) -> bool:
         """N6 (0.10.3): is this car's plug sensor also set for another car (one wallbox, two cars)? Then "plugged in" does not
         say which of them is at the wallbox. evcc's plugged state is per car and never shared."""
@@ -922,6 +982,10 @@ class Plugwhen:
         out["log_days"] = self.protokoll.days_count(v.sub_id)
         o = self.entry.options   # L10: costs in € per charge and week, the same rule for every mode (kosten.py)
         out["costs"] = kosten.costs(charges.rows, dt_util.now(), o.get(O_ENERGY_PRICE), o.get(O_FEED_IN))
+        try:   # 0.11.0: the charge curve (ladekurve.py), only to look at; no date, no clock time
+            out["charge_curve"] = self.protokoll.curve(v.sub_id).view()
+        except Exception:  # noqa: BLE001 - a display must never break the sensor
+            out["charge_curve"] = None
         return out
 
     def wallbox_start(self, v: Vehicle) -> dict[str, Any] | None:

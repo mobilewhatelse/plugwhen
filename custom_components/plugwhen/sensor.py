@@ -493,11 +493,11 @@ class ChargingHabitSensor(PlugwhenEntity, SensorEntity):
 class SunShareSensor(PlugwhenEntity, SensorEntity):
     """Sun share of charging: the share of the last measured charge that came from the house's own surplus (charging power minus
     grid power, at most the PV power). Attributes: `status` (ok, no_measurement, no_data), `last`, `week`, `month` (7 and 30 days),
-    the latest sun windows (forecast against measured surplus) and how many days the local log covers. From the local log only;
-    nothing of it is sent."""
+    the latest sun windows (forecast against measured surplus) and how many days the local log covers; 0.11.0 `charge_curve`, the
+    mean charging power per state-of-charge band from 80 % (ladekurve.py). From the local log only; nothing of it is sent."""
 
     _unrecorded_attributes = frozenset({"last", "week", "month", "windows", "chart", "chart_alt", "costs", "cost_chart",
-                                        "cost_chart_alt"})
+                                        "cost_chart_alt", "charge_curve"})
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_suggested_display_precision = 0
     _attr_icon = "mdi:solar-power-variant"
@@ -520,7 +520,8 @@ class SunShareSensor(PlugwhenEntity, SensorEntity):
     @_im_farbschema
     def extra_state_attributes(self) -> dict[str, Any]:
         d = self._data()
-        out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days", "costs")}
+        out = {k: d.get(k) for k in ("status", "can_measure", "charges", "last", "week", "month", "windows", "log_days", "costs",
+                                     "charge_curve")}   # 0.11.0: mean power per state-of-charge band (ladekurve.py)
         try:   # L10: the costs in € as bars per week (only with an energy price)
             out["cost_chart"], out["cost_chart_alt"] = chart_costs(d.get("costs"), self.hass.config.language)
         except Exception:  # noqa: BLE001 - a display must never break the sensor
