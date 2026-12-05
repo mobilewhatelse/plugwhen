@@ -67,6 +67,13 @@ energy per full charge; without date, place or id. In return Plugwhen uses the c
 of the same model while your car is still learning. Never names, places or passwords.
 [What exactly is sent](docs/MANUAL.md#share-anonymous-data-voluntary-and-feedback)
 
+## News (switch, default on)
+
+Independent of the above: the switch *News* shows short notes from the author on the dashboard (at most 3, plain text). Plugwhen
+fetches one fixed file at most every 12 hours; nothing is sent (no parameters, no id, no values), and like every web call the web
+server sees your IP address. Which notes fit is decided in your Home Assistant. Switch it off and nothing is fetched.
+[Details](docs/MANUAL.md#news-0110)
+
 ## Support
 
 Bug reports and questions go to the [issues](https://github.com/mobilewhatelse/plugwhen/issues).

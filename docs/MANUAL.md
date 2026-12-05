@@ -710,6 +710,24 @@ wallbox counter).
 
 The design is in [docs/ZUSCHNITT.md](ZUSCHNITT.md) (German).
 
+## News (0.11.0)
+
+The switch *News* on the integration's device (**default on**, independent of *Share anonymous data*) shows short notes from the
+author on *Today*, for example about a new function or a known problem: at most 3, title and a few sentences, plain text
+without links, in German or English. The card is there only while there is a note.
+
+- **What is sent:** nothing. Plugwhen fetches one fixed file (`https://www.aiwhatelse.eu/nachrichten/v1/nachrichten.json`) with a
+  plain GET, at most every 12 hours, in the background: no parameters, no id, no values, only `plugwhen` as User-Agent. Like
+  every call of a web page, the web server sees the IP address of your connection.
+- **Chosen here:** the file says for which product, versions, dates and set-up (wallbox, evcc, home battery, PV) a note is
+  meant; Plugwhen decides in your Home Assistant which ones fit. The server learns nothing about your set-up.
+- A note can have a number of days: it is then shown at most that many days from the day you first see it (kept across a
+  restart, an update and switching off and on).
+- **Never disturbs:** no connection, an error or a file that is too big (over 20 KB) or too slow (10 s) simply means no notes;
+  planning and switching go on unchanged. A note that does not follow the rules (link, HTML, template code, too long) is dropped,
+  never repaired. The text is shown as plain text, never as a template or Markdown.
+- **Off:** no fetch, the notes are gone at once. Attributes `news` and `news_card` of the switch.
+
 ## Share anonymous data (voluntary) and feedback
 
 **Off unless you switch it on.** The last step of the set-up asks, afterwards the switch *Share anonymous data* on the

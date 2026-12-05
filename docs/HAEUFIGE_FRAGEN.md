@@ -210,6 +210,11 @@ Schalter *Meldung: Ladung fertig* je Auto (standardmäßig aus): eine Meldung je
 Einstellungen in den Verbindungen: *Strompreis je kWh* und *Einspeisevergütung je kWh* (leerer Preis: keine Kostenanzeige). Eine Rechnung für alle Betriebsarten aus dem lokalen Ladeprotokoll: Netz-kWh mal Preis plus Sonnen-kWh mal entgangene Einspeisevergütung; eine Ladung ohne Sonnenmessung zählt als Netz. Balken der letzten 8 Wochen
 in *Ladeplan und Wallbox*, Attribut `costs` des Sensors *Sonnenanteil Laden*. evccs Sitzungskosten werden nicht gelesen.
 
+**Was ist die Karte *Neuigkeiten* und was sendet sie?**
+Kurze Hinweise des Autors (höchstens 3, nur Text, DE/EN), nur wenn es einen gibt. Schalter *Nachrichten* (standardmäßig an, unabhängig von *Anonyme Daten teilen*):
+ein einfacher GET einer festen Datei höchstens alle 12 Stunden, ohne Parameter, ohne Kennung, ohne Werte; der Webserver sieht wie bei jedem Aufruf die IP-Adresse.
+Welche Hinweise passen (Produkt, Version, Tage, Wallbox/evcc/Hausakku/PV), entscheidet dein Home Assistant. Fehler heißen: keine Hinweise, sonst nichts. Aus: kein Abruf, sofort weg.
+
 ## Lernen und Aus
 
 **In Lernen oder Aus wird nichts geschaltet. Sehe ich die neuen Regeln trotzdem?**

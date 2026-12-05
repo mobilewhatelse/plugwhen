@@ -503,6 +503,9 @@
       "weekly_day_6": {
         "name": "Wöchentlich voll laden am Sonntag"
       },
+      "news": {
+        "name": "Nachrichten"
+      },
       "pause_coupled": {
         "name": "Pause mit Wächter koppeln"
       },

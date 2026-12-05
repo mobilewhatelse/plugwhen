@@ -503,6 +503,9 @@
       "weekly_day_6": {
         "name": "Weekly full charge on Sunday"
       },
+      "news": {
+        "name": "News"
+      },
       "pause_coupled": {
         "name": "Link pause with Guard"
       },
