@@ -245,6 +245,11 @@ Settings in the connections: *Energy price per kWh* and *Feed-in tariff per kWh*
 the price plus sun kWh times the feed-in tariff given up; a charge without a sun measurement counts as grid. Bars of the last 8 weeks in *Charge plan and wallbox*, attribute
 `costs` of the sensor *Sun share charging*. evcc's session costs are not read.
 
+**What is the card *News* and what does it send?**
+Short notes from the author (at most 3, plain text, DE/EN), only when there is one. Switch *News* (default on, independent of *Share anonymous data*):
+a plain GET of one fixed file at most every 12 hours, no parameters, no id, no values; the web server sees the IP address as with every web call.
+Which notes fit (product, version, dates, wallbox/evcc/home battery/PV) is decided in your Home Assistant. Errors mean no notes, nothing else. Off: no fetch, gone at once.
+
 ## Learn and Off
 
 **In Learn or Off nothing is switched. Do I see the new rules anyway?**

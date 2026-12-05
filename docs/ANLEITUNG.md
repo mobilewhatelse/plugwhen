@@ -596,6 +596,25 @@ Das ist der Beleg, auf dem die Betriebsart „Direkt“ angeboten wird: erst wen
 mehrere Tage lang richtig gewesen wären (siehe „Bereit zum Schalten?“). Das Dashboard hat eine Karte *Lernmodus* mit der
 Entscheidung, dem Vergleich der letzten 7 Tage und dem Protokoll.
 
+## Nachrichten (0.11.0)
+
+Der Schalter *Nachrichten* am Gerät der Integration (**standardmäßig an**, unabhängig von *Anonyme Daten teilen*) zeigt kurze
+Hinweise des Autors auf *Heute*, zum Beispiel zu einer neuen Funktion oder einem bekannten Fehler: höchstens 3, Titel und ein paar
+Sätze, nur Text ohne Links, auf Deutsch oder Englisch. Die Karte ist nur da, wenn es einen Hinweis gibt.
+
+- **Was gesendet wird:** nichts. Plugwhen holt eine feste Datei (`https://www.aiwhatelse.eu/nachrichten/v1/nachrichten.json`) mit
+  einem einfachen GET, höchstens alle 12 Stunden, im Hintergrund: ohne Parameter, ohne Kennung, ohne Werte, nur `plugwhen` als
+  User-Agent. Wie bei jedem Aufruf einer Webseite sieht der Webserver die IP-Adresse deines Anschlusses.
+- **Ausgewählt wird bei dir:** In der Datei steht, für welches Produkt, welche Versionen, welche Tage und welche Einrichtung
+  (Wallbox, evcc, Hausakku, PV) ein Hinweis gedacht ist; Plugwhen entscheidet in deinem Home Assistant, welche passen. Der Server
+  erfährt nichts über deine Einrichtung.
+- Ein Hinweis kann eine Anzahl Tage haben: Dann erscheint er höchstens so viele Tage ab dem Tag, an dem du ihn zuerst siehst
+  (gemerkt über Neustart, Update und Aus- und Einschalten hinweg).
+- **Stört nie:** keine Verbindung, ein Fehler oder eine zu große (über 20 KB) oder zu langsame (10 s) Datei heißt einfach: keine
+  Hinweise; Planen und Schalten laufen unverändert weiter. Ein Hinweis, der die Regeln nicht einhält (Link, HTML, Vorlagen-Code,
+  zu lang), wird verworfen, nie repariert. Der Text erscheint als reiner Text, nie als Vorlage oder Markdown.
+- **Aus:** kein Abruf, die Hinweise sind sofort weg. Attribute `news` und `news_card` am Schalter.
+
 ## Anonyme Daten teilen (freiwillig) und Rückmeldung
 
 **Aus, solange du es nicht einschaltest.** Der letzte Schritt der Einrichtung fragt danach, danach der Schalter *Anonyme Daten
