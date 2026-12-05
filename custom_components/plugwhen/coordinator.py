@@ -1517,7 +1517,8 @@ class Plugwhen:
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Plugwhen: news: %s", err)
         finally:
-            self._news["at"] = now.isoformat()
+            if self.news_on:   # switched off meanwhile: no time kept, on again fetches with the next cycle (review 05.12.2026, N4)
+                self._news["at"] = now.isoformat()
             self._news_busy = False
             self._evcc_store.async_delay_save(self._evcc_data, 5)
         async_dispatcher_send(self.hass, self.signal)

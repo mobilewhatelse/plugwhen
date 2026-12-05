@@ -99,6 +99,23 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(len(f.calls), 1)                                # off: no fetch
         self.assertEqual(p.news_now, [])
 
+    def test_off_and_on_while_a_fetch_runs_fetches_with_the_next_cycle(self):
+        # review 05.12.2026, N4: switched off while the fetch ran, its end wrote "at" into the fresh memory, so after on again
+        # nothing was fetched for up to 12 hours although "with the next cycle" was promised
+        p, f = plugwhen(), Fetch([entry_item()])
+        with mock.patch.object(co.nachrichten, "abrufen", f):
+            asyncio.run(p._news_step(T0))                                # the fetch starts in the background
+        with mock.patch("homeassistant.helpers.dispatcher.async_dispatcher_send", lambda *a: None):
+            p.set_news(False)
+        tick(p, T0, f)                                                   # ... and ends while the switch is off
+        self.assertEqual(p.news_now, [])
+        self.assertIsNone(p._news.get("at"))
+        with mock.patch("homeassistant.helpers.dispatcher.async_dispatcher_send", lambda *a: None):
+            p.set_news(True)
+        tick(p, T0 + timedelta(minutes=5), f)
+        self.assertEqual(len(f.calls), 2)                                # fetched again with the next cycle
+        self.assertEqual([n["id"] for n in p.news_now], ["a"])
+
     def test_at_most_every_twelve_hours_and_in_the_background(self):
         p, f = plugwhen(), Fetch([entry_item()])
         with mock.patch.object(co.nachrichten, "abrufen", f):
