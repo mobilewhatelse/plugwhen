@@ -11,7 +11,7 @@ of its pause select. The one set last wins, the other follows by reading only (`
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
@@ -24,8 +24,14 @@ SOURCES = ("hand", "partner")   # hand: entered here; partner: followed the othe
 
 
 def until_for(now: datetime, option: str) -> datetime | None:
+    """The end of a pause of `option` from `now`, in real hours (review 05.12.2026, A4: on the nights the clocks change Python's
+    wall-clock sum made 8 h a pause of 7 or 9 h, and 24 h one of 25 h, more than "at most one day"); in the zone of `now`."""
     hours = OPTIONS.get(option, 0)
-    return now + timedelta(hours=hours) if hours else None
+    if not hours:
+        return None
+    if now.tzinfo is None:
+        return now + timedelta(hours=hours)
+    return (now.astimezone(timezone.utc) + timedelta(hours=hours)).astimezone(now.tzinfo)
 
 
 def departure_at_risk(now: datetime, until: datetime | None, departure: datetime | None, need_kwh: float | None,

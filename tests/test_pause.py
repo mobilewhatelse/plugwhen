@@ -31,6 +31,17 @@ class PauseTests(unittest.TestCase):
         self.assertEqual(until_for(T0, "2h"), T0 + timedelta(hours=2))
         self.assertIsNone(until_for(T0, "unknown"))
 
+    def test_until_counts_real_hours_over_the_clock_change(self):
+        # review 05.12.2026, A4: wall-clock hours made 8 h a 7 h pause in spring and 9 h in autumn, 24 h even 25 h ("at most a day")
+        from zoneinfo import ZoneInfo
+        vie = ZoneInfo("Europe/Vienna")
+        for now in (datetime(2027, 3, 27, 22, 0, tzinfo=vie), datetime(2027, 10, 30, 22, 0, tzinfo=vie)):
+            for option, hours in (("8h", 8), ("24h", 24), ("1h", 1)):
+                until = until_for(now, option)
+                real = until.astimezone(timezone.utc) - now.astimezone(timezone.utc)
+                self.assertEqual(real, timedelta(hours=hours), (now, option))
+                self.assertEqual(until.tzinfo, vie)
+
     def test_start_is_an_entry_by_hand(self):
         p = Pause()
         p.start(T0, "2h")
