@@ -1580,6 +1580,12 @@ class Plugwhen:
             p = replace(p, km_typical=t["km"], km_high=high, samples=max(p.samples, MIN_SAMPLES), home_charge_share=None)
         return p
 
+    def _long_days(self, v: Vehicle, dep: datetime | None) -> bool:
+        """The switch "Plan with the longest day" - a calendar trip with kilometres has no usual day: its range (with the margin of
+        15 %) always counts, the switch off never takes the margin away (review 05.12.2026, A1/B1)."""
+        t = self._trip_at(v, dep)
+        return v.long_days or bool(t and t.get("range_km"))
+
     @staticmethod
     def _need_mode(v: Vehicle) -> str:
         """How the reserve counts: left after the trip (the default: trip plus reserve) or the least range at the departure."""
@@ -2649,7 +2655,7 @@ class Plugwhen:
         def target(weekday: int, dep: datetime | None = None) -> float:
             cal = self._trip_at(v, dep) is not None
             t = compute_need(self._plan_for(v, dep, weekday), v.reserve_km, None, capacity, v.consumption,
-                             learn_km=v.learn_km or cal, long_days=v.long_days, min_soc=self._min_soc(v), mode=self._need_mode(v)).target_soc
+                             learn_km=v.learn_km or cal, long_days=self._long_days(v, dep), min_soc=self._min_soc(v), mode=self._need_mode(v)).target_soc
             if dep is not None and dep == v.departure and v.need is not None and v.need.source in ("ahead", "evening_before"):
                 t = max(t, (v.ahead or {}).get("wanted_soc") or v.need.target_soc)   # a fill for several days: evcc charges to it too
             if dep is not None and v.weekly_full and self._weekly_applies(v, now, dep):   # once a week full also into evcc
@@ -3425,7 +3431,7 @@ class Plugwhen:
         v.need = compute_need(
             v.plan, v.reserve_km, v.soc, float(v.cfg.get(V_CAPACITY) or 60.0), v.consumption,
             learn_km=v.learn_km or v.departure_source == "calendar", efficiency=self.efficiency_of(v), min_soc=self._min_soc(v),
-            mode=self._need_mode(v), long_days=v.long_days)
+            mode=self._need_mode(v), long_days=self._long_days(v, v.departure))
         v.need_must, v.ahead = v.need, None
         v.weekly_bonus = False
 
