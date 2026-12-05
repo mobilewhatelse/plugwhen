@@ -28,7 +28,7 @@ from .const import (
 )
 from dataclasses import replace
 
-from . import applied, direct_stats, fehlerbericht as fb, flotte, kosten
+from . import applied, direct_stats, fehlerbericht as fb, flotte, kosten, nachrichten
 from . import ladeprotokoll as lp
 from . import rueckmeldung as rm
 
@@ -211,6 +211,19 @@ def weekly_text(v: Vehicle, now: datetime) -> str | None:
     return head + ("läuft, " if v.weekly_active else "") + until
 
 
+def load_news(raw: Any) -> dict[str, Any]:
+    """The news part of the store, whatever was kept: {"at", "items", "gesehen"} with the right types, else left out."""
+    raw = raw if isinstance(raw, dict) else {}
+    out: dict[str, Any] = {}
+    if isinstance(raw.get("at"), str):
+        out["at"] = raw["at"]
+    if isinstance(raw.get("items"), list):
+        out["items"] = raw["items"]
+    if isinstance(raw.get("gesehen"), dict):
+        out["gesehen"] = raw["gesehen"]
+    return out
+
+
 def err_text(err: BaseException) -> str:
     """Readable error text: some errors (e.g. a timeout) have no text of their own; then at least their kind."""
     if isinstance(err, TimeoutError):
@@ -236,6 +249,12 @@ class Plugwhen:
         # fleet values (flotte.py): {"autos": {sub_id: {"bis", "gemeldet"}}, "schluessel", "gueltig_bis", "modelle", "at"}
         self._fleet: dict[str, Any] = {}
         self._fleet_busy = False
+        # news tile (nachrichten.py, 0.11.0): own switch, default on; {"at", "items", "gesehen"} kept in the evcc store
+        self.news_on = True
+        self._news: dict[str, Any] = {}
+        self._news_busy = False
+        self._news_has: set[str] = set()
+        self.news_now: list[dict[str, str]] = []
         self.vehicles: dict[str, Vehicle] = {}
         self._unsub = None
         self._unsub_states = None
@@ -310,6 +329,7 @@ class Plugwhen:
         self._geo = ev.get("geo", {}) if isinstance(ev.get("geo"), dict) else {}
         self._usage = ev.get("usage", {}) if isinstance(ev.get("usage"), dict) else {}
         self._fleet = ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
+        self._news = load_news(ev.get("nachrichten"))
         if not self._usage.get("seit"):   # only for the rough class "running since"; stays here, never sent as a date
             created = getattr(self.entry, "created_at", None)
             self._usage["seit"] = (created if isinstance(created, datetime) else dt_util.now()).isoformat()
@@ -699,6 +719,7 @@ class Plugwhen:
         await self._refresh_evcc(now)
         self._usage_step(now)
         self._fleet_step(now)
+        await self._news_step(now)
         for v in self.vehicles.values():
             if v.cfg.get(V_CALENDAR) and (v.trips_at is None or now - v.trips_at >= TRIPS_REFRESH):
                 await self._refresh_trips(v, now)
@@ -1296,7 +1317,7 @@ class Plugwhen:
 
     def _evcc_data(self) -> dict[str, Any]:
         return {"written": self._written, "routes": self._routes, "direct": self._direct, "geo": self._geo, "usage": self._usage,
-                "flotte": self._fleet}
+                "flotte": self._fleet, "nachrichten": getattr(self, "_news", {})}
 
     # ---------- fleet values (flotte.py): trip days out, models in; only with sharing, never disturbs ----------
 
@@ -1372,6 +1393,84 @@ class Plugwhen:
             self._fleet["at"] = now.isoformat()   # sent or not: next try tomorrow
             self._fleet_busy = False
             self._evcc_store.async_delay_save(self._evcc_data, 5)
+
+    # ---------- news tile (nachrichten.py, 0.11.0): a plain GET, chosen here, never disturbs ----------
+
+    async def _news_needs(self) -> set[str]:
+        """What is set up, for the `needs` of an entry (worked out here, never sent): wallbox, evcc, pv, battery."""
+        has: set[str] = set()
+        o = self.entry.options
+        if any(self.wallboxes(v) or v.cfg.get(V_WALLBOX_SWITCH) or v.cfg.get(V_WALLBOX_CURRENT) for v in self.vehicles.values()):
+            has.add("wallbox")
+        if o.get(O_EVCC_URL) or any(v.cfg.get(V_EVCC_VEHICLE) for v in self.vehicles.values()):
+            has.add("evcc")
+        if o.get(O_PV_POWER):
+            has.add("pv")
+        try:   # the Energy dashboard: solar panels and a home battery
+            from homeassistant.components.energy.data import async_get_manager
+
+            manager = await async_get_manager(self.hass)
+            kinds = {s.get("type") for s in (manager.data or {}).get("energy_sources", [])}
+            has |= {"pv"} if "solar" in kinds else set()
+            has |= {"battery"} if "battery" in kinds else set()
+        except Exception:  # noqa: BLE001 - without the Energy dashboard: only what Plugwhen knows itself
+            pass
+        return has
+
+    def _news_show(self, now: datetime) -> None:
+        """Choose what to show today and keep the first showing per id (nachrichten.merken)."""
+        today = dt_util.as_local(now).date()
+        items, seen = self._news.get("items") or [], self._news.get("gesehen") or {}
+        self.news_now = nachrichten.auswaehlen(items, today, DOMAIN, self._version()[0], self._news_has, self._lang(), seen)
+        new = nachrichten.merken(seen, self.news_now, items, today)
+        if new != seen:
+            self._news["gesehen"] = new
+            self._evcc_store.async_delay_save(self._evcc_data, 5)
+
+    async def _news_step(self, now: datetime) -> None:
+        if not self.news_on:
+            return
+        try:
+            self._news_has = await self._news_needs()
+            self._news_show(now)
+        except Exception as err:  # noqa: BLE001 - news never disturb the planning
+            _LOGGER.debug("Plugwhen: news: %s", err)
+            self.news_now = []
+        if not self._news_busy and nachrichten.faellig(self._news.get("at"), now):
+            self._news_busy = True
+            self.entry.async_create_background_task(self.hass, self._news_run(now), f"{DOMAIN} news")
+
+    async def _news_run(self, now: datetime) -> None:
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+        from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+        try:
+            items = await nachrichten.abrufen(async_get_clientsession(self.hass))   # [] on any failure
+            if self.news_on:   # switched off meanwhile: nothing kept
+                self._news["items"] = items
+                self._news_show(now)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Plugwhen: news: %s", err)
+        finally:
+            self._news["at"] = now.isoformat()
+            self._news_busy = False
+            self._evcc_store.async_delay_save(self._evcc_data, 5)
+        async_dispatcher_send(self.hass, self.signal)
+
+    def set_news(self, on: bool) -> None:
+        """The switch *News*: off = the news gone at once and nothing fetched; the first showings stay (no comeback)."""
+        from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+        self.news_on = bool(on)
+        if not on:
+            self.news_now = []
+            self._news = {"gesehen": self._news.get("gesehen") or {}}   # on again: fetched with the next cycle
+            self._evcc_store.async_delay_save(self._evcc_data, 5)
+        async_dispatcher_send(self.hass, self.signal)
+
+    def news_attributes(self) -> dict[str, Any]:
+        news = self.news_now if self.news_on else []
+        return {"news": news, "news_card": nachrichten.karte(news)}
 
     def usage_extras(self, now: datetime) -> dict[str, Any] | None:
         """The extra values of the weekly statistics (only while sharing): condensed, rounded."""

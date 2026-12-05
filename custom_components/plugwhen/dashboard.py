@@ -11,7 +11,7 @@ from typing import Any
 
 # the entities of Plugwhen itself (key -> domain), found by the dashboard service; each part only appears with its entities
 MAIN_KEYS = {"feedback_text": "text", "feedback_send": "button", "share_usage": "switch", "feedback_report": "button",
-             "pause": "select", "pause_coupled": "switch"}
+             "pause": "select", "pause_coupled": "switch", "news": "switch"}
 
 # key of the entity (the end of its unique id) -> domain
 ENTITY_KEYS = {
@@ -824,6 +824,8 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
     if main_ids and "pause" in main_ids:   # 0.11.0: the pause in the settings, a line on Today while it runs
         tabs["settings"].insert(1, pause_section(main_ids, t, bool(waechter)))
         tabs["overview"].insert(0, pause_line(main_ids["pause"], t))
+    if main_ids and "news" in main_ids:   # 0.11.0: the news card on Today, after the pause line; nothing while there are none
+        tabs["overview"].insert(1 if "pause" in main_ids else 0, news_section(main_ids["news"], language))
     if main_ids and "share_usage" in main_ids:   # quiet, only while sharing is off: what the fleet values would bring
         n = 1   # after the controls (of the first car)
         tabs["settings"].insert(n, fleet_off_section(main_ids["share_usage"], language))
@@ -866,6 +868,19 @@ WAECHTER_TEXT = {
            f"Free in the [Marketplace]({WAECHTER_LINK}) · more at [aiwhatelse.eu/spitzenwaechter](https://www.aiwhatelse.eu/spitzenwaechter/?lang=en)\n\n"
            "*After installing it: create the dashboard again, then this card disappears.*"),
 }
+
+
+NEWS_HEAD = {"de": "Neuigkeiten", "en": "News"}
+
+
+def news_section(news_id: str, lang: str | None) -> dict:
+    """On Today (0.11.0, nachrichten.py): the news chosen in the house, only while the switch *News* is on and there is one.
+    The attribute `news_card` is already plain text (nachrichten.sicher); a template only prints it, it is never evaluated."""
+    head = NEWS_HEAD["de" if str(lang or "").lower().startswith("de") else "en"]
+    return {"type": "grid", "cards": [{
+        "type": "conditional", "conditions": [{"condition": "state", "entity": news_id, "state": "on"}],
+        "card": {"type": "markdown", "show_empty": False,
+                 "content": "{% set n = state_attr('" + news_id + "', 'news_card') %}{% if n %}### " + head + "\n\n{{ n }}{% endif %}"}}]}
 
 
 def pause_section(ids: dict[str, str], t: dict[str, str], waechter: bool) -> dict:
@@ -923,7 +938,8 @@ def feedback_section(ids: dict[str, str], lang: str | None) -> list[dict]:
         {"type": "markdown", "content": text},
         {"type": "entities", "show_header_toggle": False, "entities": [
             {"entity": ids["feedback_text"], "name": f_text}, {"entity": ids["feedback_send"], "name": f_send},
-            {"entity": ids["share_usage"], "name": f_share}]},
+            {"entity": ids["share_usage"], "name": f_share},
+            *([{"entity": ids["news"], "name": "Nachrichten" if de else "News"}] if ids.get("news") else [])]},
     ]}]
     if ids.get("feedback_report"):   # a group of its own: found at once when something does not work
         out.append({"type": "grid", "cards": [

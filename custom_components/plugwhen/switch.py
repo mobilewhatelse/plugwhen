@@ -1,7 +1,7 @@
 """Switches per vehicle (the last state is restored after a restart): learn the kilometres per weekday, warn (both default on),
 once a week full (default off), the message "charge done" (default off, 0.11.0), the mixed mode of a next-trip wallbox
 (default on, 0.11.0), the charging current to plan (default off, 0.11.0). Of Plugwhen itself: share anonymous data,
-link the pause with the guard's (default on, 0.11.0)."""
+link the pause with the guard's (default on, 0.11.0), news (default on, 0.11.0)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddC
         add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v),
              CurrentPlanSwitch(plug, v), LongDaysSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
-    add([ShareSwitch(plug), PauseCoupledSwitch(plug)])
+    add([ShareSwitch(plug), PauseCoupledSwitch(plug), NewsSwitch(plug)])
 
 
 class LearnKmSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
@@ -194,6 +194,38 @@ class ShareSwitch(PlugwhenMainEntity, SwitchEntity, RestoreEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         self.plug.share_usage = False
+        self.async_write_ha_state()
+
+
+class NewsSwitch(PlugwhenMainEntity, SwitchEntity, RestoreEntity):
+    """*News* (0.11.0, default on, independent of sharing; nachrichten.py): on = the short texts of our server are fetched at
+    most every 12 hours and the ones for this house shown on the dashboard; off = no fetch and the news gone at once."""
+
+    _attr_icon = "mdi:newspaper-variant-outline"
+    _unrecorded_attributes = frozenset({"news", "news_card"})
+
+    def __init__(self, plug) -> None:
+        super().__init__(plug, "news")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.plug.news_on = last is None or last.state != "off"   # default on
+
+    @property
+    def is_on(self) -> bool:
+        return self.plug.news_on
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return self.plug.news_attributes()
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.plug.set_news(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.plug.set_news(False)
         self.async_write_ha_state()
 
 
