@@ -38,7 +38,7 @@ def plugwhen() -> co.Plugwhen:
 KEYS = {
     "ahead:2026-12-02": "ahead", "2026-12-02:plug_in": "remind", "2026-12-02:plug_evening": "remind",
     "2026-12-02:not_reachable": "warn", "2026-12-02:too_late": "warn", "safety-2026-12-02-x": "safety", "safety-2026-12-02-x-failed": "safety",
-    "done:2026-12-01T20:00": "done", "pause-2026-12-01T23:00-2026-12-02T05:00": "pause", "switch_ready": "learn",
+    "done:2026-12-01T20:00": "done", "pause-2026-12-01T23:00-2026-12-02T05:00": "warn", "switch_ready": "learn",
     "route:2026-12-02T08:00:Termin": "info", "unknown": "info", "": "info",
 }
 

@@ -287,6 +287,32 @@ class PauseTests(Patched):
         run(p._act_once(T0 + timedelta(minutes=30)))
         self.assertEqual(len([d for d in phone(p) if "20,0 kWh" in d["message"]]), 1)   # once per pause
 
+    def test_a_lower_current_on_the_wallbox_counts_for_the_pause_warning(self):
+        # review 05.12.2026, A5: 6 A set on the wallbox by hand (4.14 kW): 20 kWh take about 4.8 h, the latest start lies in a pause
+        # of 4 h. Counted with the car's 11 kW (before) it was 07:11 after the pause began and nothing was told
+        amps = "number.wb_ladestrom"
+        caps = {**CAPS_MODE, "current": amps, "current_kind": "number", "current_min": 6, "current_max": 16,
+                "current_source": "device", "current_ambiguous": False}
+        p = plugwhen({MODE: "Eco", amps: "6"}, caps)
+        p._meter_ids = lambda v, now=None: {}
+        v = car(p)
+        v.departure = T0 + timedelta(hours=9)
+        v.need_must = Need(km=100, kwh=18, target_soc=70.0, charge_kwh=20.0, reachable=True, source="learned")
+        run(p.async_set_pause("4h"))
+        drain(p)
+        self.assertEqual(len([d for d in phone(p) if "20,0 kWh" in d["message"]]), 1)
+        # review 05.12.2026, N3: in "Latest messages" a warning (orange), not a pause entry
+        self.assertEqual([m["k"] for m in p._messages["sub"] if "20,0 kWh" in m["text"]], ["warn"])
+
+    def test_the_pause_warning_is_kept_as_a_warning_also_without_a_phone(self):
+        p = plugwhen({MODE: "Eco"})
+        v = car(p, notify="")
+        v.departure = T0 + timedelta(hours=9)
+        v.need_must = Need(km=100, kwh=18, target_soc=70.0, charge_kwh=20.0, reachable=True, source="learned")
+        run(p.async_set_pause("8h"))
+        drain(p)
+        self.assertEqual([m["k"] for m in p._messages["sub"] if "20,0 kWh" in m["text"]], ["warn"])
+
     def test_a_short_pause_is_not_told(self):
         p = plugwhen({MODE: "Eco"})
         v = car(p)

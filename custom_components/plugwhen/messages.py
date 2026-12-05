@@ -242,9 +242,10 @@ def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tup
 
 def message_kind(key: str | None) -> str:
     """The kind of a message for the timeline of "Latest messages", from its sent key: ahead (heads-up), warn (the car will not
-    be ready), remind (plug in), safety, done, pause, learn (learn mode through); anything else info."""
+    be ready; also "pause-", a pause over the latest start, review 05.12.2026, N3), remind (plug in), safety, done, learn
+    (learn mode through); anything else info. The pause's own messages (start, end) are kept with the kind pause directly."""
     k = str(key or "")
-    for prefix, kind in (("ahead:", "ahead"), ("safety-", "safety"), ("done:", "done"), ("pause-", "pause"), ("switch_ready", "learn")):
+    for prefix, kind in (("ahead:", "ahead"), ("safety-", "safety"), ("done:", "done"), ("pause-", "warn"), ("switch_ready", "learn")):
         if k.startswith(prefix):
             return kind
     if len(k) > 11 and k[4] == "-" and k[10] == ":":   # "YYYY-MM-DD:<notice kind>" (notice.dedupe_key, reminder_key)

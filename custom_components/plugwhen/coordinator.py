@@ -521,8 +521,9 @@ class Plugwhen:
             until = self.pause.until
             need = v.need_must if v.need_must is not None else v.need
             kwh = need.charge_kwh if need is not None and v.soc is not None else None
+            # the power the wallbox can charge with now: a lower current known on it counts (review 05.12.2026, A5)
             if v.mode not in ("direct", "evcc") or v.plugged is False or not departure_at_risk(
-                    now, until, v.departure, kwh, float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX)),
+                    now, until, v.departure, kwh, self._charge_kw(v, None, now),
                     lead_min=int((v.throttle or {}).get("lead_min") or 0)):
                 return
             key = f"pause-{until.isoformat()}-{v.departure.isoformat()[:16]}"
@@ -538,7 +539,7 @@ class Plugwhen:
             services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x] if v.notice_enabled else []
             if not (services and await self._deliver(v, services, title, message, key)):
                 remember_sent(sent, key, SENT_KEEP)
-                self._remember_message(v, message, "pause")
+                self._remember_message(v, message, message_kind(key))   # a warning, as when delivered (review 05.12.2026, N3)
                 self._store.async_delay_save(self._store_data, 10)
         except Exception as err:  # noqa: BLE001 - a message must never stop the pause
             _LOGGER.warning("Plugwhen: pause warning for %s not sent: %s", v.name, err)
