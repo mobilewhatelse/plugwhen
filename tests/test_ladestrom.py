@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
 
-from ladestrom import (GRACE, MIN_GAP, PENDING_MAX, amps_for, amps_of, capped_kw, decide, hold_rule, option_for,  # noqa: E402
-                       phases_guess, release_reason, view, view_released)
+from ladestrom import (GRACE, MIN_GAP, PENDING_MAX, amps_for, amps_of, capped_kw, decide, hold_rule, on_remove,  # noqa: E402
+                       option_for, phases_guess, release_reason, view, view_released)
 
 TZ = timezone(timedelta(hours=1))
 T0 = datetime(2026, 12, 3, 2, 15, tzinfo=TZ)
@@ -263,6 +263,30 @@ class ViewReleasedTests(unittest.TestCase):
     def test_nothing_without_a_record(self):
         self.assertIsNone(view_released(None, T0))
         self.assertIsNone(view_released({"reason": "x"}, T0))
+
+
+class OnRemoveTests(unittest.TestCase):
+    """Removing Plugwhen (review 05.12.2026, A2/B3): its own lowered current goes back once, only where that is sure."""
+
+    REC = {"entity": "number.wb", "set": 6, "orig": 16, "at": T0.isoformat(), "seen": True}
+
+    def test_own_value_still_there_goes_back(self):
+        self.assertEqual(on_remove(dict(self.REC), "6"), 16)
+        self.assertEqual(on_remove(dict(self.REC), "6 A"), 16)
+
+    def test_changed_from_outside_stays(self):
+        self.assertIsNone(on_remove(dict(self.REC), "10"))   # the guard or the user lowered or raised it: not Plugwhen's
+        self.assertIsNone(on_remove(dict(self.REC), "16"))   # already back
+
+    def test_guard_still_throttles_or_hands_off_stays(self):
+        self.assertIsNone(on_remove({**self.REC, "pending": T0.isoformat()}, "6"))   # the guard holds Plugwhen's value as original
+        self.assertIsNone(on_remove({**self.REC, "foreign": True}, "6"))
+
+    def test_unknown_or_nothing_stays(self):
+        self.assertIsNone(on_remove(dict(self.REC), None))                    # wallbox not reachable
+        self.assertIsNone(on_remove(None, "6"))
+        self.assertIsNone(on_remove({"entity": "number.wb", "set": 6}, "6"))  # no original known: never guessed
+        self.assertIsNone(on_remove({"entity": "number.wb", "orig": 16}, "6"))
 
 
 if __name__ == "__main__":

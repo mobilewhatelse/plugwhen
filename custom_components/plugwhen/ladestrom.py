@@ -186,6 +186,18 @@ def decide(rec: dict[str, Any], *, active: bool, a: Any, current: Any, current_m
     return ("set", value) if value is not None else (None, "same")
 
 
+def on_remove(rec: dict[str, Any] | None, current: Any) -> int | float | None:
+    """The current to give back once when Plugwhen is removed (review 05.12.2026, A2/B3), None = nothing. Only where it is sure: the
+    wallbox still shows Plugwhen's own value and its original is known. Not while a give-back waits for the guard (`pending`: the
+    guard throttles and took Plugwhen's value as its original) or after a change from outside (`foreign`): a value written now could
+    break the guard's throttling or undo the user's. A reload or restart never calls this (nothing is switched then)."""
+    if not isinstance(rec, dict) or rec.get("pending") or rec.get("foreign"):
+        return None
+    cur, written, orig = amps_of(current), amps_of(rec.get("set")), amps_of(rec.get("orig"))
+    if cur is None or written is None or orig is None or not same(cur, written) or same(orig, cur):
+        return None
+    return _int(float(orig))
+
 def view(rec: dict[str, Any] | None, why: str | None, entity: str | None = None) -> dict[str, Any] | None:
     """The attribute `current` of the plan sensor (only shown); None while nothing is to do."""
     if rec is None and why is None:

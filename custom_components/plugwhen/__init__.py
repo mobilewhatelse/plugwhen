@@ -153,6 +153,53 @@ async def async_unload_entry(hass: HomeAssistant, entry: PlugwhenEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Plugwhen is removed (never on a reload, restart or update; review 05.12.2026, A2/B3): a charging current Plugwhen lowered
+    (*Charging current to plan*) goes back once to its original, only where that is sure (ladestrom.on_remove). Everything else
+    stays as it is; nothing here may stop the removal."""
+    import logging
+
+    from homeassistant.helpers.storage import Store
+
+    from . import ladestrom as la
+
+    log = logging.getLogger(__name__)
+    try:
+        data = await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.evcc").async_load()
+    except Exception as err:  # noqa: BLE001
+        log.debug("Plugwhen: store not read on removal: %s", err)
+        return
+    direct = data.get("direct") if isinstance(data, dict) else None
+    if not isinstance(direct, dict):
+        return
+    for mine in direct.values():
+        rec = mine.get(la.KEY) if isinstance(mine, dict) else None
+        eid = rec.get("entity") if isinstance(rec, dict) else None
+        if not isinstance(eid, str) or "." not in eid:
+            continue
+        st = hass.states.get(eid)
+        state = st.state if st is not None and st.state not in ("unavailable", "unknown") else None
+        value = la.on_remove(rec, state)
+        if value is None:
+            log.info("Plugwhen removed: charging current of %s left as it is (not sure it is Plugwhen's own value)", eid)
+            continue
+        domain = eid.split(".", 1)[0]
+        try:
+            if domain in ("select", "input_select"):
+                option = la.option_for(value, (st.attributes or {}).get("options"))
+                if option is None:
+                    log.warning("Plugwhen removed: %s has no entry with %s A, left as it is", eid, value)
+                    continue
+                await hass.services.async_call(domain, "select_option", {"entity_id": eid, "option": option}, blocking=True)
+            elif domain in ("number", "input_number"):
+                await hass.services.async_call(domain, "set_value", {"entity_id": eid, "value": value}, blocking=True)
+            else:
+                continue
+            log.info("Plugwhen removed: charging current of %s given back (%s A)", eid, value)
+        except Exception as err:  # noqa: BLE001
+            log.warning("Plugwhen removed: charging current of %s not given back: %s", eid, err)
+
+
 async def _reload(hass: HomeAssistant, entry: PlugwhenEntry) -> None:
     plug = getattr(entry, "runtime_data", None)
     # only reload for something the running Plugwhen does not use yet: a number on the dashboard wrote and applied a car's
