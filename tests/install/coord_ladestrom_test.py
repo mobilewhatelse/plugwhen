@@ -254,6 +254,26 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(p._direct["sub"]["amps"].get("pending"))
         self.assertEqual(p._charge_kw(v, None, at(13, 5)), 11.0)
 
+    def test_a_long_pending_give_back_counts_like_a_long_throttle(self):
+        # review 05.12.2026, A3 a: the guard still holds 8 A below Plugwhen's value - as without a memory, only once it stood
+        # LOW_HOLD (60 min) it counts for the power; before, the full power counted for up to PENDING_MAX (6 h)
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(13, 5), each=lambda t: p.states.update({AMPS: "8"}) if t == at(12, 50) else None)
+        self.assertTrue(p._direct["sub"]["amps"].get("pending"))
+        self.assertEqual(p._charge_kw(v, None, at(13, 5)), 11.0)
+        self.assertEqual(p._charge_kw(v, None, at(13, 50)), 11.0)
+        self.assertAlmostEqual(p._charge_kw(v, None, at(14, 10)), 5.52)
+
+    def test_an_old_low_mark_is_dropped_while_plugwhen_holds_its_value(self):
+        # review 05.12.2026, A3 b: a low mark from before Plugwhen's own window must not make a new throttle count at once
+        # (left e.g. while "charge now" ran from the safety check and the step without a memory never saw the full current)
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(12), at(12, 20))
+        self.assertIsNotNone(p._direct["sub"]["amps"].get("set"))
+        p._direct["sub"]["amps_low"] = at(9).isoformat()
+        self.assertEqual(p._charge_kw(v, None, at(12, 20)), 11.0)
+        self.assertNotIn("amps_low", p._direct["sub"])
+
     def test_raised_from_outside_keeps_hands_off(self):
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE, plan=grid_plan({at(12, 30): 4.0}))
         seq = drive(p, v, at(12), at(13, 30), each=lambda t: p.states.update({AMPS: "16"}) if t == at(12, 20) else None)

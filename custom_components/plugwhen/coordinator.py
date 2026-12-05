@@ -2184,7 +2184,7 @@ class Plugwhen:
     def _charge_kw(self, v: Vehicle, caps: dict[str, Any] | None, now: datetime) -> float:
         """The power the latest start and the safety check count with (review 01.12.2026, fund 1): the car's power, less when the
         current on the wallbox is clearly below its maximum and not Plugwhen's own value (left lower by hand, or by the guard for
-        longer than `LOW_HOLD`; a give-back that still waits counts full, review 2, A). Only in the mode direct; anything unknown:
+        longer than `LOW_HOLD`, review 2, A; a give-back that waits for the guard counts the same way, review 05.12.2026, A3). Only in the mode direct; anything unknown:
         the car's power."""
         full = float(v.cfg.get(V_CHARGE_MAX, DEFAULT_CHARGE_MAX))
         if v.mode != "direct":
@@ -2195,8 +2195,12 @@ class Plugwhen:
             if not eid or caps.get("current_ambiguous") or caps.get("current_max") is None:
                 return full
             rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
-            if isinstance(rec, dict) and rec.get("set") is not None:
-                return full   # Plugwhen's own value: given back before next trip, at the window's end or once the guard lets go
+            if isinstance(rec, dict) and rec.get("set") is not None and not rec.get("pending"):
+                # Plugwhen's own value: given back before next trip or at the window's end. An old low mark goes (review 05.12.2026,
+                # A3 b: it would make a later throttle count at once). A give-back waiting for the guard (`pending`, the guard
+                # throttles below Plugwhen's value) counts like a throttle without a memory below (A3 a)
+                (self._direct.get(v.sub_id) or {}).pop("amps_low", None)
+                return full
             st = self.hass.states.get(eid)
             if st is None or st.state in _BAD:
                 return full
