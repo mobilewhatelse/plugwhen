@@ -278,7 +278,7 @@ def main():
 
     time.sleep(15)
     ents = states_like("testauto")
-    log(len(ents) == 33, "entities of the vehicle exist (33 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, the mixed-operation switch and choice, the charging current for planning, charging in the sun, 'Charge now' and 'Message: charge done')",
+    log(len(ents) == 34, "entities of the vehicle exist (34 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, the mixed-operation switch and choice, the charging current for planning, charging in the sun, 'Charge now', 'Message: charge done' and 'Plan with the longest day')",
         f"{len(ents)}: " + ", ".join(sorted(e["entity_id"].split(".")[1] for e in ents)))
     wf = find("switch", "once_a_week_full")
     wt = find("number", "target_of_the_weekly")
@@ -586,13 +586,32 @@ def main():
     log(bool(ok) and pa.get("load_forecast_used") is True, "load forecast and availability are used",
         json.dumps({k: pa.get(k) for k in ("load_forecast_used", "availability_used")}))
     if ok:
-        log(abs(pa["available_kwh"] - pa["needed_kwh"]) < 0.3 and pa["grid_kwh"] < 0.3, "the plan uses the available power first",
-            f"needed {pa['needed_kwh']} available {pa['available_kwh']} grid {pa['grid_kwh']}")
+        # The test's availability lies 2 to 5 hours ahead; what of it the plan may count depends on the hour, never on the
+        # weekday: only before the departure (07:00), and (L1, 0.11.0) without a learned plug-in habit only today's part - from
+        # about 19:00 (Europe/Vienna) a part or all of it is after midnight. Same strict checks at any hour: the plan takes
+        # exactly the usable part first and only the rest from the grid (bug of the test seen 05.12.2026 at 22:10).
+        now_v = datetime.now(tzv)
+        a0 = now_v.replace(minute=0, second=0, microsecond=0) + timedelta(hours=2)
+        midnight = (now_v + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        dep7 = now_v.replace(hour=7, minute=0, second=0, microsecond=0)
+        dep7 = dep7 + timedelta(days=1) if dep7 <= now_v else dep7   # input_datetime.abfahrt is 07:00 (set above)
+        a1 = min(a0 + timedelta(hours=3), midnight, dep7)
+        hrs = max(0.0, (a1 - a0).total_seconds() / 3600.0)
+        usable = hrs * 5.0   # 5 kW in the test's availability
+        planned = pa.get("planned_kwh") or 0.0   # = needed, unless the departure is too close for all of it
+        want_avail = min(planned, usable)
+        log(planned > 0 and abs(pa["available_kwh"] - want_avail) < 0.3 and abs(pa["grid_kwh"] - (planned - want_avail)) < 0.3,
+            "the plan uses the available power first (only the part before the departure and, without a habit, before midnight)",
+            f"needed {pa['needed_kwh']} planned {planned} available {pa['available_kwh']} grid {pa['grid_kwh']} usable {usable:.1f} at {now_v:%a %H:%M}")
         starts = [datetime.fromisoformat(w["start"]).astimezone(tzv) for w in pa["windows"]]
         ends = [datetime.fromisoformat(w["end"]).astimezone(tzv) for w in pa["windows"]]
-        a0 = datetime.now(tzv).replace(minute=0, second=0, microsecond=0) + timedelta(hours=2)
-        log(all(a0 <= s0 and e0 <= a0 + timedelta(hours=3) for s0, e0 in zip(starts, ends)), "all windows lie inside the availability window",
-            str([x.strftime("%H:%M") for x in starts]))
+        if usable >= planned + 0.3:
+            log(bool(starts) and all(a0 <= s0 and e0 <= a1 for s0, e0 in zip(starts, ends)), "all windows lie inside the availability window",
+                str([x.strftime("%H:%M") for x in starts]))
+        else:   # the need does not fit into the usable part: it is taken in full, the rest is grid
+            inside = sum(max(0.0, (min(e0, a1) - max(s0, a0)).total_seconds()) for s0, e0 in zip(starts, ends)) / 3600.0
+            log(abs(inside - hrs) < 0.07, "all of the usable availability is planned (the need is larger than it)",
+                f"{inside:.2f} h inside of {hrs:.2f} h, windows {[x.strftime('%H:%M') for x in starts]}")
     # (block B and L1: without a learned plug-in habit the several-days plan counts no sun beyond today, so the checks above ran with one day)
     if da:
         svc("number", "set_value", {"entity_id": da["entity_id"], "value": 3})
