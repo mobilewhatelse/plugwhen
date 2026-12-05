@@ -128,6 +128,14 @@ def upgrade_from(old: str) -> None:
         and new["message_charge_done"][0]["state"] == "off",
         "0.11.0: pause (off), link (on), 'Charge now' and 'Message: charge done' (off) are there after the update",
         str({k: [(e["entity_id"], e["state"]) for e in v] for k, v in new.items()}))
+    # review 05.12.2026, B4: the other new entities of 0.11.0 with their defaults after the update - News on, Mixed mode on,
+    # Charging current to plan off, Plan with the longest day on, Sun charging "only sun"
+    wanted = {("switch", "_news"): "on", ("switch", "mixed_mode"): "on", ("switch", "charging_current_to_plan"): "off",
+              ("switch", "plan_with_the_longest_day"): "on", ("select", "sun_charging"): "sun_only"}
+    seen = {k: [(e["entity_id"], e["state"]) for e in it.states_like(k[1]) if e["entity_id"].startswith(k[0] + ".")] for k in wanted}
+    log(all(len(v) == 1 and v[0][1] == wanted[k] for k, v in seen.items()),
+        "0.11.0: News (on), Mixed mode (on), Charging current to plan (off), Plan with the longest day (on), Sun charging "
+        "(only sun) are there after the update", str({f"{d}.*{k}": v for (d, k), v in seen.items()}))
     logs =subprocess.run(["docker", "logs", NAME], capture_output=True, text=True, encoding="utf-8", errors="replace")
     bad = [line for line in (logs.stdout + logs.stderr).splitlines()
            if "plugwhen" in line and ("ERROR" in line or "Error importing" in line or "Traceback" in line)]
