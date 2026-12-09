@@ -72,7 +72,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(decide(now, enabled=False)["reason"], "switched_off")
         self.assertEqual(decide(now, mode="off")["reason"], "setting_off")
         self.assertEqual(decide(now, action_state="missing")["reason"], "no_action")
-        self.assertEqual(decide(now, action_state="unsupported")["reason"], "no_action")
+        self.assertEqual(decide(now, action_state="unsupported")["reason"], "unsupported")   # review K5: its own reason
 
     def test_not_home_not_plugged_driving_unavailable(self):
         now = DEP - timedelta(minutes=10)
@@ -144,7 +144,7 @@ class StopTests(unittest.TestCase):
     DONE = {"dep": DEP.isoformat(), "state": "started"}
 
     def stop(self, now, **kw):
-        args = dict(done=dict(self.DONE), enabled=True, departure=DEP, plugged=True, home=True, has_stop=True)
+        args = dict(done=dict(self.DONE), enabled=True, departure=DEP, source="entity", plugged=True, home=True, has_stop=True)
         args.update(kw)
         return vk.should_stop(now, **args)
 
@@ -160,8 +160,9 @@ class StopTests(unittest.TestCase):
         self.assertTrue(self.stop(DEP - timedelta(minutes=10), enabled=False))
 
     def test_departure_gone_or_moved_stops(self):
-        self.assertTrue(self.stop(DEP - timedelta(minutes=10), departure=None))
-        self.assertTrue(self.stop(DEP - timedelta(minutes=10), departure=DEP + timedelta(hours=3)))
+        # review W2: a missing departure no longer stops, a moved one only when seen in two runs (vk.moved, counted by the coordinator)
+        self.assertFalse(self.stop(DEP - timedelta(minutes=10), departure=None))
+        self.assertTrue(self.stop(DEP - timedelta(minutes=10), departure=DEP + timedelta(hours=3), done={**self.DONE, "moved": 2}))
         self.assertFalse(self.stop(DEP - timedelta(minutes=10), departure=DEP + timedelta(minutes=5)))
 
     def test_only_once_only_started_only_with_a_stop_action(self):
@@ -169,6 +170,105 @@ class StopTests(unittest.TestCase):
         self.assertFalse(self.stop(DEP + timedelta(minutes=20), done={**self.DONE, "state": "failed"}))
         self.assertFalse(self.stop(DEP + timedelta(minutes=20), has_stop=False))
         self.assertFalse(self.stop(DEP + timedelta(minutes=20), done=None))
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Findings of the review of 09.12.2026 (W1, W2, M2, M3 in the coordinator, K1, K2, K5, K6)."""
+    DONE = {"dep": DEP.isoformat(), "state": "started", "src": "entity"}
+
+    def stop(self, now, **kw):
+        args = dict(done=dict(self.DONE), enabled=True, departure=DEP, source="entity", plugged=True, home=True, has_stop=True)
+        args.update(kw)
+        return vk.should_stop(now, **args)
+
+    # W1: the record runs out after the departure plus STOP_AFTER, never a stop in the evening
+    def test_no_stop_in_the_evening(self):
+        evening = DEP + timedelta(hours=10)
+        self.assertFalse(self.stop(evening))
+        self.assertFalse(self.stop(evening, enabled=False))           # switched off in the evening: no stop either
+        self.assertFalse(self.stop(DEP + timedelta(minutes=20), done={**self.DONE, "left": True}))   # the car left once
+
+    def test_switch_off_stops_only_while_the_departure_is_near(self):
+        self.assertTrue(self.stop(DEP - timedelta(minutes=10), enabled=False))
+        self.assertTrue(self.stop(DEP + timedelta(minutes=10), enabled=False))
+        self.assertFalse(self.stop(DEP + vk.STOP_AFTER + vk.STOP_WINDOW, enabled=False))
+
+    # W2: a missing or briefly changing departure does not stop, only a really moved one (seen in two runs)
+    def test_missing_departure_does_not_stop(self):
+        self.assertFalse(self.stop(DEP - timedelta(minutes=10), departure=None, source=None))
+        self.assertFalse(vk.moved(None, None, self.DONE))
+
+    def test_fallback_to_the_learned_departure_does_not_stop(self):
+        far = DEP + timedelta(hours=3)
+        self.assertFalse(vk.moved(far, "learned", self.DONE))
+        self.assertTrue(vk.moved(far, "calendar", self.DONE))
+        self.assertFalse(vk.moved(DEP + timedelta(minutes=5), "entity", self.DONE))
+
+    def test_moved_departure_stops_after_two_runs(self):
+        far = DEP + timedelta(hours=3)
+        self.assertFalse(self.stop(DEP - timedelta(minutes=10), departure=far, done={**self.DONE, "moved": 1}))
+        self.assertTrue(self.stop(DEP - timedelta(minutes=10), departure=far, done={**self.DONE, "moved": 2}))
+
+    def test_stopped_shows_stopped(self):
+        out = decide(DEP - timedelta(minutes=10), done={**self.DONE, "stopped": True})
+        self.assertEqual(out["state"], "stopped")
+
+    # M2: the temperature is checked before the availability (no failure in warm weather); waiting is no record of a start
+    def test_warm_before_unavailable(self):
+        out = decide(DEP - timedelta(minutes=10), mode="cold", temp_c=12.0, action_state="unavailable")
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "warm"))
+        out = decide(DEP - timedelta(minutes=10), done={"dep": DEP.isoformat(), "state": "waiting"})
+        self.assertEqual(out["state"], "start")
+
+    # K1: two departures close together are told apart once the car left
+    def test_two_close_departures(self):
+        back = DEP + timedelta(minutes=30)
+        nxt = DEP + timedelta(minutes=80)
+        left = {**self.DONE, "left": True}
+        self.assertEqual(decide(back + timedelta(minutes=20), departure=nxt, done=left)["state"], "start")
+        self.assertEqual(decide(back + timedelta(minutes=20), departure=nxt, done=self.DONE)["state"], "started")
+        self.assertEqual(decide(DEP - timedelta(minutes=10), departure=DEP + timedelta(minutes=10), done=left)["state"], "started")
+
+    # K2: summer time (the departure between 03:00 and 03:30 on the day the clocks go forward)
+    def test_summer_time_gap(self):
+        try:
+            from zoneinfo import ZoneInfo
+            tz = ZoneInfo("Europe/Vienna")
+        except Exception:  # noqa: BLE001 - no time zone data in this Python
+            self.skipTest("no zoneinfo data")
+        dep = datetime(2027, 3, 28, 3, 15, tzinfo=tz)           # 01:15 UTC
+        now = datetime(2027, 3, 28, 0, 50, tzinfo=timezone.utc).astimezone(tz)   # 25 minutes before
+        out = decide(now, departure=dep)
+        self.assertEqual(out["state"], "start")
+        self.assertLess(datetime.fromisoformat(out["start_at"]), dep)
+
+    # K5: the reason "unsupported" and the check of the form
+    def test_unsupported_reason(self):
+        self.assertEqual(decide(DEP - timedelta(minutes=10), action_state="unsupported")["reason"], "unsupported")
+
+    def test_form_check(self):
+        self.assertEqual(vk.config_errors({"preclim_entity": "button.x"}), {})
+        self.assertEqual(vk.config_errors({"preclim_entity": "sensor.x", "preclim_service": "car.start"}), {})
+        self.assertEqual(vk.config_errors({"preclim_entity": "sensor.x"}), {"preclim_entity": "preclim_kind"})
+        self.assertEqual(vk.config_errors({"preclim_entity": "sensor.x", "preclim_service": "start"}),
+                         {"preclim_service": "service_format"})
+        self.assertEqual(vk.config_errors({"preclim_stop_entity": "sensor.y"}), {"preclim_stop_entity": "preclim_kind"})
+        self.assertEqual(vk.config_errors({"preclim_stop_entity": "sensor.y", "preclim_stop_service": "a b.c"}),
+                         {"preclim_stop_service": "service_format"})
+        self.assertEqual(vk.config_errors({}), {})
+
+    # K6: a climate entity without turn_on gets its operating mode set
+    def test_climate_without_turn_on(self):
+        attrs = {"supported_features": 1, "hvac_modes": ["off", "heat_cool"]}
+        self.assertEqual(vk.action("climate.car", attrs=attrs),
+                         ("climate", "set_hvac_mode", {"entity_id": "climate.car", "hvac_mode": "heat_cool"}))
+        self.assertEqual(vk.action("climate.car", stop=True, attrs=attrs),
+                         ("climate", "set_hvac_mode", {"entity_id": "climate.car", "hvac_mode": "off"}))
+        with_turn_on = {"supported_features": 1 | 128 | 256, "hvac_modes": ["off", "heat"]}
+        self.assertEqual(vk.action("climate.car", attrs=with_turn_on), ("climate", "turn_on", {"entity_id": "climate.car"}))
+        self.assertEqual(vk.action("climate.car", attrs={}), ("climate", "turn_on", {"entity_id": "climate.car"}))
+        self.assertEqual(vk.action("climate.car", attrs={"supported_features": 1, "hvac_modes": ["off"]}),
+                         ("climate", "turn_on", {"entity_id": "climate.car"}))
 
 
 class NoBrandTests(unittest.TestCase):

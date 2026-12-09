@@ -371,7 +371,7 @@ def _beside(hass: HomeAssistant, entity_id: str | None, units: tuple[str, ...]) 
 
 def vehicle_errors(hass: HomeAssistant, u: dict[str, Any]) -> dict[str, str]:
     """The checks of the car form: odometer and state of charge are two different sensors with the right units, minimum below
-    maximum, notify services written as notify.xxx."""
+    maximum, notify services written as notify.xxx, the pre-climatising action."""
     if u[V_ODOMETER] == u[V_SOC]:
         return {V_SOC: "same_entity"}
     errors = unit_errors(hass.states.get, u, VEHICLE_UNITS)
@@ -381,7 +381,7 @@ def vehicle_errors(hass: HomeAssistant, u: dict[str, Any]) -> dict[str, str]:
         return {V_CHARGE_MIN: "min_above_max"}
     if any("." not in x.strip() for x in (u.get(V_NOTIFY) or "").split(",") if x.strip()):
         return {V_NOTIFY: "notify_format"}
-    return {}
+    return vk.config_errors(u)   # pre-climatising: domain.service, an entity kind that can be started (review K5)
 
 
 def _sensors_from_evcc_values(hass: HomeAssistant, state: dict[str, Any] | None, key: str, proposal: dict[str, Any]) -> bool:

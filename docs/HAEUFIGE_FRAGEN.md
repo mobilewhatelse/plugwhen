@@ -236,9 +236,18 @@ Aktion `domain.service`). An keinem echten Auto getestet. Liest die Integration 
 **Wann startet es?** Die eingestellten Minuten vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (Standard 30), nur mit
 Schalter *Vorklimatisieren* an, Auto zu Hause und Stecker steckt, höchstens einmal je Abfahrt, nie danach. *Nur bei Kälte*: nur wenn
 die Außentemperatur (Außensensor oder Wetter, auch die des Wächters) unter der Schwelle liegt (Standard 0 °C); unbekannte Temperatur:
-kein Start, das Dashboard zeigt „Temperatur unbekannt“. Plugwhen in Pause: kein Start.
+kein Start, das Dashboard zeigt „Temperatur unbekannt“. Plugwhen in Pause: kein Start (das Dashboard zeigt „Pause“). Ist für das Auto
+ein Ort gesetzt, zählt ein unbekannter Ort (Tracker nicht verfügbar) als nicht zu Hause. Zwei Abfahrten weniger als 90 Minuten
+auseinander zählen als eine, außer das Auto war dazwischen weg (abgesteckt oder nicht zu Hause): dann bekommt die spätere einen eigenen Start.
 
 **Und wenn es scheitert?** Eine Meldung aufs Handy (und in *Letzte Meldungen* und im Logbuch), kein zweiter Versuch für diese Abfahrt.
+Antwortet die Cloud des Autos nicht innerhalb von 30 Sekunden, zählt das als Fehler. Ist die Aktion nur kurz nicht verfügbar, wird es
+in jedem Lauf bis zur Abfahrt erneut versucht; fehlt sie nach 10 Minuten noch, kommt eine Meldung, höchstens eine je Abfahrt.
+
+**Wann läuft die Stopp-Aktion?** Einmal und nur, solange das Auto seit dem Start nicht weg war: wenn es 15 Minuten nach der Abfahrt
+noch am Stecker ist, wenn die Abfahrt deutlich verschoben wurde (in zwei Läufen gesehen; eine kurz fehlende Abfahrt stoppt nicht) oder
+wenn der Schalter ausgeschaltet wird; nie später als 30 Minuten nach der Abfahrt. Eine climate-Entität ohne Ein/Aus bekommt
+stattdessen ihre Betriebsart gesetzt (heat_cool, auto, heat oder cool; off).
 
 ## Zurück auf 0.10.2 oder Plugwhen entfernen
 

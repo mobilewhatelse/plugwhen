@@ -269,9 +269,18 @@ No. A calendar trip with kilometres always counts with its range (kilometres plu
 **When does it start?** The set minutes before a departure from the departure entity or the calendar (default 30), only with the switch
 *Pre-climatise* on, the car home and plugged in, at most once per departure, never after it. *Only when cold*: only while the outdoor
 temperature (outdoor sensor or weather, also the guard's) is below the threshold (default 0 °C); unknown temperature: no start, the
-dashboard says "temperature unknown". Paused Plugwhen: no start.
+dashboard says "temperature unknown". Paused Plugwhen: no start (the dashboard says "pause"). With a location set for the car, an
+unknown location (tracker unavailable) counts as away. Two departures less than 90 minutes apart count as one, unless the car
+left in between (unplugged or away): then the later one gets its own start.
 
-**And if it fails?** One message to the phone (and in *Latest messages* and the logbook), no second try for this departure.
+**And if it fails?** One message to the phone (and in *Latest messages* and the logbook), no second try for this departure. A car
+cloud that does not answer within 30 seconds counts as a failure. An action that is only briefly not available is tried again in
+every run until the departure; still missing after 10 minutes: one message, at most one per departure.
+
+**When is the stop action called?** Once, only while the car has not left since the start: when it is still plugged in 15 minutes
+after the departure, when the departure was clearly moved (seen in two runs; a departure that is briefly missing does not stop it),
+or when the switch is turned off; never later than 30 minutes after the departure. A climate entity that cannot be turned on or
+off gets its operating mode set instead (heat_cool, auto, heat or cool; off).
 
 ## Going back to 0.10.2 or removing Plugwhen
 

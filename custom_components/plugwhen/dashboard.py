@@ -177,9 +177,11 @@ TEXT = {
         pc_failed="Vorklimatisieren fehlgeschlagen, kein weiterer Versuch für diese Abfahrt.", pc_skipped="Vorklimatisieren übersprungen: ",
         pc_no_departure="keine Abfahrt aus Entität oder Kalender", pc_learned_departure="nur gelernte Abfahrt",
         pc_after_departure="Abfahrt vorbei", pc_not_home="Auto nicht zu Hause", pc_not_plugged="Stecker steckt nicht",
-        pc_driving="Auto fährt", pc_unavailable="Aktion nicht verfügbar", pc_warm="wärmer als die Schwelle",
+        pc_driving="Auto fährt", pc_unavailable="Aktion nicht verfügbar, neuer Versuch im nächsten Lauf", pc_warm="wärmer als die Schwelle",
         pc_temp_unknown="Temperatur unbekannt", pc_setting_off="In den Einstellungen des Autos aus.",
         pc_no_action="Keine Start-Aktion in den Einstellungen des Autos gewählt.",
+        pc_stopped="Vorklimatisieren gestoppt.", pc_paused="Pause: Vorklimatisieren ruht.",
+        pc_unsupported="Diese Entität kann ohne Aktion (domain.service) nicht gestartet werden: Einstellungen des Autos prüfen.",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -336,9 +338,11 @@ TEXT = {
         pc_failed="Pre-climatising failed, not tried again for this departure.", pc_skipped="Pre-climatising skipped: ",
         pc_no_departure="no departure from the entity or the calendar", pc_learned_departure="learned departure only",
         pc_after_departure="departure passed", pc_not_home="car not home", pc_not_plugged="not plugged in",
-        pc_driving="car is driving", pc_unavailable="action not available", pc_warm="warmer than the threshold",
+        pc_driving="car is driving", pc_unavailable="action not available, tried again in the next run", pc_warm="warmer than the threshold",
         pc_temp_unknown="temperature unknown", pc_setting_off="Off in the car's settings.",
         pc_no_action="No start action chosen in the car's settings.",
+        pc_stopped="Pre-climatising stopped.", pc_paused="Pause: pre-climatising rests.",
+        pc_unsupported="This entity cannot be started without an action (domain.service): check the car's settings.",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -799,9 +803,12 @@ def _preclim_cards(ids: dict[str, str], t: dict[str, str]) -> list[dict[str, Any
               "{% if a.status == 'planned' and a.start_at %}"
               + t["pc_planned"].replace("{h}", "{{ (a.start_at | as_datetime | as_local).strftime('%H:%M') }}")
               + "{% elif a.status == 'started' %}" + t["pc_started"]
+              + "{% elif a.status == 'stopped' %}" + t["pc_stopped"]
               + "{% elif a.status == 'failed' %}" + t["pc_failed"]
               + "{% elif a.status == 'skipped' %}" + t["pc_skipped"] + "{{ " + reasons + ".get(a.reason, a.reason) }}"
+              + "{% elif a.reason == 'paused' %}" + t["pc_paused"]
               + "{% elif a.reason == 'no_action' %}" + t["pc_no_action"]
+              + "{% elif a.reason == 'unsupported' %}" + t["pc_unsupported"]
               + "{% elif a.reason == 'setting_off' %}" + t["pc_setting_off"] + "{% endif %}{% endif %}")
     out = [_setting(sw, t["preclim"])]
     if ids.get("preclim_threshold"):

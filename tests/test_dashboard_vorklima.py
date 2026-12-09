@@ -76,7 +76,16 @@ class PreclimDashboardTests(unittest.TestCase):
         self.assertIn("Stecker", render(content, {"status": "skipped", "reason": "not_plugged"}))
         self.assertIn("Keine Start-Aktion", render(content, {"status": "off", "reason": "no_action"}))
         self.assertEqual(render(content, {"status": "off", "reason": "switched_off"}, on=False), "")
+        # review 09.12.2026: stopped (W2), pause (K4), unsupported entity (K5), unavailable is tried again (M2)
+        self.assertIn("gestoppt", render(content, {"status": "stopped"}))
+        self.assertIn("Pause", render(content, {"status": "off", "reason": "paused"}))
+        self.assertIn("kann ohne Aktion", render(content, {"status": "off", "reason": "unsupported"}))
+        self.assertIn("neuer Versuch", render(content, {"status": "skipped", "reason": "unavailable"}))
         en = status_card("en")[0]["content"]
+        self.assertIn("stopped", render(en, {"status": "stopped"}))
+        self.assertIn("pause", render(en, {"status": "off", "reason": "paused"}).lower())
+        self.assertIn("cannot be started", render(en, {"status": "off", "reason": "unsupported"}))
+        self.assertIn("tried again", render(en, {"status": "skipped", "reason": "unavailable"}))
         self.assertIn("temperature unknown", render(en, {"status": "skipped", "reason": "temp_unknown"}))
         self.assertIn("planned at 07:00", render(en, {"status": "planned", "start_at": "2026-12-15T07:00:00+01:00"}))
 

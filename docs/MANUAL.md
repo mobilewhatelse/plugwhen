@@ -53,7 +53,8 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    threshold, default 0 °C; without a known temperature it does not start). The switch *Pre-climatise* turns it on and off at any time,
    the number *Pre-climatise threshold* changes the threshold. It starts only before a departure from the departure entity or the
    calendar (a learned one only with its own option), while the car is home and plugged in, at most once per departure and never after
-   it; a failure is told once, without a second try. The heating at the plug is a normal load; the guard may still throttle the wallbox.
+   it; a failure (also a timeout of 30 s) is told once, without a second try; an action that is briefly not available is tried again
+   until the departure. The stop action runs at most until 30 minutes after the departure and never after the car left. The heating at the plug is a normal load; the guard may still throttle the wallbox.
    **For several days at once (from 0.10):** charging starts only when the battery is below what the next trip needs, and then fills
    for the trips of the next days (setting *Charge for this many days at once*, default 3; 1 = every day on its own), at most up to
    the *everyday limit* (default 80 %; a long trip or the weekly full charge go above). Fewer and larger charges, and nobody has to

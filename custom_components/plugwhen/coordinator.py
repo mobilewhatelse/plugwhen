@@ -462,6 +462,7 @@ class Plugwhen:
                 await self._pause_warn(v, now)
                 await self._write_evcc(v, now, hold=True)
                 await self._direct_step(v, now, hold=True)
+                self._preclim_pause(v)   # review K4: the status says "pause"
             else:
                 await self._maybe_send(v, now)
                 await self._send_done(v, now)
@@ -4022,7 +4023,7 @@ class Plugwhen:
 
     def _store_data(self) -> dict[str, Any]:
         return {"sent": self._sent, "messages": self._messages, "done": self._done_sent, "pause": self.pause.to_dict(),
-                "preclim": getattr(self, "_preclim", {}),
+                "preclim": {k: r for k, r in getattr(self, "_preclim", {}).items() if k in self.vehicles},   # review K3
                 "boost": {v.sub_id: v.boost.isoformat() for v in self.vehicles.values() if v.boost is not None}}
 
     def _remember_message(self, v: Vehicle, message: str, kind: str = "info") -> None:
@@ -4061,50 +4062,92 @@ class Plugwhen:
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Plugwhen: pre-climatising of %s skipped: %s", v.name, err)
 
+    async def _preclim_call(self, call: tuple, de: bool) -> str | None:
+        """Call the car's action; None = done, else the error text. A car's cloud that does not answer within
+        vk.CALL_TIMEOUT_S counts as a failure and does not hold up the run of the other cars (review M1)."""
+        try:
+            async with asyncio.timeout(vk.CALL_TIMEOUT_S):
+                await self.hass.services.async_call(*call, blocking=True)
+        except TimeoutError:
+            return "Zeitüberschreitung" if de else "timeout"
+        except Exception as err:  # noqa: BLE001 - the car's cloud may refuse; told once, no retry
+            return err_text(err)
+        return None
+
+    def _preclim_pause(self, v: Vehicle) -> None:
+        """During a pause nothing starts: the status says so (review K4)."""
+        v.preclim = {"state": "off", "reason": "paused", "start_at": None,
+                     "departure": v.departure.isoformat() if v.departure else None, "temp_c": None}
+
     async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
         cfg = v.cfg
         eid = str(cfg.get(V_PRECLIM_ENTITY) or "").strip()
-        act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE))
+        st = self.hass.states.get(eid) if eid else None
+        act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE), attrs=dict(st.attributes) if st is not None else None)
         if not eid:
             action_state = "missing"
         elif act is None:
             action_state = "unsupported"
         else:   # a button's state is "unknown" until it was pressed once: only a missing or unavailable entity counts
-            st = self.hass.states.get(eid)
             action_state = "unavailable" if st is None or st.state == STATE_UNAVAILABLE else "ok"
         mode = cfg.get(V_PRECLIM_MODE) or vk.DEFAULT_MODE
-        home = self._presence(v)
+        seen = self._presence(v)
+        # review M3: with a location set, an unknown one (tracker unavailable/unknown) is not "home"
+        home = False if seen is None and str(cfg.get(V_PRESENCE) or "").strip() else seen
         loc = self.location(v, now)
         store = self._preclim
         rec = store.get(v.sub_id)
-        stop = vk.action(cfg.get(V_PRECLIM_STOP_ENTITY), cfg.get(V_PRECLIM_STOP_SERVICE), stop=True)
         de = self._lang().startswith("de")
-        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=v.departure, plugged=v.plugged,
-                          home=home, has_stop=stop is not None):
+        if rec and rec.get("state") in ("started", "failed") and not rec.get("left") and (v.plugged is False or seen is False):
+            rec["left"] = True   # review W1/K1: it left after the start: no stop any more, a later departure is a new one
+            self._store.async_delay_save(self._store_data, 1)
+        if rec and rec.get("state") == "started" and not rec.get("stopped"):
+            if vk.moved(v.departure, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
+                rec["moved"] = int(rec.get("moved") or 0) + 1
+            else:
+                rec.pop("moved", None)
+        stop_st = self.hass.states.get(str(cfg.get(V_PRECLIM_STOP_ENTITY) or "").strip() or "-")
+        stop = vk.action(cfg.get(V_PRECLIM_STOP_ENTITY), cfg.get(V_PRECLIM_STOP_SERVICE), stop=True,
+                         attrs=dict(stop_st.attributes) if stop_st is not None else None)
+        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=v.departure,
+                          source=v.departure_source, plugged=v.plugged, home=home, has_stop=stop is not None):
             rec["stopped"] = True
             self._store.async_delay_save(self._store_data, 1)
-            try:
-                await self.hass.services.async_call(*stop, blocking=True)
+            error = await self._preclim_call(stop, de)
+            if error is None:
                 self._remember_message(v, "Vorklimatisieren gestoppt." if de else "Pre-climatising stopped.")
-            except Exception as err:  # noqa: BLE001
-                self._remember_message(v, (f"Vorklimatisieren konnte nicht gestoppt werden: {err_text(err)}" if de
-                                           else f"Pre-climatising could not be stopped: {err_text(err)}"), "warn")
+            else:
+                self._remember_message(v, (f"Vorklimatisieren konnte nicht gestoppt werden: {error}" if de
+                                           else f"Pre-climatising could not be stopped: {error}"), "warn")
         out = vk.decide(now, enabled=v.preclim_on, mode=mode, threshold_c=v.preclim_threshold,
                         temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=v.departure,
                         source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
                         lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
                         driving=loc.get("state") == "driving", action_state=action_state, done=rec)
-        error = None
-        if out["state"] == "start" or (out["state"] == "skipped" and out["reason"] == "unavailable"):
-            rec = {"dep": v.departure.isoformat(), "state": "started", "at": now.isoformat()}
+        # review M2: a missing action is tried again in every run until the departure; one message once it is missing
+        # vk.UNAVAILABLE_TELL long, at most one phone message per departure
+        waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(v.departure, rec.get("dep")) else None
+        if out["state"] == "skipped" and out["reason"] == "unavailable":
+            if waiting is None:
+                waiting = {"dep": v.departure.isoformat(), "state": "waiting", "since": now.isoformat()}
+                store[v.sub_id] = waiting
+                self._store.async_delay_save(self._store_data, 1)
+            since = vk._when(waiting.get("since")) or now
+            if not waiting.get("told") and now - since >= vk.UNAVAILABLE_TELL:
+                waiting["told"] = True
+                self._store.async_delay_save(self._store_data, 1)
+                await self._preclim_tell(v, (
+                    "Die Aktion zum Vorklimatisieren ist nicht verfügbar. Plugwhen versucht es bis zur Abfahrt weiter." if de
+                    else "The pre-climatising action is not available. Plugwhen keeps trying until the departure."),
+                    waiting["dep"], phone=True)
+        elif out["state"] == "start":
+            told = bool(waiting and waiting.get("told"))
+            rec = {"dep": v.departure.isoformat(), "state": "started", "at": now.isoformat(), "src": v.departure_source}
+            if told:
+                rec["told"] = True
             store[v.sub_id] = rec   # kept before the call: a restart meanwhile never starts twice
-            if out["state"] == "start":
-                try:
-                    await self.hass.services.async_call(*act, blocking=True)
-                except Exception as err:  # noqa: BLE001 - the car's cloud may refuse; told once, no retry
-                    error = err_text(err)
-            else:
-                error = "nicht verfügbar" if de else "not available"
+            self._store.async_delay_save(self._store_data, 1)
+            error = await self._preclim_call(act, de)
             if error is not None:
                 rec["state"], rec["error"] = "failed", error
             self._store.async_delay_save(self._store_data, 1)
@@ -4113,15 +4156,17 @@ class Plugwhen:
                 self._remember_message(v, f"Vorklimatisieren gestartet (Abfahrt {hhmm})." if de
                                        else f"Pre-climatising started (departure {hhmm}).")
             else:
-                await self._preclim_failed(v, error, rec["dep"], de)
+                await self._preclim_tell(v, (
+                    f"Vorklimatisieren konnte nicht gestartet werden ({error}). Für diese Abfahrt wird es nicht noch einmal versucht."
+                    if de else f"Pre-climatising could not be started ({error}). It is not tried again for this departure."),
+                    rec["dep"], phone=not told)
             out = {**out, "state": rec["state"], "reason": None if error is None else "error", "start_at": rec["at"]}
         v.preclim = out
 
-    async def _preclim_failed(self, v: Vehicle, error: str, dep: str, de: bool) -> None:
-        msg = (f"Vorklimatisieren konnte nicht gestartet werden ({error}). Für diese Abfahrt wird es nicht noch einmal versucht."
-               if de else f"Pre-climatising could not be started ({error}). It is not tried again for this departure.")
+    async def _preclim_tell(self, v: Vehicle, msg: str, dep: str, phone: bool) -> None:
+        """One message to the phone (at most one per departure), else only into the latest messages and the logbook."""
         services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
-        if not services or not await self._deliver(v, services, f"Plugwhen · {v.name}", msg, f"preclim:{dep}"):
+        if not phone or not services or not await self._deliver(v, services, f"Plugwhen · {v.name}", msg, f"preclim:{dep}"):
             self._remember_message(v, msg, "warn")
 
     def recent_messages(self, v: Vehicle) -> list[dict[str, str]]:

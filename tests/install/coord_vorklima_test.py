@@ -26,12 +26,15 @@ IN = DEP - timedelta(minutes=29)
 
 
 class Services:
-    def __init__(self, fail: set | None = None) -> None:
+    def __init__(self, fail: set | None = None, hang: set | None = None) -> None:
         self.calls: list[tuple] = []
         self.fail = fail or set()
+        self.hang = hang or set()
 
     async def async_call(self, domain, service, data=None, blocking=False, **kw):
         self.calls.append((domain, service, dict(data or {})))
+        if (domain, service) in self.hang:
+            await asyncio.sleep(30)   # a car cloud that does not answer
         if (domain, service) in self.fail:
             raise RuntimeError("the car did not answer")
 
@@ -42,15 +45,17 @@ class States:
 
     def get(self, eid):
         s = self.states.get(eid)
+        if isinstance(s, tuple):
+            return SimpleNamespace(state=s[0], attributes=s[1])
         return None if s is None else SimpleNamespace(state=s, attributes={})
 
 
-def plugwhen(states: dict | None = None, fail: set | None = None, store: dict | None = None) -> co.Plugwhen:
+def plugwhen(states: dict | None = None, fail: set | None = None, store: dict | None = None, hang: set | None = None) -> co.Plugwhen:
     p = co.Plugwhen.__new__(co.Plugwhen)
     base = {"button.car_preheat": "unknown", "switch.car_clima": "off", "climate.car": "off", "sensor.car": "ok",
             "button.car_stop": "unknown", "sensor.outdoor": "-3"}
     base.update(states or {})
-    p.hass = SimpleNamespace(config=SimpleNamespace(language="de"), services=Services(fail), states=States(base))
+    p.hass = SimpleNamespace(config=SimpleNamespace(language="de"), services=Services(fail, hang), states=States(base))
     p.entry = SimpleNamespace(options={co.O_OUTDOOR_TEMP: "sensor.outdoor"})
     p._wx = {}
     p._sent = {}
@@ -159,15 +164,20 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(len(p.out), 1)
 
     def test_missing_entity_one_message(self):
+        # review M2: not given up at once, tried again until the departure, one message after 10 minutes
         p, v = plugwhen(), car(**{co.V_PRECLIM_ENTITY: "button.gone"})
-        self.assertEqual(run(p, v, IN)["state"], "failed")
+        self.assertEqual(run(p, v, IN)["reason"], "unavailable")
         run(p, v, IN + timedelta(minutes=5))
+        self.assertEqual(p.out, [])
+        run(p, v, IN + timedelta(minutes=10))
+        run(p, v, IN + timedelta(minutes=15))
         self.assertEqual(starts(p), [])
         self.assertEqual(len(p.out), 1)
 
     def test_unavailable_entity(self):
         p, v = plugwhen({"button.car_preheat": "unavailable"}), car()
-        self.assertEqual(run(p, v, IN)["state"], "failed")
+        out = run(p, v, IN)
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "unavailable"))   # review M2: no failure at once
         self.assertEqual(starts(p), [])
 
     def test_crash_inside_never_stops_the_run(self):
@@ -237,6 +247,170 @@ class SwitchTests(unittest.TestCase):
         p, v = plugwhen(), car(**{co.V_PRECLIM_ENTITY: None})
         self.assertEqual(run(p, v, IN)["reason"], "no_action")
         self.assertEqual(starts(p), [])
+
+
+class FormTests(unittest.TestCase):
+    def test_k5_form_checks_the_pre_climatising_fields(self):
+        from custom_components.plugwhen import config_flow as cf
+        hass = SimpleNamespace(states=SimpleNamespace(get=lambda eid: None))
+        base = {co.V_ODOMETER: "sensor.km", co.V_SOC: "sensor.soc", co.V_CHARGE_MIN: 1.4, co.V_CHARGE_MAX: 11}
+        self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "button.x"}), {})
+        self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "sensor.x"}), {co.V_PRECLIM_ENTITY: "preclim_kind"})
+        self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "sensor.x", co.V_PRECLIM_SERVICE: "nope"}),
+                         {co.V_PRECLIM_SERVICE: "service_format"})
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Findings of the review of 09.12.2026: W1, W2, M1, M2, M3, K3, K4, K6, K7 (several cars, degrees F)."""
+
+    def stop_car(self, **cfg):
+        return car(**{co.V_PRECLIM_STOP_ENTITY: "button.car_stop", **cfg})
+
+    def test_w1_back_in_the_evening_and_plugged_in_no_stop(self):
+        p, v = plugwhen(), self.stop_car()
+        run(p, v, IN)
+        v.plugged = False   # gone at 07:35
+        run(p, v, DEP + timedelta(minutes=5))
+        v.plugged = True    # back at 17:30, plugged in
+        run(p, v, DEP + timedelta(hours=10))
+        v.preclim_on = False   # and switched off in the evening
+        run(p, v, DEP + timedelta(hours=10, minutes=5))
+        self.assertEqual(len(starts(p)), 1)
+        self.assertNotIn("Vorklimatisieren gestoppt.", p.kept)
+
+    def test_w1_record_runs_out_even_without_seeing_the_car_leave(self):
+        p, v = plugwhen(), self.stop_car()
+        run(p, v, IN)
+        run(p, v, DEP + timedelta(hours=10))   # no run in between saw it unplugged (Home Assistant was off)
+        self.assertEqual(len(starts(p)), 1)
+
+    def test_w2_departure_briefly_missing_no_stop(self):
+        p, v = plugwhen(), self.stop_car()
+        run(p, v, IN)
+        v.departure, v.departure_source = None, None
+        run(p, v, IN + timedelta(minutes=5))
+        run(p, v, IN + timedelta(minutes=10))
+        v.departure, v.departure_source = DEP, "entity"
+        self.assertEqual(run(p, v, IN + timedelta(minutes=15))["state"], "started")
+        self.assertEqual(len(starts(p)), 1)
+
+    def test_w2_fallback_to_learned_no_stop(self):
+        p, v = plugwhen(), self.stop_car()
+        run(p, v, IN)
+        v.departure, v.departure_source = DEP + timedelta(hours=3), "learned"
+        run(p, v, IN + timedelta(minutes=5))
+        run(p, v, IN + timedelta(minutes=10))
+        self.assertEqual(len(starts(p)), 1)
+
+    def test_w2_really_moved_departure_stops_after_two_runs_and_the_status_fits(self):
+        p, v = plugwhen(), self.stop_car()
+        run(p, v, IN)
+        v.departure = DEP + timedelta(hours=3)
+        run(p, v, IN + timedelta(minutes=5))
+        self.assertEqual(len(starts(p)), 1)   # one run is not enough
+        self.assertEqual(run(p, v, IN + timedelta(minutes=10))["state"], "planned")   # planned for the new departure
+        self.assertEqual(starts(p)[-1], ("button", "press", {"entity_id": "button.car_stop"}))
+        v.departure = DEP   # moved back: shows "stopped", no second start
+        self.assertEqual(run(p, v, IN + timedelta(minutes=15))["state"], "stopped")
+        self.assertEqual(len(starts(p)), 2)
+
+    def test_m1_hanging_service_counts_as_failure(self):
+        old = co.vk.CALL_TIMEOUT_S
+        co.vk.CALL_TIMEOUT_S = 0.05
+        try:
+            p, v = plugwhen(hang={("button", "press")}), car()
+            out = run(p, v, IN)
+            self.assertEqual(out["state"], "failed")
+            self.assertEqual(len(p.out), 1)
+            self.assertIn("Zeitüberschreitung", p.out[0][1])
+            p, v = plugwhen(hang={("button", "press")}), self.stop_car()
+            p.hass.services.hang = set()
+            run(p, v, IN)
+            p.hass.services.hang = {("button", "press")}
+            run(p, v, DEP + timedelta(minutes=16))   # a hanging stop does not stop the run either
+            self.assertEqual(len(starts(p)), 2)
+        finally:
+            co.vk.CALL_TIMEOUT_S = old
+
+    def test_m2_unavailable_and_warm_no_message(self):
+        p, v = plugwhen({"button.car_preheat": "unavailable", "sensor.outdoor": "12"}), car(**{co.V_PRECLIM_MODE: "cold"})
+        out = run(p, v, IN)
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "warm"))
+        self.assertEqual(p.out, [])
+
+    def test_m2_briefly_unavailable_is_tried_again(self):
+        p, v = plugwhen({"button.car_preheat": "unavailable"}), car()
+        out = run(p, v, IN)
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "unavailable"))
+        self.assertEqual(p.out, [])
+        p.hass.states.states["button.car_preheat"] = "unknown"
+        self.assertEqual(run(p, v, IN + timedelta(minutes=5))["state"], "started")
+        self.assertEqual(len(starts(p)), 1)
+        self.assertEqual(p.out, [])
+
+    def test_m2_long_unavailable_one_message_per_departure(self):
+        p, v = plugwhen({"button.car_preheat": "unavailable"}), car()
+        for m in (0, 5, 10, 15, 20, 25):
+            run(p, v, IN + timedelta(minutes=m))
+        self.assertEqual(len(p.out), 1)
+        self.assertEqual(starts(p), [])
+        p.hass.services.fail = {("button", "press")}
+        p.hass.states.states["button.car_preheat"] = "unknown"
+        p2 = run(p, v, IN + timedelta(minutes=27))   # comes back and fails: no second phone message
+        self.assertEqual(p2["state"], "failed")
+        self.assertEqual(len(p.out), 1)
+
+    def test_m3_unknown_location_is_not_home(self):
+        for state in ("unavailable", "unknown"):
+            with self.subTest(state=state):
+                p, v = plugwhen({"device_tracker.car": state}), car(**{co.V_PRESENCE: "device_tracker.car"})
+                out = run(p, v, IN)
+                self.assertEqual((out["state"], out["reason"]), ("skipped", "not_home"))
+                self.assertEqual(starts(p), [])
+        p, v = plugwhen({"device_tracker.car": "home"}), car(**{co.V_PRESENCE: "device_tracker.car"})
+        self.assertEqual(run(p, v, IN)["state"], "started")
+
+    def test_k3_records_of_deleted_cars_are_dropped(self):
+        p, v = plugwhen(store={"gone": {"dep": DEP.isoformat(), "state": "started"}}), car()
+        p._messages, p._done_sent, p.pause = {}, {}, SimpleNamespace(to_dict=lambda: {})
+        p.vehicles = {"sub": v}
+        run(p, v, IN)
+        self.assertEqual(list(p._store_data()["preclim"]), ["sub"])
+
+    def test_k4_pause_shows_the_pause(self):
+        p, v = plugwhen(), car()
+        self.assertEqual(run(p, v, DEP - timedelta(minutes=40))["state"], "planned")
+        p._preclim_pause(v)
+        self.assertEqual((v.preclim["state"], v.preclim["reason"]), ("off", "paused"))
+
+    def test_k6_climate_without_turn_on(self):
+        attrs = {"supported_features": 1, "hvac_modes": ["off", "heat_cool"]}
+        p, v = plugwhen({"climate.car": ("off", attrs)}), car(**{co.V_PRECLIM_ENTITY: "climate.car",
+                                                                  co.V_PRECLIM_STOP_ENTITY: "climate.car"})
+        run(p, v, IN)
+        run(p, v, DEP + timedelta(minutes=16))
+        self.assertEqual(starts(p), [("climate", "set_hvac_mode", {"entity_id": "climate.car", "hvac_mode": "heat_cool"}),
+                                     ("climate", "set_hvac_mode", {"entity_id": "climate.car", "hvac_mode": "off"})])
+
+    def test_k7_two_cars_keep_their_own_record(self):
+        store: dict = {}
+        p = plugwhen(store=store)
+        a, b = car(), car(**{co.V_PRECLIM_ENTITY: "switch.car_clima"})
+        b.sub_id = "sub2"
+        b.departure = DEP + timedelta(hours=2)
+        run(p, a, IN)
+        self.assertEqual(run(p, b, IN)["state"], "planned")
+        self.assertEqual(run(p, b, IN + timedelta(hours=2))["state"], "started")
+        self.assertEqual(run(p, a, IN + timedelta(minutes=5))["state"], "started")
+        self.assertEqual(sorted(store), ["sub", "sub2"])
+        self.assertEqual(len(starts(p)), 2)
+
+    def test_k7_fahrenheit_outdoor_sensor(self):
+        for temp, state in (("26.6", "started"), ("41", "skipped")):   # -3 C and 5 C
+            with self.subTest(temp=temp):
+                p, v = plugwhen({"sensor.outdoor": temp}), car(**{co.V_PRECLIM_MODE: "cold"})
+                p._unit = lambda eid: "°F"
+                self.assertEqual(run(p, v, IN)["state"], state)
 
 
 if __name__ == "__main__":

@@ -57,7 +57,9 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    (Standard) oder nur bei Kälte (Außentemperatur unter der Schwelle, Standard 0 °C; ohne bekannte Temperatur wird nicht gestartet).
    Der Schalter *Vorklimatisieren* schaltet es jederzeit ein und aus, die Zahl *Vorklimatisieren Schwelle* ändert die Schwelle. Gestartet
    wird nur vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (eine gelernte nur mit eigener Option), wenn das Auto zu Hause
-   ist und der Stecker steckt, höchstens einmal je Abfahrt und nie danach; ein Fehler wird einmal gemeldet, ohne zweiten Versuch. Das
+   ist und der Stecker steckt, höchstens einmal je Abfahrt und nie danach; ein Fehler (auch keine Antwort binnen 30 s) wird einmal gemeldet,
+   ohne zweiten Versuch; eine kurz nicht verfügbare Aktion wird bis zur Abfahrt erneut versucht. Die Stopp-Aktion läuft höchstens bis
+   30 Minuten nach der Abfahrt und nie, nachdem das Auto weg war. Das
    Heizen am Stecker ist normale Last; der Wächter darf die Wallbox trotzdem drosseln.
    **Für mehrere Tage auf einmal (ab 0.10):** Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich
    für die Fahrten der nächsten Tage (Einstellung *Für so viele Tage auf einmal laden*, Standard 3; 1 = jeder Tag für sich), höchstens bis

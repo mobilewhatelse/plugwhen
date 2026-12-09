@@ -13,7 +13,8 @@ Pure functions: the coordinator reads the states and calls the services (coordin
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 MODES = ["always", "cold", "off"]
@@ -26,18 +27,27 @@ THRESHOLD_MIN_C = -20.0
 THRESHOLD_MAX_C = 25.0
 SAME_DEPARTURE = timedelta(minutes=LEAD_MAX)   # a departure moved by less than this is the same one (no second start)
 STOP_AFTER = timedelta(minutes=15)              # car still plugged in this long after the departure: stop (if a stop is set)
+STOP_WINDOW = timedelta(minutes=15)             # review W1: no stop later than the departure + STOP_AFTER + this (3 runs)
+MOVED_RUNS = 2                                  # review W2: a moved departure stops only when seen in this many runs in a row
+UNAVAILABLE_TELL = timedelta(minutes=10)        # review M2: the action missing this long: one message, tried again until the departure
+CALL_TIMEOUT_S = 30                             # review M1: a car's cloud that does not answer counts as a failure
 
-STATES = ["off", "planned", "start", "started", "failed", "skipped"]
-REASONS = ["switched_off", "setting_off", "no_action", "no_departure", "learned_departure", "after_departure", "not_home",
-           "not_plugged", "driving", "unavailable", "warm", "temp_unknown"]
+STATES = ["off", "planned", "start", "started", "stopped", "failed", "skipped"]
+REASONS = ["switched_off", "setting_off", "paused", "no_action", "unsupported", "no_departure", "learned_departure",
+           "after_departure", "not_home", "not_plugged", "driving", "unavailable", "warm", "temp_unknown"]
 
 _START = {"button": "press", "switch": "turn_on", "climate": "turn_on", "input_boolean": "turn_on", "script": "turn_on"}
 _STOP = {"button": "press", "switch": "turn_off", "climate": "turn_off", "input_boolean": "turn_off", "script": "turn_on"}
+_CLIMATE_TURN_ON, _CLIMATE_TURN_OFF = 128, 256  # ClimateEntityFeature.TURN_ON / TURN_OFF
+_HVAC_START = ("heat_cool", "auto", "heat", "cool")   # the first one the climate entity offers
+_SERVICE = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 
-def action(entity_id: str | None, service: str | None = None, stop: bool = False) -> tuple[str, str, dict[str, Any]] | None:
+def action(entity_id: str | None, service: str | None = None, stop: bool = False,
+           attrs: dict[str, Any] | None = None) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, data) to call for `entity_id`: the action "domain.service" if one is given (target entity, no data),
-    else by the entity's kind. None = nothing that can be called."""
+    else by the entity's kind. None = nothing that can be called. A climate entity that says it cannot be turned on or off
+    (`attrs` of its state, review K6) gets its operating mode set instead: the first of heat_cool, auto, heat, cool, or off."""
     eid = str(entity_id or "").strip()
     if not eid or "." not in eid:
         return None
@@ -47,7 +57,30 @@ def action(entity_id: str | None, service: str | None = None, stop: bool = False
         return (dom, name, {"entity_id": eid}) if dom and name else None
     dom = eid.split(".", 1)[0]
     name = (_STOP if stop else _START).get(dom)
+    if dom == "climate" and attrs:
+        feats = attrs.get("supported_features")
+        modes = [str(m) for m in attrs.get("hvac_modes") or []]
+        if isinstance(feats, int) and not feats & (_CLIMATE_TURN_OFF if stop else _CLIMATE_TURN_ON):
+            if stop:
+                mode = "off" if "off" in modes else None
+            else:
+                mode = next((m for m in _HVAC_START if m in modes), None)
+            if mode:
+                return ("climate", "set_hvac_mode", {"entity_id": eid, "hvac_mode": mode})
     return (dom, name, {"entity_id": eid}) if name else None
+
+
+def config_errors(u: dict[str, Any]) -> dict[str, str]:
+    """Check of the car form (review K5): an action is written as domain.service; without one the entity must be of a kind that
+    can be started (button, switch, climate, input_boolean, script)."""
+    for ent_key, srv_key in (("preclim_entity", "preclim_service"), ("preclim_stop_entity", "preclim_stop_service")):
+        eid = str(u.get(ent_key) or "").strip()
+        srv = str(u.get(srv_key) or "").strip()
+        if srv and not _SERVICE.fullmatch(srv):
+            return {srv_key: "service_format"}
+        if eid and not srv and eid.split(".", 1)[0] not in _START:
+            return {ent_key: "preclim_kind"}
+    return {}
 
 
 def _when(value: Any) -> datetime | None:
@@ -62,6 +95,35 @@ def _when(value: Any) -> datetime | None:
 def same_departure(a: datetime | None, b: Any) -> bool:
     b = _when(b)
     return a is not None and b is not None and abs(a - b) < SAME_DEPARTURE
+
+
+def _minus(t: datetime, d: timedelta) -> datetime:
+    """t - d in real time (review K2: on the day the clocks go forward the wall clock jumps an hour)."""
+    if t.tzinfo is None:
+        return t - d
+    return (t.astimezone(timezone.utc) - d).astimezone(t.tzinfo)
+
+
+def same_trip(departure: datetime | None, done: dict[str, Any] | None, now: datetime) -> bool:
+    """Is `departure` the one the record `done` was made for? A departure moved by less than SAME_DEPARTURE is the same one,
+    unless the car left after the start, the old departure is over and this one is later (review K1: back at 08:00, off again
+    at 08:50)."""
+    if not done:
+        return False
+    dep = _when(done.get("dep"))
+    if not same_departure(departure, dep):
+        return False
+    return not (done.get("left") and now >= dep and departure > dep + timedelta(minutes=1))
+
+
+def moved(departure: datetime | None, source: str | None, done: dict[str, Any] | None) -> bool:
+    """A real, clearly moved departure (review W2): from the entity or the calendar (a learned one only if the start was made
+    for a learned one), far from the one the start was made for. A missing departure (source briefly gone) is no move."""
+    if not done or departure is None:
+        return False
+    if source not in ("entity", "calendar") and not (source == "learned" and done.get("src") == "learned"):
+        return False
+    return not same_departure(departure, done.get("dep"))
 
 
 def _clamp(value: Any, lo: float, hi: float, default: float) -> float:
@@ -86,9 +148,10 @@ def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, 
     if mode == "off":
         return {**out, "reason": "setting_off"}
     if action_state in ("missing", "unsupported"):
-        return {**out, "reason": "no_action"}
-    if done and done.get("state") in ("started", "failed") and same_departure(departure, done.get("dep")):
-        return {**out, "state": done["state"], "start_at": done.get("at")}
+        return {**out, "reason": "no_action" if action_state == "missing" else "unsupported"}
+    if done and done.get("state") in ("started", "failed") and same_trip(departure, done, now):
+        state = "stopped" if done.get("stopped") and done["state"] == "started" else done["state"]
+        return {**out, "state": state, "start_at": done.get("at")}
 
     def skipped(reason: str) -> dict[str, Any]:
         return {**out, "state": "skipped", "reason": reason}
@@ -99,7 +162,7 @@ def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, 
         return skipped("learned_departure")
     if now >= departure:
         return skipped("after_departure")
-    start_at = departure - lead
+    start_at = _minus(departure, lead)
     out["start_at"] = start_at.isoformat()
     if now < start_at:
         return {**out, "state": "planned"}
@@ -109,30 +172,30 @@ def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, 
         return skipped("not_home")
     if plugged is not True:
         return skipped("not_plugged")
-    if action_state != "ok":
-        return skipped("unavailable")
-    if mode == "cold":
+    if mode == "cold":   # before the availability (review M2): in warm weather a missing action is no failure
         if temp_c is None:
             return skipped("temp_unknown")
         if not temp_c < _clamp(threshold_c, THRESHOLD_MIN_C, THRESHOLD_MAX_C, DEFAULT_THRESHOLD_C):
             return skipped("warm")
+    if action_state != "ok":
+        return skipped("unavailable")
     return {**out, "state": "start"}
 
 
-def should_stop(now: datetime, *, done: dict[str, Any] | None, enabled: bool, departure: datetime | None, plugged: bool | None,
-                home: bool | None, has_stop: bool) -> bool:
+def should_stop(now: datetime, *, done: dict[str, Any] | None, enabled: bool, departure: datetime | None, source: str | None,
+                plugged: bool | None, home: bool | None, has_stop: bool) -> bool:
     """Call the stop action once: only after a start of Plugwhen's, only with a stop action set, only while the car is still
-    plugged in at home (a car that left stops on its own), and when the feature was switched off, the departure is gone or
-    moved far, or the car is still here STOP_AFTER past the departure."""
-    if not has_stop or not done or done.get("state") != "started" or done.get("stopped"):
+    plugged in at home and never left since the start (a car that left stops on its own), never later than the departure +
+    STOP_AFTER + STOP_WINDOW (review W1: not when it is plugged in again in the evening). Then: the feature was switched off,
+    the car is still here STOP_AFTER past the departure, or the departure really moved (seen MOVED_RUNS times, review W2;
+    `done["moved"]` is counted by the coordinator with `moved`). `departure`/`source` are kept for the caller's call."""
+    if not has_stop or not done or done.get("state") != "started" or done.get("stopped") or done.get("left"):
         return False
     if plugged is not True or home is False:
         return False
     dep = _when(done.get("dep"))
-    if dep is None:
+    if dep is None or now >= dep + STOP_AFTER + STOP_WINDOW:
         return False
-    if not enabled:
+    if not enabled or now >= dep + STOP_AFTER:
         return True
-    if now < dep and not same_departure(departure, dep):
-        return True
-    return now >= dep + STOP_AFTER
+    return now < dep and int(done.get("moved") or 0) >= MOVED_RUNS
