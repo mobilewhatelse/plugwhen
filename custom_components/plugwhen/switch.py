@@ -1,6 +1,7 @@
 """Switches per vehicle (the last state is restored after a restart): learn the kilometres per weekday, warn (both default on),
 once a week full (default off), the message "charge done" (default off, 0.11.0), the mixed mode of a next-trip wallbox
-(default on, 0.11.0), the charging current to plan (default off, 0.11.0). Of Plugwhen itself: share anonymous data,
+(default on, 0.11.0), the charging current to plan (default off, 0.11.0), pre-climatising before the departure (default off,
+0.11.0, experimental). Of Plugwhen itself: share anonymous data,
 link the pause with the guard's (default on, 0.11.0), news (default on, 0.11.0)."""
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddC
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
         add([LearnKmSwitch(plug, v), NoticeSwitch(plug, v), WeeklyFullSwitch(plug, v), NotifyDoneSwitch(plug, v), MixModeSwitch(plug, v),
-             CurrentPlanSwitch(plug, v), LongDaysSwitch(plug, v)]
+             CurrentPlanSwitch(plug, v), LongDaysSwitch(plug, v), PreclimSwitch(plug, v)]
             + [WeeklyDaySwitch(plug, v, wd) for wd in range(7)], config_subentry_id=sub_id)
     add([ShareSwitch(plug), PauseCoupledSwitch(plug), NewsSwitch(plug)])
 
@@ -400,3 +401,37 @@ class PauseCoupledSwitch(PlugwhenMainEntity, SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs) -> None:
         await self.plug.async_set_coupled(False)
         self.async_write_ha_state()
+
+
+class PreclimSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
+    """*Pre-climatise* (0.11.0, experimental, default off): the car's start action a set time before the departure (vorklima.py).
+    Switched on and off at any time without the settings (holiday, summer); the attributes say what it does now."""
+
+    _attr_icon = "mdi:car-defrost-front"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "preclim")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.preclim_on = last is not None and last.state == "on"   # default off
+
+    @property
+    def is_on(self) -> bool:
+        return self.vehicle.preclim_on
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        p = self.vehicle.preclim or {}
+        return {"status": p.get("state"), "reason": p.get("reason"), "start_at": p.get("start_at"), "temp_c": p.get("temp_c")}
+
+    async def async_turn_on(self, **kwargs) -> None:
+        self.vehicle.preclim_on = True
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        self.vehicle.preclim_on = False
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)

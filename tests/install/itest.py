@@ -278,8 +278,12 @@ def main():
 
     time.sleep(15)
     ents = states_like("testauto")
-    log(len(ents) == 34, "entities of the vehicle exist (34 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, the mixed-operation switch and choice, the charging current for planning, charging in the sun, 'Charge now', 'Message: charge done' and 'Plan with the longest day')",
+    log(len(ents) == 36, "entities of the vehicle exist (36 with 'ready to switch', the weekly full charge, its seven day switches, the two settings of charging for several days, the sun share of charging, the mixed-operation switch and choice, the charging current for planning, charging in the sun, 'Charge now', 'Message: charge done', 'Plan with the longest day' and pre-climatising with its threshold)",
         f"{len(ents)}: " + ", ".join(sorted(e["entity_id"].split(".")[1] for e in ents)))
+    pc, pct = find("switch", "pre_climatise"), find("number", "pre_climatise_threshold")
+    log(bool(pc and pc["state"] == "off" and pct and float(pct["state"]) == 0.0),
+        "pre-climatising (0.11.0, experimental): off by default, threshold 0 degrees C",
+        str([(x or {}).get("entity_id") for x in (pc, pct)]) + " " + str([(x or {}).get("state") for x in (pc, pct)]))
     wf = find("switch", "once_a_week_full")
     wt = find("number", "target_of_the_weekly")
     day_names = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")

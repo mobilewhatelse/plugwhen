@@ -83,7 +83,15 @@
           "stock_soc": "Stock (minimum state of charge)",
           "reserve_mode": "What the reserve means",
           "days_ahead": "Charge for this many days at once",
-          "daily_cap_soc": "Everyday limit for charging ahead"
+          "daily_cap_soc": "Everyday limit for charging ahead",
+          "preclim_entity": "Pre-climatise: start action (optional, experimental)",
+          "preclim_service": "Pre-climatise: action instead (domain.service, optional)",
+          "preclim_stop_entity": "Pre-climatise: stop action (optional)",
+          "preclim_stop_service": "Pre-climatise: stop as action (domain.service, optional)",
+          "preclim_lead_min": "Pre-climatise: minutes before the departure",
+          "preclim_mode": "Pre-climatise: when",
+          "preclim_threshold_c": "Pre-climatise: threshold when cold",
+          "preclim_learned": "Pre-climatise also before a learned departure"
         },
         "data_description": {
           "odometer_entity": "Sensor with the odometer (km or miles). It needs long-term statistics (a state class), that is where Plugwhen learns from.",
@@ -110,7 +118,15 @@
           "stock_soc": "Plugwhen never plans below this, so the car is ready for an unplanned trip too. 0 = off.",
           "reserve_mode": "Left after the trip: the car is charged for the trip plus the reserve. Least range at the departure: as before 0.10, the reserve already contains the trip.",
           "days_ahead": "Charging starts when the battery is below what the next trip needs, and then fills for the trips of this many days: fewer and larger charges. With a solar forecast the part the sun can deliver at home is left to the sun. 1 = every day on its own.",
-          "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above."
+          "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above.",
+          "preclim_entity": "Experimental, not tested on a real car. Only for cars for which Home Assistant offers a start action: a button (pressed), a switch, climate or input_boolean (switched on) or a script (run). Switched on and off with the switch \"Pre-climatise\" (default off). Starts only while the car is home and plugged in, once per departure.",
+          "preclim_service": "Only if the car offers an action instead of an entity: e.g. domain.service; it is called with the entity above as target, without further data.",
+          "preclim_stop_entity": "Empty: the car stops on its own. Otherwise called once if the car is still plugged in 15 minutes after the departure, the departure is gone or the switch is turned off.",
+          "preclim_stop_service": "Like the start action: domain.service with the stop entity as target.",
+          "preclim_lead_min": "How long before the departure the car starts (5 to 90 minutes).",
+          "preclim_mode": "Always (when switched on) or only when cold: only while the outdoor temperature is below the threshold. Without a known temperature it does not start.",
+          "preclim_threshold_c": "Start value of the number entity \"Pre-climatise threshold\" (default 0 °C).",
+          "preclim_learned": "Default off: only departures from the departure entity or the calendar count, otherwise the car might be heated on a day nobody drives."
         }
       },
       "finish": {
@@ -231,7 +247,15 @@
             "stock_soc": "Stock (minimum state of charge)",
             "reserve_mode": "What the reserve means",
             "days_ahead": "Charge for this many days at once",
-            "daily_cap_soc": "Everyday limit for charging ahead"
+            "daily_cap_soc": "Everyday limit for charging ahead",
+            "preclim_entity": "Pre-climatise: start action (optional, experimental)",
+            "preclim_service": "Pre-climatise: action instead (domain.service, optional)",
+            "preclim_stop_entity": "Pre-climatise: stop action (optional)",
+            "preclim_stop_service": "Pre-climatise: stop as action (domain.service, optional)",
+            "preclim_lead_min": "Pre-climatise: minutes before the departure",
+            "preclim_mode": "Pre-climatise: when",
+            "preclim_threshold_c": "Pre-climatise: threshold when cold",
+            "preclim_learned": "Pre-climatise also before a learned departure"
           },
           "data_description": {
             "odometer_entity": "Sensor with the odometer (km or miles). It needs long-term statistics (a state class), that is where Plugwhen learns from.",
@@ -258,7 +282,15 @@
             "stock_soc": "Plugwhen never plans below this, so the car is ready for an unplanned trip too. 0 = off.",
             "reserve_mode": "Left after the trip: the car is charged for the trip plus the reserve. Least range at the departure: as before 0.10, the reserve already contains the trip.",
             "days_ahead": "Charging starts when the battery is below what the next trip needs, and then fills for the trips of this many days: fewer and larger charges. With a solar forecast the part the sun can deliver at home is left to the sun. 1 = every day on its own.",
-            "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above."
+            "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above.",
+            "preclim_entity": "Experimental, not tested on a real car. Only for cars for which Home Assistant offers a start action: a button (pressed), a switch, climate or input_boolean (switched on) or a script (run). Switched on and off with the switch \"Pre-climatise\" (default off). Starts only while the car is home and plugged in, once per departure.",
+            "preclim_service": "Only if the car offers an action instead of an entity: e.g. domain.service; it is called with the entity above as target, without further data.",
+            "preclim_stop_entity": "Empty: the car stops on its own. Otherwise called once if the car is still plugged in 15 minutes after the departure, the departure is gone or the switch is turned off.",
+            "preclim_stop_service": "Like the start action: domain.service with the stop entity as target.",
+            "preclim_lead_min": "How long before the departure the car starts (5 to 90 minutes).",
+            "preclim_mode": "Always (when switched on) or only when cold: only while the outdoor temperature is below the threshold. Without a known temperature it does not start.",
+            "preclim_threshold_c": "Start value of the number entity \"Pre-climatise threshold\" (default 0 °C).",
+            "preclim_learned": "Default off: only departures from the departure entity or the calendar count, otherwise the car might be heated on a day nobody drives."
           }
         },
         "reconfigure": {
@@ -290,7 +322,15 @@
             "stock_soc": "Stock (minimum state of charge)",
             "reserve_mode": "What the reserve means",
             "days_ahead": "Charge for this many days at once",
-            "daily_cap_soc": "Everyday limit for charging ahead"
+            "daily_cap_soc": "Everyday limit for charging ahead",
+            "preclim_entity": "Pre-climatise: start action (optional, experimental)",
+            "preclim_service": "Pre-climatise: action instead (domain.service, optional)",
+            "preclim_stop_entity": "Pre-climatise: stop action (optional)",
+            "preclim_stop_service": "Pre-climatise: stop as action (domain.service, optional)",
+            "preclim_lead_min": "Pre-climatise: minutes before the departure",
+            "preclim_mode": "Pre-climatise: when",
+            "preclim_threshold_c": "Pre-climatise: threshold when cold",
+            "preclim_learned": "Pre-climatise also before a learned departure"
           },
           "data_description": {
             "odometer_entity": "Sensor with the odometer (km or miles). It needs long-term statistics (a state class), that is where Plugwhen learns from.",
@@ -317,7 +357,15 @@
             "stock_soc": "Plugwhen never plans below this, so the car is ready for an unplanned trip too. 0 = off.",
             "reserve_mode": "Left after the trip: the car is charged for the trip plus the reserve. Least range at the departure: as before 0.10, the reserve already contains the trip.",
             "days_ahead": "Charging starts when the battery is below what the next trip needs, and then fills for the trips of this many days: fewer and larger charges. With a solar forecast the part the sun can deliver at home is left to the sun. 1 = every day on its own.",
-            "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above."
+            "daily_cap_soc": "Charging for several days ends here. A long trip or the weekly full charge still go above.",
+            "preclim_entity": "Experimental, not tested on a real car. Only for cars for which Home Assistant offers a start action: a button (pressed), a switch, climate or input_boolean (switched on) or a script (run). Switched on and off with the switch \"Pre-climatise\" (default off). Starts only while the car is home and plugged in, once per departure.",
+            "preclim_service": "Only if the car offers an action instead of an entity: e.g. domain.service; it is called with the entity above as target, without further data.",
+            "preclim_stop_entity": "Empty: the car stops on its own. Otherwise called once if the car is still plugged in 15 minutes after the departure, the departure is gone or the switch is turned off.",
+            "preclim_stop_service": "Like the start action: domain.service with the stop entity as target.",
+            "preclim_lead_min": "How long before the departure the car starts (5 to 90 minutes).",
+            "preclim_mode": "Always (when switched on) or only when cold: only while the outdoor temperature is below the threshold. Without a known temperature it does not start.",
+            "preclim_threshold_c": "Start value of the number entity \"Pre-climatise threshold\" (default 0 °C).",
+            "preclim_learned": "Default off: only departures from the departure entity or the calendar count, otherwise the car might be heated on a day nobody drives."
           }
         }
       },
@@ -517,6 +565,9 @@
       },
       "current_plan": {
         "name": "Charging current to plan"
+      },
+      "preclim": {
+        "name": "Pre-climatise (experimental)"
       }
     },
     "number": {
@@ -531,6 +582,9 @@
       },
       "daily_cap": {
         "name": "Limit for several days"
+      },
+      "preclim_threshold": {
+        "name": "Pre-climatise threshold"
       }
     },
     "select": {
@@ -621,6 +675,13 @@
         "mittel": "Mid tones (light and dark)",
         "dunkel": "Dark theme (light text)",
         "hell": "Light theme (dark text)"
+      }
+    },
+    "preclim_mode": {
+      "options": {
+        "always": "Always",
+        "cold": "Only when cold",
+        "off": "Off"
       }
     }
   }

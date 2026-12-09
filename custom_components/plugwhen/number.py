@@ -1,24 +1,27 @@
 """Numbers per vehicle: the reserve in kilometres (the car leaves with at least this range), the target of the weekly full charge,
-and the two settings of charging for several days (also in the car's settings form: both write the same value)."""
+the two settings of charging for several days (also in the car's settings form: both write the same value) and the threshold
+of pre-climatising "only when cold" (0.11.0, experimental; start value from the car's settings)."""
 
 from __future__ import annotations
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode, RestoreNumber
-from homeassistant.const import PERCENTAGE, UnitOfLength
+from homeassistant.const import PERCENTAGE, UnitOfLength, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PlugwhenEntry, applied
 from . import vollladen as vl
 from . import voraus
-from .const import V_DAILY_CAP, V_DAYS_AHEAD
+from . import vorklima as vk
+from .const import V_DAILY_CAP, V_DAYS_AHEAD, V_PRECLIM_THRESHOLD
 from .entity import PlugwhenEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([ReserveNumber(plug, v), WeeklyTargetNumber(plug, v), DaysAheadNumber(plug, v), DailyCapNumber(plug, v)],
+        add([ReserveNumber(plug, v), WeeklyTargetNumber(plug, v), DaysAheadNumber(plug, v), DailyCapNumber(plug, v),
+             PreclimThresholdNumber(plug, v)],
             config_subentry_id=sub_id)
 
 
@@ -132,3 +135,39 @@ class DailyCapNumber(_CarSetting):
 
     def __init__(self, plug, vehicle) -> None:
         super().__init__(plug, vehicle, "daily_cap")
+
+
+class PreclimThresholdNumber(PlugwhenEntity, RestoreNumber):
+    """Threshold of pre-climatising in the mode "only when cold" (0.11.0, experimental): it starts only while the outdoor
+    temperature is below this value (default 0 degrees C, -20 to 25)."""
+
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = vk.THRESHOLD_MIN_C
+    _attr_native_max_value = vk.THRESHOLD_MAX_C
+    _attr_native_step = 0.5
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_icon = "mdi:snowflake-thermometer"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "preclim_threshold")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_number_data()
+        if last is not None and last.native_value is not None:
+            self.vehicle.preclim_threshold = float(last.native_value)
+        else:
+            try:
+                self.vehicle.preclim_threshold = float(self.vehicle.cfg.get(V_PRECLIM_THRESHOLD, vk.DEFAULT_THRESHOLD_C))
+            except (TypeError, ValueError):
+                self.vehicle.preclim_threshold = vk.DEFAULT_THRESHOLD_C
+
+    @property
+    def native_value(self) -> float:
+        return self.vehicle.preclim_threshold
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.vehicle.preclim_threshold = float(value)
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)

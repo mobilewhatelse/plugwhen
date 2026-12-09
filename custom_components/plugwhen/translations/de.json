@@ -83,7 +83,15 @@
           "stock_soc": "Vorrat (Mindest-Ladestand)",
           "reserve_mode": "Was die Reserve bedeutet",
           "days_ahead": "Für so viele Tage auf einmal laden",
-          "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus"
+          "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus",
+          "preclim_entity": "Vorklimatisieren: Start-Aktion (optional, experimentell)",
+          "preclim_service": "Vorklimatisieren: stattdessen Aktion (domain.service, optional)",
+          "preclim_stop_entity": "Vorklimatisieren: Stopp-Aktion (optional)",
+          "preclim_stop_service": "Vorklimatisieren: Stopp als Aktion (domain.service, optional)",
+          "preclim_lead_min": "Vorklimatisieren: Minuten vor der Abfahrt",
+          "preclim_mode": "Vorklimatisieren: wann",
+          "preclim_threshold_c": "Vorklimatisieren: Schwelle bei Kälte",
+          "preclim_learned": "Auch vor einer gelernten Abfahrt vorklimatisieren"
         },
         "data_description": {
           "odometer_entity": "Sensor mit dem Kilometerstand (km oder Meilen). Er braucht Langzeitstatistik (eine Zustandsklasse), daraus lernt Plugwhen.",
@@ -110,7 +118,15 @@
           "stock_soc": "Darunter plant Plugwhen nie, damit das Auto auch für eine ungeplante Fahrt bereit ist. 0 = aus.",
           "reserve_mode": "Bleibt nach der Fahrt übrig: Geladen wird für die Fahrt plus die Reserve. Mindestreichweite bei der Abfahrt: wie vor 0.10, die Fahrt ist in der Reserve schon enthalten.",
           "days_ahead": "Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich für die Fahrten so vieler Tage: seltener und mehr auf einmal. Mit Solarprognose bleibt der Teil frei, den die Sonne zu Hause liefern kann. 1 = jeder Tag für sich.",
-          "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber."
+          "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber.",
+          "preclim_entity": "Experimentell, an keinem echten Auto getestet. Nur für Autos, bei denen Home Assistant eine Start-Aktion anbietet: eine Taste (wird gedrückt), ein Schalter, climate oder input_boolean (wird eingeschaltet) oder ein Skript (wird ausgeführt). Ein und aus mit dem Schalter „Vorklimatisieren“ (Standard aus). Startet nur, wenn das Auto zu Hause ist und der Stecker steckt, einmal je Abfahrt.",
+          "preclim_service": "Nur wenn das Auto statt einer Entität eine Aktion anbietet: z. B. domain.service; sie wird mit der Entität oben als Ziel aufgerufen, ohne weitere Daten.",
+          "preclim_stop_entity": "Leer: das Auto beendet selbst. Sonst einmal aufgerufen, wenn das Auto 15 Minuten nach der Abfahrt noch am Stecker ist, die Abfahrt wegfällt oder der Schalter ausgeschaltet wird.",
+          "preclim_stop_service": "Wie bei der Start-Aktion: domain.service mit der Stopp-Entität als Ziel.",
+          "preclim_lead_min": "Wie lange vor der Abfahrt gestartet wird (5 bis 90 Minuten).",
+          "preclim_mode": "Immer (wenn eingeschaltet) oder nur bei Kälte: nur wenn die Außentemperatur unter der Schwelle liegt. Ohne bekannte Temperatur wird nicht gestartet.",
+          "preclim_threshold_c": "Startwert der Zahl „Vorklimatisieren Schwelle“ (Standard 0 °C).",
+          "preclim_learned": "Standard aus: nur Abfahrten aus der Abfahrts-Entität oder dem Kalender zählen, sonst würde das Auto womöglich an einem Tag geheizt, an dem niemand fährt."
         }
       },
       "finish": {
@@ -231,7 +247,15 @@
             "stock_soc": "Vorrat (Mindest-Ladestand)",
             "reserve_mode": "Was die Reserve bedeutet",
             "days_ahead": "Für so viele Tage auf einmal laden",
-            "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus"
+            "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus",
+            "preclim_entity": "Vorklimatisieren: Start-Aktion (optional, experimentell)",
+            "preclim_service": "Vorklimatisieren: stattdessen Aktion (domain.service, optional)",
+            "preclim_stop_entity": "Vorklimatisieren: Stopp-Aktion (optional)",
+            "preclim_stop_service": "Vorklimatisieren: Stopp als Aktion (domain.service, optional)",
+            "preclim_lead_min": "Vorklimatisieren: Minuten vor der Abfahrt",
+            "preclim_mode": "Vorklimatisieren: wann",
+            "preclim_threshold_c": "Vorklimatisieren: Schwelle bei Kälte",
+            "preclim_learned": "Auch vor einer gelernten Abfahrt vorklimatisieren"
           },
           "data_description": {
             "odometer_entity": "Sensor mit dem Kilometerstand (km oder Meilen). Er braucht Langzeitstatistik (eine Zustandsklasse), daraus lernt Plugwhen.",
@@ -258,7 +282,15 @@
             "stock_soc": "Darunter plant Plugwhen nie, damit das Auto auch für eine ungeplante Fahrt bereit ist. 0 = aus.",
             "reserve_mode": "Bleibt nach der Fahrt übrig: Geladen wird für die Fahrt plus die Reserve. Mindestreichweite bei der Abfahrt: wie vor 0.10, die Fahrt ist in der Reserve schon enthalten.",
             "days_ahead": "Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich für die Fahrten so vieler Tage: seltener und mehr auf einmal. Mit Solarprognose bleibt der Teil frei, den die Sonne zu Hause liefern kann. 1 = jeder Tag für sich.",
-            "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber."
+            "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber.",
+            "preclim_entity": "Experimentell, an keinem echten Auto getestet. Nur für Autos, bei denen Home Assistant eine Start-Aktion anbietet: eine Taste (wird gedrückt), ein Schalter, climate oder input_boolean (wird eingeschaltet) oder ein Skript (wird ausgeführt). Ein und aus mit dem Schalter „Vorklimatisieren“ (Standard aus). Startet nur, wenn das Auto zu Hause ist und der Stecker steckt, einmal je Abfahrt.",
+            "preclim_service": "Nur wenn das Auto statt einer Entität eine Aktion anbietet: z. B. domain.service; sie wird mit der Entität oben als Ziel aufgerufen, ohne weitere Daten.",
+            "preclim_stop_entity": "Leer: das Auto beendet selbst. Sonst einmal aufgerufen, wenn das Auto 15 Minuten nach der Abfahrt noch am Stecker ist, die Abfahrt wegfällt oder der Schalter ausgeschaltet wird.",
+            "preclim_stop_service": "Wie bei der Start-Aktion: domain.service mit der Stopp-Entität als Ziel.",
+            "preclim_lead_min": "Wie lange vor der Abfahrt gestartet wird (5 bis 90 Minuten).",
+            "preclim_mode": "Immer (wenn eingeschaltet) oder nur bei Kälte: nur wenn die Außentemperatur unter der Schwelle liegt. Ohne bekannte Temperatur wird nicht gestartet.",
+            "preclim_threshold_c": "Startwert der Zahl „Vorklimatisieren Schwelle“ (Standard 0 °C).",
+            "preclim_learned": "Standard aus: nur Abfahrten aus der Abfahrts-Entität oder dem Kalender zählen, sonst würde das Auto womöglich an einem Tag geheizt, an dem niemand fährt."
           }
         },
         "reconfigure": {
@@ -290,7 +322,15 @@
             "stock_soc": "Vorrat (Mindest-Ladestand)",
             "reserve_mode": "Was die Reserve bedeutet",
             "days_ahead": "Für so viele Tage auf einmal laden",
-            "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus"
+            "daily_cap_soc": "Obergrenze im Alltag für das Laden im Voraus",
+            "preclim_entity": "Vorklimatisieren: Start-Aktion (optional, experimentell)",
+            "preclim_service": "Vorklimatisieren: stattdessen Aktion (domain.service, optional)",
+            "preclim_stop_entity": "Vorklimatisieren: Stopp-Aktion (optional)",
+            "preclim_stop_service": "Vorklimatisieren: Stopp als Aktion (domain.service, optional)",
+            "preclim_lead_min": "Vorklimatisieren: Minuten vor der Abfahrt",
+            "preclim_mode": "Vorklimatisieren: wann",
+            "preclim_threshold_c": "Vorklimatisieren: Schwelle bei Kälte",
+            "preclim_learned": "Auch vor einer gelernten Abfahrt vorklimatisieren"
           },
           "data_description": {
             "odometer_entity": "Sensor mit dem Kilometerstand (km oder Meilen). Er braucht Langzeitstatistik (eine Zustandsklasse), daraus lernt Plugwhen.",
@@ -317,7 +357,15 @@
             "stock_soc": "Darunter plant Plugwhen nie, damit das Auto auch für eine ungeplante Fahrt bereit ist. 0 = aus.",
             "reserve_mode": "Bleibt nach der Fahrt übrig: Geladen wird für die Fahrt plus die Reserve. Mindestreichweite bei der Abfahrt: wie vor 0.10, die Fahrt ist in der Reserve schon enthalten.",
             "days_ahead": "Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich für die Fahrten so vieler Tage: seltener und mehr auf einmal. Mit Solarprognose bleibt der Teil frei, den die Sonne zu Hause liefern kann. 1 = jeder Tag für sich.",
-            "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber."
+            "daily_cap_soc": "Hier endet das Laden für mehrere Tage. Eine lange Fahrt oder das wöchentliche Volladen gehen trotzdem darüber.",
+            "preclim_entity": "Experimentell, an keinem echten Auto getestet. Nur für Autos, bei denen Home Assistant eine Start-Aktion anbietet: eine Taste (wird gedrückt), ein Schalter, climate oder input_boolean (wird eingeschaltet) oder ein Skript (wird ausgeführt). Ein und aus mit dem Schalter „Vorklimatisieren“ (Standard aus). Startet nur, wenn das Auto zu Hause ist und der Stecker steckt, einmal je Abfahrt.",
+            "preclim_service": "Nur wenn das Auto statt einer Entität eine Aktion anbietet: z. B. domain.service; sie wird mit der Entität oben als Ziel aufgerufen, ohne weitere Daten.",
+            "preclim_stop_entity": "Leer: das Auto beendet selbst. Sonst einmal aufgerufen, wenn das Auto 15 Minuten nach der Abfahrt noch am Stecker ist, die Abfahrt wegfällt oder der Schalter ausgeschaltet wird.",
+            "preclim_stop_service": "Wie bei der Start-Aktion: domain.service mit der Stopp-Entität als Ziel.",
+            "preclim_lead_min": "Wie lange vor der Abfahrt gestartet wird (5 bis 90 Minuten).",
+            "preclim_mode": "Immer (wenn eingeschaltet) oder nur bei Kälte: nur wenn die Außentemperatur unter der Schwelle liegt. Ohne bekannte Temperatur wird nicht gestartet.",
+            "preclim_threshold_c": "Startwert der Zahl „Vorklimatisieren Schwelle“ (Standard 0 °C).",
+            "preclim_learned": "Standard aus: nur Abfahrten aus der Abfahrts-Entität oder dem Kalender zählen, sonst würde das Auto womöglich an einem Tag geheizt, an dem niemand fährt."
           }
         }
       },
@@ -517,6 +565,9 @@
       },
       "current_plan": {
         "name": "Ladestrom zur Planung"
+      },
+      "preclim": {
+        "name": "Vorklimatisieren (experimentell)"
       }
     },
     "number": {
@@ -531,6 +582,9 @@
       },
       "daily_cap": {
         "name": "Grenze für mehrere Tage"
+      },
+      "preclim_threshold": {
+        "name": "Vorklimatisieren Schwelle"
       }
     },
     "select": {
@@ -621,6 +675,13 @@
         "mittel": "Mittel (hell und dunkel)",
         "dunkel": "Dunkles Thema (helle Schrift)",
         "hell": "Helles Thema (dunkle Schrift)"
+      }
+    },
+    "preclim_mode": {
+      "options": {
+        "always": "Immer",
+        "cold": "Nur bei Kälte",
+        "off": "Aus"
       }
     }
   }

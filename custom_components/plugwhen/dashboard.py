@@ -25,6 +25,7 @@ ENTITY_KEYS = {
     "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
     "current_plan": "switch",   # 0.11.0: charging current to the planned power (ladestrom.py)
     "sun_charge": "select",   # L11 (J): only sun / sun plus minimum current
+    "preclim": "switch", "preclim_threshold": "number",   # 0.11.0 (experimental): pre-climatising before the departure
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -171,6 +172,14 @@ TEXT = {
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
         boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", long_days="Mit dem längsten Tag planen", current_plan="Ladestrom zur Planung", sun_charge="Sonnenladen",
+        preclim="Vorklimatisieren (experimentell)", preclim_th="Vorklimatisieren: Schwelle bei Kälte",
+        pc_planned="Vorklimatisieren geplant um {h}.", pc_started="Vorklimatisieren gestartet.",
+        pc_failed="Vorklimatisieren fehlgeschlagen, kein weiterer Versuch für diese Abfahrt.", pc_skipped="Vorklimatisieren übersprungen: ",
+        pc_no_departure="keine Abfahrt aus Entität oder Kalender", pc_learned_departure="nur gelernte Abfahrt",
+        pc_after_departure="Abfahrt vorbei", pc_not_home="Auto nicht zu Hause", pc_not_plugged="Stecker steckt nicht",
+        pc_driving="Auto fährt", pc_unavailable="Aktion nicht verfügbar", pc_warm="wärmer als die Schwelle",
+        pc_temp_unknown="Temperatur unbekannt", pc_setting_off="In den Einstellungen des Autos aus.",
+        pc_no_action="Keine Start-Aktion in den Einstellungen des Autos gewählt.",
         pause_h="Pause", pause="Pause für einige Stunden", pause_coupled="Pause mit Wächter koppeln",
         pause_note="Für Gäste oder eine Party: Plugwhen schaltet für die gewählte Zeit nichts und gibt zurück, was es an der Wallbox "
                    "(und in evcc) gesetzt hat. Die Wallbox lädt normal. Danach geht es von selbst wie vorher weiter.",
@@ -322,6 +331,14 @@ TEXT = {
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
         boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", long_days="Plan with the longest day", current_plan="Charging current to plan", sun_charge="Sun charging",
+        preclim="Pre-climatise (experimental)", preclim_th="Pre-climatise: threshold when cold",
+        pc_planned="Pre-climatising planned at {h}.", pc_started="Pre-climatising started.",
+        pc_failed="Pre-climatising failed, not tried again for this departure.", pc_skipped="Pre-climatising skipped: ",
+        pc_no_departure="no departure from the entity or the calendar", pc_learned_departure="learned departure only",
+        pc_after_departure="departure passed", pc_not_home="car not home", pc_not_plugged="not plugged in",
+        pc_driving="car is driving", pc_unavailable="action not available", pc_warm="warmer than the threshold",
+        pc_temp_unknown="temperature unknown", pc_setting_off="Off in the car's settings.",
+        pc_no_action="No start action chosen in the car's settings.",
         pause_h="Pause", pause="Pause for some hours", pause_coupled="Link pause with Guard",
         pause_note="For guests or a party: Plugwhen switches nothing for the chosen time and gives back what it set on the wallbox "
                    "(and in evcc). The wallbox charges as usual. Afterwards it goes on as before by itself.",
@@ -702,6 +719,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
             *([_setting(ids["mix_mode"], t["mix_mode"])] if ids.get("mix_mode") else []),
             *([_setting(ids["current_plan"], t["current_plan"])] if ids.get("current_plan") else []),
             *([_setting(ids["sun_charge"], t["sun_charge"])] if ids.get("sun_charge") else []),
+            *(_preclim_cards(ids, t) if ids.get("preclim") else []),
             *[_setting(ids[k], t[k], slider=k == "days_ahead") for k in ("days_ahead", "daily_cap") if ids.get(k)],
         ]},
         {"type": "grid", "cards": [
@@ -767,6 +785,29 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
         ]
     # one tab Settings: the controls, learning, plan and wallbox, sources and evcc, potential
     return {"overview": today, "week": week, "settings": [details[0], *learning, *details[1:]]}
+
+
+_PC_REASONS = ("no_departure", "learned_departure", "after_departure", "not_home", "not_plugged", "driving", "unavailable", "warm",
+               "temp_unknown")
+
+
+def _preclim_cards(ids: dict[str, str], t: dict[str, str]) -> list[dict[str, Any]]:
+    """Pre-climatising (0.11.0, experimental): the switch, the threshold and one line what it does (from the switch's attributes)."""
+    sw = ids["preclim"]
+    reasons = "{" + ", ".join(f"'{r}': '{t['pc_' + r]}'" for r in _PC_REASONS) + "}"
+    status = ("{% if is_state('" + sw + "', 'on') %}{% set a = states['" + sw + "'].attributes %}"
+              "{% if a.status == 'planned' and a.start_at %}"
+              + t["pc_planned"].replace("{h}", "{{ (a.start_at | as_datetime | as_local).strftime('%H:%M') }}")
+              + "{% elif a.status == 'started' %}" + t["pc_started"]
+              + "{% elif a.status == 'failed' %}" + t["pc_failed"]
+              + "{% elif a.status == 'skipped' %}" + t["pc_skipped"] + "{{ " + reasons + ".get(a.reason, a.reason) }}"
+              + "{% elif a.reason == 'no_action' %}" + t["pc_no_action"]
+              + "{% elif a.reason == 'setting_off' %}" + t["pc_setting_off"] + "{% endif %}{% endif %}")
+    out = [_setting(sw, t["preclim"])]
+    if ids.get("preclim_threshold"):
+        out.append(_setting(ids["preclim_threshold"], t["preclim_th"]))
+    out.append({"type": "markdown", "show_empty": False, "content": status})
+    return out
 
 
 def _setting(entity_id: str, name: str, slider: bool = False) -> dict[str, Any]:

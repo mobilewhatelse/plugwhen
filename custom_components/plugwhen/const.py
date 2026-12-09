@@ -71,6 +71,15 @@ V_DAILY_CAP = "daily_cap_soc"              # everyday limit of that charge in % 
 V_STOCK = "stock_soc"                      # optional: never plan below this state of charge (a stock for unplanned trips), 0 = off
 V_EVCC_VEHICLE = "evcc_vehicle"            # optional: the car's name in evcc (plugged in / charging when no sensor is set)
 V_NOTIFY_HOUR = "notify_hour"             # the warning is sent from this hour of the evening on
+# 0.11.0 (experimental, default off): pre-climatising before the departure (vorklima.py); no maker named, any entity or action
+V_PRECLIM_ENTITY = "preclim_entity"        # optional: start action (button: press; switch, climate, input_boolean: on; script: run)
+V_PRECLIM_SERVICE = "preclim_service"      # optional: instead an action "domain.service" with the entity above as target (no data)
+V_PRECLIM_STOP_ENTITY = "preclim_stop_entity"    # optional: stop action (empty = the car stops on its own)
+V_PRECLIM_STOP_SERVICE = "preclim_stop_service"  # optional: stop as "domain.service" with the stop entity as target
+V_PRECLIM_LEAD = "preclim_lead_min"        # minutes before the departure (5-90, default 30)
+V_PRECLIM_MODE = "preclim_mode"            # always (default) / cold (below the threshold only) / off
+V_PRECLIM_THRESHOLD = "preclim_threshold_c"  # start value of the threshold number (default 0 degrees C)
+V_PRECLIM_LEARNED = "preclim_learned"      # also before a learned departure (default off: an empty car would be heated)
 
 DEFAULT_SOC_MAX_AGE_H = 12.0
 DEFAULT_RESERVE_KM = 100

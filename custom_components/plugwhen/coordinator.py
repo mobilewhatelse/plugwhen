@@ -25,6 +25,8 @@ from .const import (
     V_CHARGE_MIN, V_CHARGING, V_CONSUMPTION, V_DEPARTURE, V_NAME, V_NOTIFY, V_NOTIFY_HOUR, V_ODOMETER, V_PLUGGED, V_PRESENCE,
     V_RESERVE, V_SOC, V_SOC_MAX_AGE, V_WALLBOX_ENERGY, V_WALLBOX_MORE, V_WALLBOX_SWITCH, V_WALLBOX_CURRENT, V_CHARGE_PREF, DEFAULT_CHARGE_PREF, CALIBRATE_INTERVAL,
     O_OUTDOOR_TEMP, O_WEATHER, WEATHER_REFRESH, O_GRID_POWER, O_PV_POWER,
+    V_PRECLIM_ENTITY, V_PRECLIM_SERVICE, V_PRECLIM_STOP_ENTITY, V_PRECLIM_STOP_SERVICE, V_PRECLIM_LEAD, V_PRECLIM_MODE,
+    V_PRECLIM_THRESHOLD, V_PRECLIM_LEARNED,
 )
 from dataclasses import replace
 
@@ -62,6 +64,7 @@ from .plan import make_plan
 from .pause import Pause, departure_at_risk, follow
 from .vorhalt import throttle_lead
 from . import vollladen as vl
+from . import vorklima as vk
 from . import mischbetrieb as mb
 from . import ladestrom as la
 from . import sicherheit
@@ -190,6 +193,9 @@ class Vehicle:
     amps: dict | None = None                 # 0.11.0: the current Plugwhen set (ladestrom.py), only shown: entity, written_a, orig_a
     sun_charge: str = "sun_only"             # L11 (J): select "sun charging": sun_only (default) or sun_min (sun plus minimum current)
     sun_kw_now: float | None = None          # the usable forecast in the quarter hour now (L11, only read by the execution core)
+    preclim_on: bool = False                 # 0.11.0 (experimental): switch "pre-climatise" (default off; vorklima.py)
+    preclim_threshold: float = vk.DEFAULT_THRESHOLD_C   # number "threshold" of the mode "only when cold", degrees C
+    preclim: dict | None = None              # what pre-climatising does now (vorklima.decide), only shown: state, reason, start_at
 
 
 def weekly_text(v: Vehicle, now: datetime) -> str | None:
@@ -271,6 +277,7 @@ class Plugwhen:
         self._sent: dict[str, list[str]] = {}
         self._messages: dict[str, list[dict[str, str]]] = {}   # per vehicle the latest messages, newest first
         self._done_sent: dict[str, list[str]] = {}   # per vehicle the start times of the charges told as done
+        self._preclim: dict[str, dict] = {}   # 0.11.0: per vehicle the last pre-climatising start (dep, state, at, stopped)
         # 0.11.0: pause for some hours, linked with the guard's pause (pause.py); kept in the store, the link is a switch
         self.pause = Pause()
         self.pause_coupled = True
@@ -315,6 +322,7 @@ class Plugwhen:
         self._sent = stored.get("sent", {})
         self._messages = stored.get("messages", {}) if isinstance(stored.get("messages"), dict) else {}
         self._done_sent = stored.get("done", {}) if isinstance(stored.get("done"), dict) else {}
+        self._preclim = stored.get("preclim", {}) if isinstance(stored.get("preclim"), dict) else {}   # no second start after a restart
         self.pause = Pause.from_dict(stored.get("pause"))   # a restart in the middle of a pause goes on with the rest of it
         boosts = stored.get("boost") if isinstance(stored.get("boost"), dict) else {}
         for v in self.vehicles.values():
@@ -448,7 +456,7 @@ class Plugwhen:
         if paused:
             self._end_boosts(now)
         for v in self.vehicles.values():
-            before = (v.evcc_write, v.direct_last)
+            before = (v.evcc_write, v.direct_last, v.preclim)
             if paused:   # 0.11.0: nothing is switched, what Plugwhen set is given back (evcc too), messages rest
                 v.done_pending.clear()
                 await self._pause_warn(v, now)
@@ -462,7 +470,8 @@ class Plugwhen:
                 await self._write_evcc(v, now)
                 await self._direct_step(v, now)
                 await self._safety_tell(v, now)
-            acted = acted or before != (v.evcc_write, v.direct_last)
+                await self._preclim_step(v, now)   # 0.11.0 (experimental): pre-climatising, never during a pause
+            acted = acted or before != (v.evcc_write, v.direct_last, v.preclim)
         self._mix_schedule(now)
         if acted:   # show at once what was written into evcc or set on the wallbox, not only at the next run
             async_dispatcher_send(self.hass, self.signal)
@@ -4013,6 +4022,7 @@ class Plugwhen:
 
     def _store_data(self) -> dict[str, Any]:
         return {"sent": self._sent, "messages": self._messages, "done": self._done_sent, "pause": self.pause.to_dict(),
+                "preclim": getattr(self, "_preclim", {}),
                 "boost": {v.sub_id: v.boost.isoformat() for v in self.vehicles.values() if v.boost is not None}}
 
     def _remember_message(self, v: Vehicle, message: str, kind: str = "info") -> None:
@@ -4033,6 +4043,86 @@ class Plugwhen:
                                                                     "domain": DOMAIN}, blocking=False)
         except Exception as err:  # noqa: BLE001 - no logbook (not loaded) must not stop anything
             _LOGGER.debug("Plugwhen: the logbook entry could not be written: %s", err)
+
+    # ---------- pre-climatising before the departure (0.11.0, experimental, vorklima.py) ----------
+
+    def _preclim_temp(self, now: datetime) -> float | None:
+        """Outdoor temperature now: the outdoor sensor (Plugwhen's or the guard's), else the weather forecast of this hour."""
+        eid = self._outdoor_entity()
+        temp = _to_celsius(self._float(eid), self._unit(eid)) if eid else None
+        if temp is None:
+            temp = (getattr(self, "_wx", None) or {}).get(now.replace(minute=0, second=0, microsecond=0))
+        return temp
+
+    async def _preclim_step(self, v: Vehicle, now: datetime) -> None:
+        """Never a reason for the run to stop: a fault is logged and the rest goes on."""
+        try:
+            await self._preclim_run(v, now)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Plugwhen: pre-climatising of %s skipped: %s", v.name, err)
+
+    async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
+        cfg = v.cfg
+        eid = str(cfg.get(V_PRECLIM_ENTITY) or "").strip()
+        act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE))
+        if not eid:
+            action_state = "missing"
+        elif act is None:
+            action_state = "unsupported"
+        else:   # a button's state is "unknown" until it was pressed once: only a missing or unavailable entity counts
+            st = self.hass.states.get(eid)
+            action_state = "unavailable" if st is None or st.state == STATE_UNAVAILABLE else "ok"
+        mode = cfg.get(V_PRECLIM_MODE) or vk.DEFAULT_MODE
+        home = self._presence(v)
+        loc = self.location(v, now)
+        store = self._preclim
+        rec = store.get(v.sub_id)
+        stop = vk.action(cfg.get(V_PRECLIM_STOP_ENTITY), cfg.get(V_PRECLIM_STOP_SERVICE), stop=True)
+        de = self._lang().startswith("de")
+        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=v.departure, plugged=v.plugged,
+                          home=home, has_stop=stop is not None):
+            rec["stopped"] = True
+            self._store.async_delay_save(self._store_data, 1)
+            try:
+                await self.hass.services.async_call(*stop, blocking=True)
+                self._remember_message(v, "Vorklimatisieren gestoppt." if de else "Pre-climatising stopped.")
+            except Exception as err:  # noqa: BLE001
+                self._remember_message(v, (f"Vorklimatisieren konnte nicht gestoppt werden: {err_text(err)}" if de
+                                           else f"Pre-climatising could not be stopped: {err_text(err)}"), "warn")
+        out = vk.decide(now, enabled=v.preclim_on, mode=mode, threshold_c=v.preclim_threshold,
+                        temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=v.departure,
+                        source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
+                        lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
+                        driving=loc.get("state") == "driving", action_state=action_state, done=rec)
+        error = None
+        if out["state"] == "start" or (out["state"] == "skipped" and out["reason"] == "unavailable"):
+            rec = {"dep": v.departure.isoformat(), "state": "started", "at": now.isoformat()}
+            store[v.sub_id] = rec   # kept before the call: a restart meanwhile never starts twice
+            if out["state"] == "start":
+                try:
+                    await self.hass.services.async_call(*act, blocking=True)
+                except Exception as err:  # noqa: BLE001 - the car's cloud may refuse; told once, no retry
+                    error = err_text(err)
+            else:
+                error = "nicht verfügbar" if de else "not available"
+            if error is not None:
+                rec["state"], rec["error"] = "failed", error
+            self._store.async_delay_save(self._store_data, 1)
+            hhmm = dt_util.as_local(v.departure).strftime("%H:%M") if hasattr(v.departure, "strftime") else ""
+            if error is None:
+                self._remember_message(v, f"Vorklimatisieren gestartet (Abfahrt {hhmm})." if de
+                                       else f"Pre-climatising started (departure {hhmm}).")
+            else:
+                await self._preclim_failed(v, error, rec["dep"], de)
+            out = {**out, "state": rec["state"], "reason": None if error is None else "error", "start_at": rec["at"]}
+        v.preclim = out
+
+    async def _preclim_failed(self, v: Vehicle, error: str, dep: str, de: bool) -> None:
+        msg = (f"Vorklimatisieren konnte nicht gestartet werden ({error}). Für diese Abfahrt wird es nicht noch einmal versucht."
+               if de else f"Pre-climatising could not be started ({error}). It is not tried again for this departure.")
+        services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
+        if not services or not await self._deliver(v, services, f"Plugwhen · {v.name}", msg, f"preclim:{dep}"):
+            self._remember_message(v, msg, "warn")
 
     def recent_messages(self, v: Vehicle) -> list[dict[str, str]]:
         return list(self._messages.get(v.sub_id, []))
