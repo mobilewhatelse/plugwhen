@@ -228,6 +228,18 @@ lernen* an ist. Schalter je Auto, in den Einstellungen des Dashboards.
 Nein. Eine Kalenderfahrt mit Kilometern zählt immer mit ihrer Reichweite (Kilometer plus 15 %, mindestens die Reserve), egal ob der
 Schalter an oder aus ist.
 
+## Vorklimatisieren vor der Abfahrt (experimentell)
+
+**Welche Autos?** Nur Autos, bei denen Home Assistant eine Start-Aktion anbietet (Taste, Schalter, climate-Entität, Skript oder eine
+Aktion `domain.service`). An keinem echten Auto getestet. Liest die Integration des Autos nur Werte, geht es nicht.
+
+**Wann startet es?** Die eingestellten Minuten vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (Standard 30), nur mit
+Schalter *Vorklimatisieren* an, Auto zu Hause und Stecker steckt, höchstens einmal je Abfahrt, nie danach. *Nur bei Kälte*: nur wenn
+die Außentemperatur (Außensensor oder Wetter, auch die des Wächters) unter der Schwelle liegt (Standard 0 °C); unbekannte Temperatur:
+kein Start, das Dashboard zeigt „Temperatur unbekannt“. Plugwhen in Pause: kein Start.
+
+**Und wenn es scheitert?** Eine Meldung aufs Handy (und in *Letzte Meldungen* und im Logbuch), kein zweiter Versuch für diese Abfahrt.
+
 ## Zurück auf 0.10.2 oder Plugwhen entfernen
 
 **Was mache ich vor dem Zurückgehen auf 0.10.2 oder dem Entfernen?**

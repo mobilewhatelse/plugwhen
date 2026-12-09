@@ -50,6 +50,15 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    weniger geladen (ein längerer Tag kann dann eine Ladung zwischendurch brauchen). Er wirkt in jeder Betriebsart auf den Plan (auch auf
    das Ziel für evcc) und nur, wenn *Kilometer je Wochentag lernen* an ist. Eine Fahrt aus dem Kalender mit Kilometern zählt immer mit
    ihrer Reichweite (Kilometer plus 15 %, mindestens die Reserve); daran ändert der Schalter nichts.
+   **Vorklimatisieren vor der Abfahrt (ab 0.11.0, experimentell, Schalter je Auto, standardmäßig aus):** an keinem echten Auto
+   getestet; nur für Autos, bei denen Home Assistant eine Start-Aktion anbietet. In den Einstellungen des Autos die Start-Aktion wählen
+   (eine Taste wird gedrückt, ein Schalter, climate oder input_boolean eingeschaltet, ein Skript ausgeführt, oder eine Aktion
+   `domain.service` mit Ziel-Entität), wahlweise eine Stopp-Aktion, die Minuten vor der Abfahrt (Standard 30) und *wann*: immer
+   (Standard) oder nur bei Kälte (Außentemperatur unter der Schwelle, Standard 0 °C; ohne bekannte Temperatur wird nicht gestartet).
+   Der Schalter *Vorklimatisieren* schaltet es jederzeit ein und aus, die Zahl *Vorklimatisieren Schwelle* ändert die Schwelle. Gestartet
+   wird nur vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (eine gelernte nur mit eigener Option), wenn das Auto zu Hause
+   ist und der Stecker steckt, höchstens einmal je Abfahrt und nie danach; ein Fehler wird einmal gemeldet, ohne zweiten Versuch. Das
+   Heizen am Stecker ist normale Last; der Wächter darf die Wallbox trotzdem drosseln.
    **Für mehrere Tage auf einmal (ab 0.10):** Geladen wird erst, wenn der Akku unter dem Bedarf der nächsten Fahrt liegt, dann aber gleich
    für die Fahrten der nächsten Tage (Einstellung *Für so viele Tage auf einmal laden*, Standard 3; 1 = jeder Tag für sich), höchstens bis
    zur *Obergrenze im Alltag* (Standard 80 %; eine lange Fahrt oder das wöchentliche Volladen gehen darüber). Das gibt weniger und größere

@@ -261,6 +261,18 @@ every mode (also the target for evcc) and only with *Learn kilometres per weekda
 **Does it change a trip from the calendar?**
 No. A calendar trip with kilometres always counts with its range (kilometres plus 15 %, at least the reserve), with the switch on or off.
 
+## Pre-climatise before the departure (experimental)
+
+**Which cars?** Only cars for which Home Assistant offers a start action (a button, switch, climate entity, script or an action
+`domain.service`). Not tested on any real car. Where the car's integration only reads values, it cannot work.
+
+**When does it start?** The set minutes before a departure from the departure entity or the calendar (default 30), only with the switch
+*Pre-climatise* on, the car home and plugged in, at most once per departure, never after it. *Only when cold*: only while the outdoor
+temperature (outdoor sensor or weather, also the guard's) is below the threshold (default 0 °C); unknown temperature: no start, the
+dashboard says "temperature unknown". Paused Plugwhen: no start.
+
+**And if it fails?** One message to the phone (and in *Latest messages* and the logbook), no second try for this departure.
+
 ## Going back to 0.10.2 or removing Plugwhen
 
 **What do I do before going back to 0.10.2 or removing Plugwhen?**

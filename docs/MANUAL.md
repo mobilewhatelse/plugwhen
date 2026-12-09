@@ -46,6 +46,14 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    day may then need a charge in between). It acts on the plan in every mode (also the target written into evcc) and only with
    *Learn kilometres per weekday* on. A trip from the calendar with kilometres always counts with its range (kilometres plus 15 %, at
    least the reserve); the switch does not change it.
+   **Pre-climatise before the departure (from 0.11.0, experimental, switch per car, default off):** not tested on any real car; only
+   for cars for which Home Assistant offers a start action. In the car's settings choose the start action (a button is pressed, a switch,
+   climate or input_boolean switched on, a script run, or an action `domain.service` with a target entity), optionally a stop action,
+   the minutes before the departure (default 30) and *when*: always (default) or only when cold (outdoor temperature below the
+   threshold, default 0 °C; without a known temperature it does not start). The switch *Pre-climatise* turns it on and off at any time,
+   the number *Pre-climatise threshold* changes the threshold. It starts only before a departure from the departure entity or the
+   calendar (a learned one only with its own option), while the car is home and plugged in, at most once per departure and never after
+   it; a failure is told once, without a second try. The heating at the plug is a normal load; the guard may still throttle the wallbox.
    **For several days at once (from 0.10):** charging starts only when the battery is below what the next trip needs, and then fills
    for the trips of the next days (setting *Charge for this many days at once*, default 3; 1 = every day on its own), at most up to
    the *everyday limit* (default 80 %; a long trip or the weekly full charge go above). Fewer and larger charges, and nobody has to
