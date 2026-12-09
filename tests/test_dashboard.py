@@ -14,6 +14,15 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / 
 from dashboard import ENTITY_KEYS, build_views, is_installed  # noqa: E402
 
 
+def _jinja2():
+    """jinja2 or a clean skip: GitHub's runner and python:3.13-slim have no jinja2 (and no Home Assistant)."""
+    try:
+        import jinja2
+    except ImportError:
+        raise unittest.SkipTest("jinja2 not installed") from None
+    return jinja2
+
+
 class _States(dict):
     """`states['x']` and `states('x')` of a Home Assistant template."""
 
@@ -196,7 +205,7 @@ class DashboardTest(unittest.TestCase):
     def test_learn_card_renders_strictly_when_learn_mode_is_off(self):
         """The frontend renders templates strictly: in the mode 'direct' the would-switch sensor is 'off' and has no
         reason/until/summary, the text card must still render, and the empty chart must not leave an empty card."""
-        import jinja2
+        jinja2 = _jinja2()
 
         i = ids("x")
         views = build_views([{"name": "X", "ids": i}], "de")
@@ -224,7 +233,7 @@ class DashboardTest(unittest.TestCase):
 
     def test_status_line_shows_the_next_trip_and_a_charge_ahead(self):
         """Strictly rendered: a car without the new attributes (an older state) must still render."""
-        import jinja2
+        jinja2 = _jinja2()
 
         i = ids("x")
         views = build_views([{"name": "X", "ids": i}], "de")
@@ -342,7 +351,7 @@ class ReadyCardTests(unittest.TestCase):
 
     def _render(self, lang, attrs, state="learning"):
         """Like Home Assistant: a missing check is an undefined (falsy) value, not an error; everything else as in WeekPreviewTests."""
-        import jinja2
+        jinja2 = _jinja2()
         from datetime import datetime
 
         ent = type("E", (), {"attributes": attrs, "state": state})()
@@ -446,7 +455,7 @@ class WeekPreviewTests(unittest.TestCase):
 
     @staticmethod
     def _render(content: str, attrs: dict, state: str = "charge") -> str:
-        import jinja2
+        jinja2 = _jinja2()
         from datetime import datetime
 
         ent = type("E", (), {"attributes": attrs, "state": state})()
@@ -538,7 +547,7 @@ class WallboxStartTests(unittest.TestCase):
         return [c["content"] for s in views[2]["sections"] for c in s["cards"] if c["type"] == "markdown" and "'wallbox_decides'" in c["content"] and "'chart')" in c["content"]][0]
 
     def _render(self, content, attrs):
-        import jinja2
+        jinja2 = _jinja2()
         from datetime import datetime
 
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
@@ -620,7 +629,7 @@ class SunShareCardTests(unittest.TestCase):
     @staticmethod
     def _render_missing(content):
         """The sensor does not exist (yet): `states.sensor.x` is None."""
-        import jinja2
+        jinja2 = _jinja2()
 
         class States:
             def __call__(self, eid):
@@ -706,7 +715,7 @@ class MissingSensorTests(unittest.TestCase):
     @staticmethod
     def _render(content: str, state: str, attrs: dict) -> str:
         """Strictly, like the frontend: every entity has `state` and `attrs`."""
-        import jinja2
+        jinja2 = _jinja2()
 
         ent = type("E", (), {"attributes": attrs, "state": state})()
 
@@ -725,6 +734,7 @@ class MissingSensorTests(unittest.TestCase):
         """Right after a restart a sensor is 'unavailable': the entity exists, its own attributes do not. The learning check
         (coverage, gain points, days, departure), the charging habit, the calibration line and the would-switch line render
         strictly without an UndefinedError; numbers only appear once the attributes are there."""
+        _jinja2()   # before the loop: its broad except would turn the skip into a failure
         cards = self._cards()
         picks = {name: [c for c in cards if word in c] for name, word in (
             ("learning_check", "**Kilometer:**"), ("habit", "Ladegewohnheit"), ("calibration", "Ladeverluste"),
@@ -749,6 +759,7 @@ class MissingSensorTests(unittest.TestCase):
     def test_every_card_waits_while_its_sensors_are_unavailable(self):
         """Review 20.11.2026: the status line (soc), readiness (checks), trips (trip_calendar), look-ahead (horizon) and sources
         read attributes without a guard. Every card that reads attributes renders nothing while a sensor is 'unavailable'."""
+        _jinja2()   # before the loop: its broad except would turn the skip into a failure
         gated = [c for c in self._cards() if c.startswith("{% if states.")]
         for word in ("at.soc", "a.checks", "a.trip_calendar", "a.get('horizon')", ".get('sources')"):   # the five are all behind the gate
             self.assertTrue([c for c in gated if word in c], word)
@@ -806,7 +817,7 @@ class TodayWeekCardTests(unittest.TestCase):
 
     @staticmethod
     def _render(content, attrs, state="planned", states_map=None):
-        import jinja2
+        jinja2 = _jinja2()
         from datetime import datetime
 
         ent = type("E", (), {"attributes": attrs, "state": state})()
@@ -894,6 +905,7 @@ class TodayWeekCardTests(unittest.TestCase):
             self.assertEqual(self._render(basis, full, "unavailable"), "")
 
     def test_every_new_card_renders_in_both_languages_with_no_data(self):
+        _jinja2()   # before the loop: its broad except would turn the skip into a failure
         for lang in ("de", "en"):
             for path in ("plugwhen", "woche"):
                 for c in self._cards(lang, path):

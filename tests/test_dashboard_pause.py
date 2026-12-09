@@ -20,6 +20,15 @@ CAR = [{"name": "Car", "ids": {k: f"{d}.car_{k}" for k, d in ENTITY_KEYS.items()
 MAIN = {k: f"{d}.plugwhen_{k}" for k, d in MAIN_KEYS.items()}
 
 
+def _jinja2():
+    """jinja2 or a clean skip: GitHub's runner and python:3.13-slim have no jinja2 (and no Home Assistant)."""
+    try:
+        import jinja2
+    except ImportError:
+        raise unittest.SkipTest("jinja2 not installed") from None
+    return jinja2
+
+
 def cards(views, path=None):
     out = []
 
@@ -37,7 +46,7 @@ def cards(views, path=None):
 
 
 def render(content: str, attrs: dict, state: str = "2h") -> str:
-    import jinja2
+    jinja2 = _jinja2()
 
     ent = type("E", (), {"attributes": attrs, "state": state})()
 

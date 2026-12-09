@@ -22,9 +22,18 @@ from test_dashboard_pause import cards  # noqa: E402
 from test_unrecorded import unrecorded  # noqa: E402
 
 
+def _jinja2():
+    """jinja2 or a clean skip: GitHub's runner and python:3.13-slim have no jinja2 (and no Home Assistant)."""
+    try:
+        import jinja2
+    except ImportError:
+        raise unittest.SkipTest("jinja2 not installed") from None
+    return jinja2
+
+
 def render(content: str, attrs: dict) -> str:
     """Strictly, with the same attributes for every entity (states.x.attributes and state_attr)."""
-    import jinja2
+    jinja2 = _jinja2()
     from datetime import datetime
 
     ent = type("E", (), {"attributes": attrs, "state": "direct"})()
