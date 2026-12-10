@@ -51,7 +51,8 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    climate or input_boolean switched on, a script run, or an action `domain.service` with a target entity), optionally a stop action,
    the minutes before the departure (default 30) and *when*: always (default) or only when cold (outdoor temperature below the
    threshold, default 0 °C; without a known temperature it does not start). The switch *Pre-climatise* turns it on and off at any time,
-   the number *Pre-climatise threshold* changes the threshold. It starts only before a departure from the departure entity or the
+   the select *Pre-climatise at* (any temperature / only when cold, start value from the settings, then your choice) sits right
+   below it, the number *Pre-climatise threshold* (shown only with *only when cold*) changes the threshold. It starts only before a departure from the departure entity or the
    calendar (a learned one only with its own option), while the car is home and plugged in, at most once per departure and never after
    it; a failure (also a timeout of 30 s) is told once, without a second try; an action that is briefly not available is tried again
    until the departure. The stop action runs at most until 30 minutes after the departure and never after the car left. The heating at the plug is a normal load; the guard may still throttle the wallbox.

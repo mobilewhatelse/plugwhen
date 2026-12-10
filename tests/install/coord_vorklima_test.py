@@ -233,6 +233,22 @@ class TemperatureTests(unittest.TestCase):
         p._wx = {IN.replace(minute=0): -4.0}
         self.assertEqual(run(p, v, IN)["state"], "started")
 
+    def test_select_overrides_the_form(self):
+        p, v = plugwhen({"sensor.outdoor": "5"}), car(**{co.V_PRECLIM_MODE: "always"})
+        v.preclim_mode = "cold"
+        self.assertEqual(run(p, v, IN)["reason"], "warm")
+        p, v = plugwhen({"sensor.outdoor": "5"}), car(**{co.V_PRECLIM_MODE: "cold"})
+        v.preclim_mode = "always"
+        self.assertEqual(run(p, v, IN)["state"], "started")
+
+    def test_old_form_value_off_until_chosen(self):
+        p, v = plugwhen(), car(**{co.V_PRECLIM_MODE: "off"})
+        self.assertIsNone(v.preclim_mode)
+        self.assertEqual(run(p, v, IN)["state"], "off")
+        p, v = plugwhen(), car(**{co.V_PRECLIM_MODE: "off"})
+        v.preclim_mode = "always"
+        self.assertEqual(run(p, v, IN)["state"], "started")
+
 
 class SwitchTests(unittest.TestCase):
     def test_off_by_default_and_switch_off(self):

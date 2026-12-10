@@ -194,6 +194,7 @@ class Vehicle:
     sun_charge: str = "sun_only"             # L11 (J): select "sun charging": sun_only (default) or sun_min (sun plus minimum current)
     sun_kw_now: float | None = None          # the usable forecast in the quarter hour now (L11, only read by the execution core)
     preclim_on: bool = False                 # 0.11.0 (experimental): switch "pre-climatise" (default off; vorklima.py)
+    preclim_mode: str | None = None          # select "pre-climatise at" (always/cold); None = the form's value (vorklima.effective_mode)
     preclim_threshold: float = vk.DEFAULT_THRESHOLD_C   # number "threshold" of the mode "only when cold", degrees C
     preclim: dict | None = None              # what pre-climatising does now (vorklima.decide), only shown: state, reason, start_at
 
@@ -4090,7 +4091,7 @@ class Plugwhen:
             action_state = "unsupported"
         else:   # a button's state is "unknown" until it was pressed once: only a missing or unavailable entity counts
             action_state = "unavailable" if st is None or st.state == STATE_UNAVAILABLE else "ok"
-        mode = cfg.get(V_PRECLIM_MODE) or vk.DEFAULT_MODE
+        mode = vk.effective_mode(v.preclim_mode, cfg.get(V_PRECLIM_MODE))
         seen = self._presence(v)
         # review M3: with a location set, an unknown one (tracker unavailable/unknown) is not "home"
         home = False if seen is None and str(cfg.get(V_PRESENCE) or "").strip() else seen

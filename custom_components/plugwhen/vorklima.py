@@ -19,6 +19,23 @@ from typing import Any
 
 MODES = ["always", "cold", "off"]
 DEFAULT_MODE = "always"
+CHOICES = ["always", "cold"]   # the select "Pre-climatise at" in the dashboard; "off" is the switch
+
+
+def start_choice(restored: str | None, form: str | None) -> str | None:
+    """Start value of the select: the last choice (kept over a restart), else the form's value. None for the old form value
+    "off" not chosen over yet: then the form still counts (behaviour unchanged) until a choice is made in the dashboard."""
+    if restored in CHOICES:
+        return restored
+    form = form or DEFAULT_MODE
+    return form if form in CHOICES else None
+
+
+def effective_mode(choice: str | None, form: str | None) -> str:
+    """The mode used: the select's choice, without one the form's value (always, cold or off)."""
+    if choice in CHOICES:
+        return choice
+    return form if form in MODES else DEFAULT_MODE
 DEFAULT_LEAD_MIN = 30
 LEAD_MIN = 5
 LEAD_MAX = 90

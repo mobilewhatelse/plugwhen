@@ -234,7 +234,8 @@ Schalter an oder aus ist.
 Aktion `domain.service`). An keinem echten Auto getestet. Liest die Integration des Autos nur Werte, geht es nicht.
 
 **Wann startet es?** Die eingestellten Minuten vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (Standard 30), nur mit
-Schalter *Vorklimatisieren* an, Auto zu Hause und Stecker steckt, höchstens einmal je Abfahrt, nie danach. *Nur bei Kälte*: nur wenn
+Schalter *Vorklimatisieren* an, Auto zu Hause und Stecker steckt, höchstens einmal je Abfahrt, nie danach. Jeder Temperatur oder nur
+bei Kälte wählst du im Dashboard (*Vorklimatisieren bei*); eine ältere Einstellung „Aus“ im Auto-Formular gilt weiter, bis du dort wählst. *Nur bei Kälte*: nur wenn
 die Außentemperatur (Außensensor oder Wetter, auch die des Wächters) unter der Schwelle liegt (Standard 0 °C); unbekannte Temperatur:
 kein Start, das Dashboard zeigt „Temperatur unbekannt“. Plugwhen in Pause: kein Start (das Dashboard zeigt „Pause“). Ist für das Auto
 ein Ort gesetzt, zählt ein unbekannter Ort (Tracker nicht verfügbar) als nicht zu Hause. Zwei Abfahrten weniger als 90 Minuten

@@ -618,6 +618,13 @@
           "sun_only": "Nur Sonne",
           "sun_min": "Sonne plus Mindeststrom"
         }
+      },
+      "preclim_mode": {
+        "name": "Vorklimatisieren bei",
+        "state": {
+          "always": "Jeder Temperatur",
+          "cold": "Nur bei Kälte"
+        }
       }
     },
     "text": {

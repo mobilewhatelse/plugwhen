@@ -25,7 +25,7 @@ ENTITY_KEYS = {
     "mix_mode": "switch",   # 0.11.0: mixed mode of a next-trip wallbox (mischbetrieb.py)
     "current_plan": "switch",   # 0.11.0: charging current to the planned power (ladestrom.py)
     "sun_charge": "select",   # L11 (J): only sun / sun plus minimum current
-    "preclim": "switch", "preclim_threshold": "number",   # 0.11.0 (experimental): pre-climatising before the departure
+    "preclim": "switch", "preclim_threshold": "number", "preclim_mode": "select",   # 0.11.0 (experimental): pre-climatising before the departure
     **{f"weekly_day_{d}": "switch" for d in range(7)},
 }
 
@@ -172,7 +172,7 @@ TEXT = {
         ct_safety="Sicherheitsprüfung: es wird jetzt sofort geladen.",
         ct_boost="Jetzt laden läuft: volle Leistung bis zum Ziel oder bis zum Abstecken.",
         boost="Jetzt laden", notify_done="Meldung: Ladung fertig", mix_mode="Mischbetrieb", long_days="Mit dem längsten Tag planen", current_plan="Ladestrom zur Planung", sun_charge="Sonnenladen",
-        preclim="Vorklimatisieren (experimentell)", preclim_th="Vorklimatisieren: Schwelle bei Kälte",
+        preclim="Vorklimatisieren (experimentell)", preclim_th="Vorklimatisieren: Schwelle bei Kälte", preclim_mode="Vorklimatisieren bei",
         pc_planned="Vorklimatisieren geplant um {h}.", pc_started="Vorklimatisieren gestartet.",
         pc_failed="Vorklimatisieren fehlgeschlagen, kein weiterer Versuch für diese Abfahrt.", pc_skipped="Vorklimatisieren übersprungen: ",
         pc_no_departure="keine Abfahrt aus Entität oder Kalender", pc_learned_departure="nur gelernte Abfahrt",
@@ -333,7 +333,7 @@ TEXT = {
         ct_safety="Safety check: charging right now.",
         ct_boost="Charge now is running: full power until the target or until unplugged.",
         boost="Charge now", notify_done="Message: charge done", mix_mode="Mixed mode", long_days="Plan with the longest day", current_plan="Charging current to plan", sun_charge="Sun charging",
-        preclim="Pre-climatise (experimental)", preclim_th="Pre-climatise: threshold when cold",
+        preclim="Pre-climatise (experimental)", preclim_th="Pre-climatise: threshold when cold", preclim_mode="Pre-climatise at",
         pc_planned="Pre-climatising planned at {h}.", pc_started="Pre-climatising started.",
         pc_failed="Pre-climatising failed, not tried again for this departure.", pc_skipped="Pre-climatising skipped: ",
         pc_no_departure="no departure from the entity or the calendar", pc_learned_departure="learned departure only",
@@ -796,7 +796,7 @@ _PC_REASONS = ("no_departure", "learned_departure", "after_departure", "not_home
 
 
 def _preclim_cards(ids: dict[str, str], t: dict[str, str]) -> list[dict[str, Any]]:
-    """Pre-climatising (0.11.0, experimental): the switch, the threshold and one line what it does (from the switch's attributes)."""
+    """Pre-climatising (0.11.0, experimental): the switch, the choice "at", the threshold (only when cold) and one line what it does (from the switch's attributes)."""
     sw = ids["preclim"]
     reasons = "{" + ", ".join(f"'{r}': '{t['pc_' + r]}'" for r in _PC_REASONS) + "}"
     status = ("{% if is_state('" + sw + "', 'on') %}{% set a = states['" + sw + "'].attributes %}"
@@ -811,8 +811,14 @@ def _preclim_cards(ids: dict[str, str], t: dict[str, str]) -> list[dict[str, Any
               + "{% elif a.reason == 'unsupported' %}" + t["pc_unsupported"]
               + "{% elif a.reason == 'setting_off' %}" + t["pc_setting_off"] + "{% endif %}{% endif %}")
     out = [_setting(sw, t["preclim"])]
+    sel = ids.get("preclim_mode")
+    if sel:
+        out.append(_setting(sel, t["preclim_mode"]))
     if ids.get("preclim_threshold"):
-        out.append(_setting(ids["preclim_threshold"], t["preclim_th"]))
+        th = _setting(ids["preclim_threshold"], t["preclim_th"])
+        # the threshold only counts "only when cold": shown only then (an older install without the select: always shown)
+        out.append({"type": "conditional", "conditions": [{"condition": "state", "entity": sel, "state": "cold"}], "card": th}
+                   if sel else th)
     out.append({"type": "markdown", "show_empty": False, "content": status})
     return out
 

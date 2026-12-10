@@ -55,7 +55,9 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    (eine Taste wird gedrückt, ein Schalter, climate oder input_boolean eingeschaltet, ein Skript ausgeführt, oder eine Aktion
    `domain.service` mit Ziel-Entität), wahlweise eine Stopp-Aktion, die Minuten vor der Abfahrt (Standard 30) und *wann*: immer
    (Standard) oder nur bei Kälte (Außentemperatur unter der Schwelle, Standard 0 °C; ohne bekannte Temperatur wird nicht gestartet).
-   Der Schalter *Vorklimatisieren* schaltet es jederzeit ein und aus, die Zahl *Vorklimatisieren Schwelle* ändert die Schwelle. Gestartet
+   Der Schalter *Vorklimatisieren* schaltet es jederzeit ein und aus, die Auswahl *Vorklimatisieren bei* (jeder Temperatur /
+   nur bei Kälte, Startwert aus den Einstellungen, danach deine Wahl) steht direkt darunter, die Zahl *Vorklimatisieren Schwelle* (nur
+   bei *nur bei Kälte* sichtbar) ändert die Schwelle. Gestartet
    wird nur vor einer Abfahrt aus der Abfahrts-Entität oder dem Kalender (eine gelernte nur mit eigener Option), wenn das Auto zu Hause
    ist und der Stecker steckt, höchstens einmal je Abfahrt und nie danach; ein Fehler (auch keine Antwort binnen 30 s) wird einmal gemeldet,
    ohne zweiten Versuch; eine kurz nicht verfügbare Aktion wird bis zur Abfahrt erneut versucht. Die Stopp-Aktion läuft höchstens bis

@@ -1,5 +1,5 @@
 """Select per vehicle: the mode (off, learn, evcc, direct; the last choice is restored after a restart, default learn). Select of
-Plugwhen itself: a pause for some hours (0.11.0)."""
+Plugwhen itself: a pause for some hours (0.11.0). Per vehicle also: when to pre-climatise (any temperature or only when cold)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import PlugwhenEntry
-from .const import DEFAULT_MODE, MODES
+from . import vorklima as vk
+from .const import DEFAULT_MODE, MODES, V_PRECLIM_MODE
 from .entity import PlugwhenEntity, PlugwhenMainEntity
 from .mischbetrieb import SUN_CHOICES, SUN_DEFAULT
 from .pause import OPTIONS as PAUSE_OPTIONS
@@ -18,7 +19,7 @@ from .pause import OPTIONS as PAUSE_OPTIONS
 async def async_setup_entry(hass: HomeAssistant, entry: PlugwhenEntry, add: AddConfigEntryEntitiesCallback) -> None:
     plug = entry.runtime_data
     for sub_id, v in plug.vehicles.items():
-        add([ModeSelect(plug, v), SunChargeSelect(plug, v)], config_subentry_id=sub_id)
+        add([ModeSelect(plug, v), SunChargeSelect(plug, v), PreclimModeSelect(plug, v)], config_subentry_id=sub_id)
     add([PauseSelect(plug)])
 
 
@@ -96,6 +97,32 @@ class SunChargeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
 
     async def async_select_option(self, option: str) -> None:
         self.vehicle.sun_charge = option if option in self.options else SUN_DEFAULT
+        self.async_write_ha_state()
+        await self.plug.async_recompute(self.vehicle)
+
+
+class PreclimModeSelect(PlugwhenEntity, SelectEntity, RestoreEntity):
+    """*Pre-climatise at* (0.11.0, experimental): any temperature or only when cold (below the threshold). Start value from the
+    car's settings, then the last choice is kept over a restart (like the threshold). Off is the switch "Pre-climatise"; the old
+    form value "off" keeps counting until a choice is made here (no state shown until then)."""
+
+    _attr_options = list(vk.CHOICES)
+    _attr_icon = "mdi:thermometer-auto"
+
+    def __init__(self, plug, vehicle) -> None:
+        super().__init__(plug, vehicle, "preclim_mode")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        self.vehicle.preclim_mode = vk.start_choice(last.state if last is not None else None, self.vehicle.cfg.get(V_PRECLIM_MODE))
+
+    @property
+    def current_option(self) -> str | None:
+        return self.vehicle.preclim_mode
+
+    async def async_select_option(self, option: str) -> None:
+        self.vehicle.preclim_mode = option if option in vk.CHOICES else vk.DEFAULT_MODE
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 

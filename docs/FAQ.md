@@ -267,7 +267,8 @@ No. A calendar trip with kilometres always counts with its range (kilometres plu
 `domain.service`). Not tested on any real car. Where the car's integration only reads values, it cannot work.
 
 **When does it start?** The set minutes before a departure from the departure entity or the calendar (default 30), only with the switch
-*Pre-climatise* on, the car home and plugged in, at most once per departure, never after it. *Only when cold*: only while the outdoor
+*Pre-climatise* on, the car home and plugged in, at most once per departure, never after it. Any temperature or only when cold is
+chosen in the dashboard (*Pre-climatise at*); an older setting "off" in the car's settings keeps counting until a choice is made there. *Only when cold*: only while the outdoor
 temperature (outdoor sensor or weather, also the guard's) is below the threshold (default 0 °C); unknown temperature: no start, the
 dashboard says "temperature unknown". Paused Plugwhen: no start (the dashboard says "pause"). With a location set for the car, an
 unknown location (tracker unavailable) counts as away. Two departures less than 90 minutes apart count as one, unless the car

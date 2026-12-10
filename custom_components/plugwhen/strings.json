@@ -618,6 +618,13 @@
           "sun_only": "Only sun",
           "sun_min": "Sun plus minimum current"
         }
+      },
+      "preclim_mode": {
+        "name": "Pre-climatise at",
+        "state": {
+          "always": "Any temperature",
+          "cold": "Only when cold"
+        }
       }
     },
     "text": {

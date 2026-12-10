@@ -52,7 +52,24 @@ def render(content: str, attrs: dict, on: bool = True) -> str:
 
 class PreclimDashboardTests(unittest.TestCase):
     def test_entity_keys(self):
-        self.assertEqual((ENTITY_KEYS["preclim"], ENTITY_KEYS["preclim_threshold"]), ("switch", "number"))
+        self.assertEqual((ENTITY_KEYS["preclim"], ENTITY_KEYS["preclim_threshold"], ENTITY_KEYS["preclim_mode"]),
+                         ("switch", "number", "select"))
+
+    def test_mode_below_the_switch_threshold_only_when_cold(self):
+        for lang, name in (("de", "Vorklimatisieren bei"), ("en", "Pre-climatise at")):
+            settings = [c for c in cards(build_views(CAR, lang), "einstellungen") if c["type"] in ("tile", "conditional", "markdown")]
+            i = next(n for n, c in enumerate(settings) if c.get("entity") == SW)
+            self.assertEqual((settings[i + 1]["entity"], settings[i + 1]["name"]), ("select.car_preclim_mode", name))
+            cond = settings[i + 2]
+            self.assertEqual(cond["type"], "conditional")
+            self.assertEqual(cond["conditions"], [{"condition": "state", "entity": "select.car_preclim_mode", "state": "cold"}])
+            self.assertEqual(cond["card"]["entity"], "number.car_preclim_threshold")
+
+    def test_without_the_select_the_threshold_stays_visible(self):
+        old = [{"name": "Car", "ids": {k: v for k, v in CAR[0]["ids"].items() if k != "preclim_mode"}}]
+        settings = cards(build_views(old, "de"), "einstellungen")
+        self.assertFalse([c for c in settings if c.get("type") == "conditional" and "preclim" in json.dumps(c)])
+        self.assertTrue([c for c in settings if c.get("entity") == "number.car_preclim_threshold"])
 
     def test_switch_and_threshold_in_the_settings(self):
         for lang, name in (("de", "Vorklimatisieren (experimentell)"), ("en", "Pre-climatise (experimental)")):

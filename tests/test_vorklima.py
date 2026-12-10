@@ -279,5 +279,26 @@ class NoBrandTests(unittest.TestCase):
             self.assertIsNone(re.search(rf"\b{name}", text), name)
 
 
+class ModeChoiceTests(unittest.TestCase):
+    """Select "Pre-climatise at" in the dashboard (always / cold): start value from the form, then the user's choice."""
+
+    def test_choices(self):
+        self.assertEqual(vk.CHOICES, ["always", "cold"])
+
+    def test_start_value(self):
+        self.assertEqual(vk.start_choice(None, "cold"), "cold")        # nothing restored: the form
+        self.assertEqual(vk.start_choice(None, None), "always")
+        self.assertEqual(vk.start_choice("cold", "always"), "cold")    # restored wins over the form
+        self.assertIsNone(vk.start_choice(None, "off"))               # old form value off: keeps following the form
+        self.assertIsNone(vk.start_choice("unknown", "off"))
+        self.assertEqual(vk.start_choice("always", "off"), "always")   # chosen once in the dashboard: that counts
+
+    def test_effective_mode(self):
+        self.assertEqual(vk.effective_mode(None, "off"), "off")       # behaviour of the old form value unchanged
+        self.assertEqual(vk.effective_mode(None, None), "always")
+        self.assertEqual(vk.effective_mode("cold", "always"), "cold")
+        self.assertEqual(vk.effective_mode("always", "off"), "always")
+
+
 if __name__ == "__main__":
     unittest.main()
