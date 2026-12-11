@@ -38,7 +38,8 @@ Braucht Kilometerstand und Ladestand.
 
 Plugwhen erkennt die Möglichkeiten einer Wallbox an deren Gerät in Home Assistant. Es gibt drei Varianten der Ansteuerung in der Betriebsart *Direkt*:
 *trip* (die Wallbox hat einen eigenen Abfahrtsmodus mit Abfahrtszeit und Energie), *mode* (Auswahl zwischen Sonnenmodus und Netzmodus) und
-*buttons* (nur Start und Stopp). Mit evcc steuert evcc, Plugwhen schreibt nur den Plan hinein (Betriebsart *Über evcc*).
+*buttons* (nur Start und Stopp), dazu (0.11.0) *switch* (Schalter an/aus) und *service* (Wallbox mit Dienst-Steuerung: Strom, Start und Stopp
+über Aktionen, experimentell, beim Auto von Hand eingetragen). Mit evcc steuert evcc, Plugwhen schreibt nur den Plan hinein (Betriebsart *Über evcc*).
 
 | Integration | Ansteuerung | Status |
 |---|---|---|
@@ -46,6 +47,7 @@ Plugwhen erkennt die Möglichkeiten einer Wallbox an deren Gerät in Home Assist
 | Anker SOLIX (`anker_solix`, Community) | | 🟡 im Einsatz, nicht getestet |
 | Wallbox mit Start- und Stopp-Tasten | Variante *buttons*: zwei Tasten statt einer Strom-Zahl | 🟡 im Einsatz, nicht getestet |
 | Wallbox mit Auswahl Sonnenmodus / Netzmodus | Variante *mode* | ❔ nicht geprüft, bitte melden |
+| KEBA P20/P30 (`keba`) | Variante *service* (Dienst, experimentell): `keba.set_current` (Feld `current`), `keba.enable`, `keba.disable`, Sensor eingestellter Strom; Failsafe der Box beachten | ❔ experimentell, an keiner echten Wallbox getestet (aus der Doku der Integration), bitte melden |
 | evcc (jede Wallbox, die evcc steuert) | Betriebsart *Über evcc*: Plugwhen schreibt den Plan in evcc | ❔ nicht geprüft, bitte melden |
 | go-e, openWB, Easee, andere | | ❔ nicht geprüft, bitte melden |
 

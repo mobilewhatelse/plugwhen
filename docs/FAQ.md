@@ -196,7 +196,10 @@ charges by its own plan.
 ## Wallboxes
 
 **Which wallbox variants does Plugwhen know?**
-Next-trip mode (Wattpilot), mode change (solar and grid mode), start/stop only, and (0.11.0) a generic wallbox with a switch on/off.
+Next-trip mode (Wattpilot), mode change (solar and grid mode), start/stop only, and (0.11.0) a generic wallbox with a switch on/off and (experimental) a wallbox driven by services.
+
+**My wallbox has no charging current entity, only actions (e.g. KEBA). Does that work? (0.11.0, experimental)**
+Yes, as a wallbox driven by services: at the car enter the action for the current (e.g. `keba.set_current`, field `current`), optional start and stop (`keba.enable`, `keba.disable`) and the sensor *set current*; for a box with a failsafe also *send again every* (shorter than the failsafe time, 30 s by default at a KEBA, so e.g. 15) and the fallback current. Plugwhen checks every command at the sensor, not at the answer; when the box does not take one, a message follows after a second try. What the guard throttles or pauses Plugwhen never lifts. Not tested on a real wallbox; details in the manual.
 
 **How does it find the switch of a generic wallbox?**
 A switch on the wallbox's device with a name like *laden*, *charging*, *allow*, *Freigabe* or *enable* (never a lock, phase, light or LED), after
