@@ -160,6 +160,30 @@ class OnceTests(unittest.TestCase):
         self.assertEqual(run(p, v, IN)["state"], "started")
 
 
+class LearnedAfterEarlyTests(unittest.TestCase):
+    def test_b1_starts_at_07_15_after_the_early_departure(self):
+        """Review B1 (0.11.0 end state): the field case of the CHANGELOG - Thursday early departure 07:00, pre-climatising
+        07:45, start 07:15. From 07:00 the learned departure is "tomorrow 07:00": the start today must still happen."""
+        def plan(wd):
+            if wd > 4:
+                return SimpleNamespace(departure_early=None, departure_hour=None, departure_preclim=None, samples=0,
+                                       drive_share=0.0)
+            return SimpleNamespace(departure_early=7.0, departure_hour=7.0, departure_preclim=7.75, samples=5, drive_share=1.0)
+        thu = datetime(2026, 12, 10, tzinfo=TZ)
+        p, v = plugwhen(), car(**{co.V_PRECLIM_LEARNED: True})
+        v.model = SimpleNamespace(plan=plan)
+        v.departure_source = "learned"
+        v.departure = thu.replace(hour=7)
+        self.assertEqual(run(p, v, thu.replace(hour=6, minute=55))["state"], "planned")
+        v.departure = thu.replace(day=11, hour=7)   # the early departure is over: the next one is tomorrow
+        out = run(p, v, thu.replace(hour=7, minute=5))
+        self.assertEqual((out["state"], out["departure"]), ("planned", thu.replace(hour=7, minute=45).isoformat()))
+        self.assertEqual(run(p, v, thu.replace(hour=7, minute=15))["state"], "started")
+        self.assertEqual(starts(p), [("button", "press", {"entity_id": "button.car_preheat"})])
+        run(p, v, thu.replace(hour=7, minute=20))
+        self.assertEqual(len(starts(p)), 1)   # once
+
+
 class FailureTests(unittest.TestCase):
     def test_failing_action_one_message_no_retry(self):
         p, v = plugwhen(fail={("button", "press")}), car()
@@ -189,6 +213,8 @@ class FailureTests(unittest.TestCase):
         p, v = plugwhen(), car()
         p.hass.states = None   # anything broken
         asyncio.run(p._preclim_step(v, IN))   # no exception
+        self.assertIsNone(v.preclim)          # nothing half done (review K7)
+        self.assertEqual(starts(p), [])
 
 
 class StopTests(unittest.TestCase):
@@ -279,6 +305,10 @@ class FormTests(unittest.TestCase):
         self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "sensor.x"}), {co.V_PRECLIM_ENTITY: "preclim_kind"})
         self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "sensor.x", co.V_PRECLIM_SERVICE: "nope"}),
                          {co.V_PRECLIM_SERVICE: "service_format"})
+        # review W1 (0.11.0 end state): never Home Assistant itself, the system or a reload
+        self.assertEqual(cf.vehicle_errors(hass, {**base, co.V_PRECLIM_ENTITY: "climate.car",
+                                                  co.V_PRECLIM_SERVICE: "homeassistant.restart"}),
+                         {co.V_PRECLIM_SERVICE: "service_blocked"})
 
 
 class ReviewFixTests(unittest.TestCase):

@@ -386,5 +386,76 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(vk.ended_text(False), "Pre-climatising ended: car unplugged or left.")
 
 
+def _at(day, hour, tz):
+    m = int(round(float(hour) * 60.0))
+    return datetime(day.year, day.month, day.day, min(23, m // 60), m % 60, tzinfo=tz)
+
+
+def _plan(early, preclim, samples=5, share=1.0, days=(0, 1, 2, 3, 4)):
+    """A plan per weekday (Mon-Fri driven): early departure for charging, the pre-climatising one."""
+    from types import SimpleNamespace
+
+    def plan(wd):
+        if wd not in days:
+            return SimpleNamespace(departure_early=None, departure_hour=None, departure_preclim=None, samples=0, drive_share=0.0)
+        return SimpleNamespace(departure_early=early, departure_hour=early, departure_preclim=preclim, samples=samples,
+                               drive_share=share)
+    return plan
+
+
+class LearnedDepartureTests(unittest.TestCase):
+    """Review B1 (0.11.0 end state): the pre-climatising departure of a learned source comes from the model itself, not from the
+    day of the early departure (that one is already "tomorrow" once it is over)."""
+
+    THU = datetime(2026, 12, 10, 0, 0, tzinfo=TZ)   # a Thursday
+
+    def dep(self, now, plan):
+        return vk.learned_departure(now, plan, _at, days=7, min_samples=3, min_share=0.5)
+
+    def test_after_the_early_departure_today_still_counts(self):
+        plan = _plan(7.0, 7.75)   # early 07:00 (charging), pre-climatising 07:45
+        now = self.THU.replace(hour=7, minute=5)
+        self.assertEqual(self.dep(now, plan), self.THU.replace(hour=7, minute=45))
+
+    def test_and_it_starts_at_07_15(self):
+        plan = _plan(7.0, 7.75)
+        now = self.THU.replace(hour=7, minute=15)
+        dep = self.dep(now, plan)
+        out = decide(now, departure=dep, source="learned", learned_ok=True, lead_min=30)
+        self.assertEqual(out["state"], "start")
+        self.assertEqual(dep, self.THU.replace(hour=7, minute=45))
+        before = self.THU.replace(hour=6, minute=55)
+        self.assertEqual(decide(before, departure=self.dep(before, plan), source="learned", learned_ok=True)["state"], "planned")
+
+    def test_after_the_preclim_departure_the_next_day(self):
+        plan = _plan(7.0, 7.75)
+        now = self.THU.replace(hour=7, minute=50)
+        self.assertEqual(self.dep(now, plan), datetime(2026, 12, 11, 7, 45, tzinfo=TZ))   # Friday
+
+    def test_weekend_skipped_and_without_preclim_the_early_one(self):
+        plan = _plan(7.0, None)
+        now = datetime(2026, 12, 11, 8, 0, tzinfo=TZ)   # Friday after the departure
+        self.assertEqual(self.dep(now, plan), datetime(2026, 12, 14, 7, 0, tzinfo=TZ))   # Monday, the early one
+
+    def test_too_few_samples_or_rarely_driven_is_none(self):
+        now = self.THU.replace(hour=5)
+        self.assertIsNone(self.dep(now, _plan(7.0, 7.75, samples=2)))
+        self.assertIsNone(self.dep(now, _plan(7.0, 7.75, share=0.4)))
+
+
+class BlockedServiceTests(unittest.TestCase):
+    """Review W1: the action of the car is never a service on Home Assistant or the system (form and run time)."""
+
+    def test_form(self):
+        for key_e, key_s in (("preclim_entity", "preclim_service"), ("preclim_stop_entity", "preclim_stop_service")):
+            for s in ("homeassistant.restart", "recorder.purge", "plugwhen.charge_now", "script.reload"):
+                self.assertEqual(vk.config_errors({key_e: "climate.car", key_s: s}), {key_s: "service_blocked"}, s)
+
+    def test_never_called(self):
+        self.assertIsNone(vk.action("climate.car", "homeassistant.restart"))
+        self.assertIsNone(vk.action("climate.car", "automation.reload", stop=True))
+        self.assertEqual(vk.action("climate.car", "script.preheat"), ("script", "preheat", {"entity_id": "climate.car"}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -179,20 +179,36 @@ class PreclimDepartureTest(unittest.TestCase):
         v = car()
         v.model = model_with_mondays([hm(7, 45), hm(7, 52), hm(7, 48), hm(7, 50), hm(7, 47)])
         v.departure, v.departure_source = datetime(2026, 12, 14, 7, 46, tzinfo=TZ), "learned"   # the early one (charging)
-        self.assertEqual(plugwhen(v)._preclim_departure(v), datetime(2026, 12, 14, 7, 48, tzinfo=TZ))
+        self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), datetime(2026, 12, 14, 7, 48, tzinfo=TZ))
 
     def test_varying_takes_the_earliest(self):
         v = car()
         v.model = model_with_mondays([hm(7, 45), hm(7, 20), hm(7, 48), hm(7, 50), hm(7, 47)])
         v.departure, v.departure_source = datetime(2026, 12, 14, 7, 45, tzinfo=TZ), "learned"
-        self.assertEqual(plugwhen(v)._preclim_departure(v), datetime(2026, 12, 14, 7, 20, tzinfo=TZ))
+        self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), datetime(2026, 12, 14, 7, 20, tzinfo=TZ))
 
     def test_entity_and_calendar_stay(self):
         v = car()
         v.model = model_with_mondays([hm(7, 45), hm(7, 52), hm(7, 48)])
         for src in ("entity", "calendar"):
             v.departure, v.departure_source = datetime(2026, 12, 14, 9, 0, tzinfo=TZ), src
-            self.assertEqual(plugwhen(v)._preclim_departure(v), v.departure)
+            self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), v.departure)
+
+    def test_after_the_early_departure_today_still_counts(self):
+        """Review B1 (0.11.0 end state): Thursday early departure 07:00 (charging), pre-climatising 07:45, lead 30 min. At 07:05
+        the learned departure is already tomorrow 07:00 - pre-climatising still aims at today 07:45 (start 07:15)."""
+        from types import SimpleNamespace as NS
+
+        def plan(wd):
+            if wd > 4:
+                return NS(departure_early=None, departure_hour=None, departure_preclim=None, samples=0, drive_share=0.0)
+            return NS(departure_early=7.0, departure_hour=7.0, departure_preclim=7.75, samples=5, drive_share=1.0)
+        v = car()
+        v.model = NS(plan=plan)
+        v.departure, v.departure_source = datetime(2026, 12, 11, 7, 0, tzinfo=TZ), "learned"   # Friday: the next early one
+        p = plugwhen(v)
+        self.assertEqual(p._preclim_departure(v, datetime(2026, 12, 10, 7, 5, tzinfo=TZ)), datetime(2026, 12, 10, 7, 45, tzinfo=TZ))
+        self.assertEqual(p._preclim_departure(v, datetime(2026, 12, 10, 7, 50, tzinfo=TZ)), datetime(2026, 12, 11, 7, 45, tzinfo=TZ))
 
     def test_learned_departure_to_the_minute(self):
         v = car()

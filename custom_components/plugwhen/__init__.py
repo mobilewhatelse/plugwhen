@@ -157,6 +157,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Plugwhen is removed (never on a reload, restart or update; review 05.12.2026, A2/B3): a charging current Plugwhen lowered
     (*Charging current to plan*) goes back once to its original, only where that is sure (ladestrom.on_remove). Everything else
     stays as it is; nothing here may stop the removal."""
+    import asyncio
     import logging
 
     from homeassistant.helpers.storage import Store
@@ -176,7 +177,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     for mine in direct.values():
         for domain, name, data in dn.on_remove(mine):   # 0.11.0: a stop of Plugwhen's at a wallbox driven by services goes back
             try:
-                await hass.services.async_call(domain, name, data, blocking=True)
+                async with asyncio.timeout(dn.CALL_TIMEOUT_S):   # review W2: a box that does not answer never holds the removal
+                    await hass.services.async_call(domain, name, data, blocking=True)
                 log.info("Plugwhen removed: wallbox driven by services given back (%s.%s)", domain, name)
             except Exception as err:  # noqa: BLE001
                 log.warning("Plugwhen removed: wallbox driven by services not given back: %s", err)
@@ -194,7 +196,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         svc = dn.service_call(rec.get("service"), value)   # a wallbox driven by services: its service, the sensor only shows it
         try:
             if svc is not None:
-                await hass.services.async_call(svc[0], svc[1], svc[2], blocking=True)
+                async with asyncio.timeout(dn.CALL_TIMEOUT_S):   # review W2
+                    await hass.services.async_call(svc[0], svc[1], svc[2], blocking=True)
             elif domain in ("select", "input_select"):
                 option = la.option_for(value, (st.attributes or {}).get("options"))
                 if option is None:

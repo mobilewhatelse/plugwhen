@@ -527,7 +527,7 @@ class SunMinTests(unittest.TestCase):
 
 class ReleaseCountTests(unittest.TestCase):
     """0.11.0 (step 2): every give-back is counted per day and reason in Plugwhen's store; the weekly statistics carry the sum
-    of 7 days only with sharing on and only with the constant SEND_RELEASE_COUNTS (default off)."""
+    of 7 days only with sharing on and only with the constant SEND_RELEASE_COUNTS (on since 0.11.0)."""
 
     def test_counted_in_the_store(self):
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)

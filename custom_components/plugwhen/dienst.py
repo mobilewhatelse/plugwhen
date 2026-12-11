@@ -42,6 +42,7 @@ STOP_CHECK_S = 60.0          # ... and to stop
 TICK_S = 5                   # the short timer of the coordinator (checks, failsafe repetition)
 REPEAT_RANGE = (0, 300)      # 0 / empty = no repetition (no failsafe at the box)
 REPEAT_MIN_S = 5
+CALL_TIMEOUT_S = 30          # review W2: a box (UDP, cloud) that does not answer within this counts as a failed call
 
 # fields of the car (config subentry); all optional, the type is "service" once the service for the current is set
 V_SVC_CURRENT = "wallbox_service_current"      # domain.service that sets the current
@@ -68,13 +69,33 @@ def valid_service(s: Any) -> bool:
     return isinstance(s, str) and bool(_SERVICE.fullmatch(s.strip()))
 
 
+# Review W1 (0.11.0 end state), taken over from the guard (review 7, K3): services that act on Home Assistant or the system are
+# never a wallbox command. Plugwhen calls the service of the current again and again (failsafe repetition, a resend), so a typo
+# or a wrong choice (homeassistant.restart as the current) could restart Home Assistant over and over. Refused in the form and
+# never called at run time (an old entry): these whole domains, Plugwhen's own services and every reload service.
+# script.* stays allowed (a script of your own is the way for any other box).
+BLOCKED_DOMAINS = frozenset({"homeassistant", "hassio", "backup", "recorder", "system_log", "logger", "persistent_notification",
+                             "plugwhen"})
+
+
+def blocked_service(s: Any) -> bool:
+    """True for a `domain.service` Plugwhen must never call as a wallbox command or a car action (see BLOCKED_DOMAINS)."""
+    domain, _, name = str(s or "").strip().partition(".")
+    return domain in BLOCKED_DOMAINS or name == "reload" or name.startswith("reload_")
+
+
+def usable_service(s: Any) -> bool:
+    """Well formed and not blocked: the only services Plugwhen calls."""
+    return valid_service(s) and not blocked_service(s)
+
+
 def valid_field(s: Any) -> bool:
     return isinstance(s, str) and bool(_FIELD.fullmatch(s.strip()))
 
 
 def configured(cfg: dict[str, Any]) -> bool:
     """The car's wallbox is of the type "service": the service for the current is set (and readable)."""
-    return valid_service(_s(cfg.get(V_SVC_CURRENT)))
+    return usable_service(_s(cfg.get(V_SVC_CURRENT)))
 
 
 def config_errors(u: dict[str, Any]) -> dict[str, str]:
@@ -86,12 +107,16 @@ def config_errors(u: dict[str, Any]) -> dict[str, str]:
         return {}
     if not valid_service(cur):
         return {V_SVC_CURRENT: "service_format"}
+    if blocked_service(cur):
+        return {V_SVC_CURRENT: "service_blocked"}
     field = _s(u.get(V_SVC_FIELD))
     if field and not valid_field(field):
         return {V_SVC_FIELD: "field_format"}
     for key, val in ((V_SVC_START, start), (V_SVC_STOP, stop)):
         if val and not valid_service(val):
             return {key: "service_format"}
+        if val and blocked_service(val):
+            return {key: "service_blocked"}
     if bool(start) != bool(stop):
         return {(V_SVC_STOP if start else V_SVC_START): "service_pair"}
     lo, hi = _amp(u.get(V_SVC_MIN)), _amp(u.get(V_SVC_MAX))
@@ -136,7 +161,7 @@ def fallback_a(cfg: dict[str, Any]) -> int:
 
 
 def stop_kind(cfg: dict[str, Any], switch: str | None = None) -> str:
-    if valid_service(_s(cfg.get(V_SVC_START))) and valid_service(_s(cfg.get(V_SVC_STOP))):
+    if usable_service(_s(cfg.get(V_SVC_START))) and usable_service(_s(cfg.get(V_SVC_STOP))):
         return STOP_SERVICE
     if switch:
         return STOP_SWITCH
@@ -168,7 +193,7 @@ def call(c: dict[str, Any], cmd: str, value: Any = None) -> tuple[str, str, dict
     """(domain, service, data) of a command for the wallbox with caps `c`; the current always in whole amps inside the limits,
     0 only with 0 A as the stop. None: no such service (start/stop are optional)."""
     svc = _s(c.get({CURRENT: "service_current", START: "service_start", STOP: "service_stop"}[cmd]))
-    if not valid_service(svc):
+    if not usable_service(svc):
         return None
     domain, name = svc.split(".", 1)
     if cmd != CURRENT:
@@ -210,6 +235,7 @@ class Link:
         self.fs_used = False                # a failsafe fall-back was taken in this intervention (only once)
         self.fail_noted = False             # a failed call was said (once until one works again)
         self.fs_resend = False              # the next current is the resend after a fall-back: no value from before for it
+        self._kept: dict[str, Any] | None = self._key()   # review B2: what was handed to the store last
 
     # ---------- persistence ----------
 
@@ -217,6 +243,21 @@ class Link:
         return {"held": self.held, "last": self.last, "before": self.before, "sent_at": self.sent_at,
                 "changed_at": self.changed_at, "fs_used": self.fs_used,
                 "checks": [[cmd, *c] for cmd, c in self.checks.items()]}
+
+    def _key(self) -> dict[str, Any]:
+        """What has to reach the store: everything but the time of the last repetition (a repetition alone is no change)."""
+        d = self.to_dict()
+        d.pop("sent_at")
+        return d
+
+    def changed(self) -> bool:
+        """Review B2: True once after a real change since the last call (the coordinator saves then), never for a tick or a
+        repetition alone. A lost repetition time after a restart only means one repetition at once."""
+        key = self._key()
+        if key == self._kept:
+            return False
+        self._kept = key
+        return True
 
     def load(self, d: Any) -> None:
         self.__init__()
@@ -239,6 +280,7 @@ class Link:
             except (TypeError, ValueError):
                 continue
             self.checks[c[0]] = [value, at, before, tries]
+        self._kept = self._key()
 
     # ---------- commands ----------
 
@@ -357,7 +399,7 @@ class Link:
 
 def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
-    if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not valid_service(_s(svc[0])):
+    if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not usable_service(_s(svc[0])):
         return None
     a = _amp(value)
     if a is None:
@@ -373,7 +415,7 @@ def on_remove(mine: Any) -> list[tuple[str, str, dict[str, Any]]]:
     if not isinstance(mine, dict) or mine.get("svc_on") is not False:
         return []
     start = _s(mine.get("svc_start"))
-    if valid_service(start):
+    if usable_service(start):
         domain, name = start.split(".", 1)
         return [(domain, name, {})]
     if mine.get("svc_orig") is not None:

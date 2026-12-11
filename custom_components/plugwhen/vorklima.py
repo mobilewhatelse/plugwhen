@@ -14,8 +14,14 @@ Pure functions: the coordinator reads the states and calls the services (coordin
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+
+try:  # inside Home Assistant the module lives in a package, the tests import it flat
+    from .dienst import blocked_service
+except ImportError:  # pragma: no cover
+    from dienst import blocked_service
 
 MODES = ["always", "cold", "off"]
 DEFAULT_MODE = "always"
@@ -36,6 +42,8 @@ def effective_mode(choice: str | None, form: str | None) -> str:
     if choice in CHOICES:
         return choice
     return form if form in MODES else DEFAULT_MODE
+
+
 DEFAULT_LEAD_MIN = 30
 LEAD_MIN = 5
 LEAD_MAX = 90
@@ -71,6 +79,8 @@ def action(entity_id: str | None, service: str | None = None, stop: bool = False
     srv = str(service or "").strip()
     if srv:
         dom, _, name = srv.partition(".")
+        if blocked_service(srv):   # review W1: never Home Assistant itself, the system or a reload (an old entry)
+            return None
         return (dom, name, {"entity_id": eid}) if dom and name else None
     dom = eid.split(".", 1)[0]
     name = (_STOP if stop else _START).get(dom)
@@ -95,6 +105,8 @@ def config_errors(u: dict[str, Any]) -> dict[str, str]:
         srv = str(u.get(srv_key) or "").strip()
         if srv and not _SERVICE.fullmatch(srv):
             return {srv_key: "service_format"}
+        if srv and blocked_service(srv):   # review W1 (as the guard, review 7 K3)
+            return {srv_key: "service_blocked"}
         if eid and not srv and eid.split(".", 1)[0] not in _START:
             return {ent_key: "preclim_kind"}
     return {}
@@ -141,6 +153,27 @@ def moved(departure: datetime | None, source: str | None, done: dict[str, Any] |
     if source not in ("entity", "calendar") and not (source == "learned" and done.get("src") == "learned"):
         return False
     return not same_departure(departure, done.get("dep"))
+
+
+def learned_departure(now: datetime, plan: Callable[[int], Any], at: Callable[[date, float, Any], datetime], *, days: int,
+                      min_samples: int, min_share: float) -> datetime | None:
+    """The departure pre-climatising aims at for a learned source (review B1, 0.11.0 end state): from the model itself, the first
+    one after `now` of today and the next `days` days at the weekday's pre-climatising time (`departure_preclim`, without one
+    the early departure). Not taken from the day of the early departure the charging plan aims at: once that one is over it is
+    "tomorrow" already, while today's pre-climatising time (later) is still to come. Same conditions as the learned departure
+    (enough samples, a weekday the car is driven on). `plan(weekday)` gives the weekday's plan, `at(day, hour, tz)` the time."""
+    for d in range(days + 1):
+        day = (now + timedelta(days=d)).date()
+        p = plan(day.weekday())
+        hour = p.departure_preclim
+        if hour is None:
+            hour = p.departure_early if p.departure_early is not None else p.departure_hour
+        if hour is None or (p.samples or 0) < min_samples or (p.drive_share or 0.0) < min_share:
+            continue
+        dep = at(day, hour, now.tzinfo)
+        if dep > now:
+            return dep
+    return None
 
 
 def _clamp(value: Any, lo: float, hi: float, default: float) -> float:

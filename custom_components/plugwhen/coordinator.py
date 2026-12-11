@@ -487,7 +487,7 @@ class Plugwhen:
                 await self._pause_warn(v, now)
                 await self._write_evcc(v, now, hold=True)
                 await self._direct_step(v, now, hold=True)
-                self._preclim_pause(v)   # review K4: the status says "pause"
+                self._preclim_pause(v, now)   # review K4: the status says "pause"
             else:
                 await self._maybe_send(v, now)
                 await self._send_done(v, now)
@@ -2361,8 +2361,22 @@ class Plugwhen:
         return link
 
     def _svc_keep(self, v: Vehicle, link: dn.Link) -> None:
+        """Kept with the values of the mode direct; saved only on a real change (review B2: never in every tick of 5 s, which
+        either writes the whole file every 5 s or keeps pushing the delayed save away). The time of a repetition alone is
+        written with the next save."""
         self._direct.setdefault(v.sub_id, {})["svc"] = link.to_dict()
-        self._evcc_store.async_delay_save(self._evcc_data, 5)
+        if link.changed():
+            self._evcc_store.async_delay_save(self._evcc_data, 5)
+
+    async def _svc_call(self, domain: str, name: str, data: dict[str, Any]) -> None:
+        """One call of a wallbox service, at most dn.CALL_TIMEOUT_S long (review W2): a box or library that does not answer
+        (UDP, cloud) counts as a failed call and never holds up the run or the short timer."""
+        self.__dict__["_svc_open"] = self.__dict__.get("_svc_open", 0) + 1
+        try:
+            async with asyncio.timeout(dn.CALL_TIMEOUT_S):
+                await self.hass.services.async_call(domain, name, data, blocking=True)
+        finally:
+            self.__dict__["_svc_open"] -= 1
 
     def _svc_amps(self, caps: dict[str, Any]) -> float | None:
         eid = caps.get("service_sensor")
@@ -2388,7 +2402,7 @@ class Plugwhen:
         domain, name, data = c
         link = self._svc_link(v)
         sensor = self._svc_amps(caps)
-        await self.hass.services.async_call(domain, name, data, blocking=True)
+        await self._svc_call(domain, name, data)
         amps = next(iter(data.values())) if data else None
         link.sent(cmd, amps, now.timestamp(), sensor, hold=hold, again=again)
         self._svc_keep(v, link)
@@ -2455,6 +2469,13 @@ class Plugwhen:
                 out.append(await self._svc_send(v, caps, dn.START, None, now))
             elif kind == dn.STOP_ZERO:
                 sensor = self._svc_amps(caps)
+                if sensor is None and caps.get("service_sensor"):
+                    # review W3: the sensor is gone for a moment (often right at the change of the mode): nothing is sent
+                    # blind - the guard may have throttled the box meanwhile. 0 A is no longer held; the give-back waits
+                    # for the next run with a value (as ladestrom.py keeps a give-back for a box that cannot be reached).
+                    link.release()
+                    self._svc_keep(v, link)
+                    return []
                 back = mine.get("svc_orig") or caps["current_max"]
                 own = sensor is None or (link.last is not None and abs(sensor - link.last) <= 0.5)
                 if own and not mine.get("svc_foreign") and not (sensor is not None and abs(sensor - back) <= 0.5):
@@ -2482,15 +2503,23 @@ class Plugwhen:
         return await self._svc_send(v, caps, dn.CURRENT, held, now)
 
     async def _svc_tick(self, _now: Any = None) -> None:
-        """Every TICK_S: the checks, the failsafe and its repetition of each wallbox driven by services."""
-        now = dt_util.now()
-        for v in list(self.vehicles.values()):
-            if not dn.configured(v.cfg):
-                continue
-            try:
-                await self._svc_tick_car(v, self.wallbox_control(v), now)
-            except Exception as err:  # noqa: BLE001 - a box that does not answer must never stop Plugwhen
-                _LOGGER.debug("Plugwhen: wallbox driven by services of %s: %s", v.name, err)
+        """Every TICK_S: the checks, the failsafe and its repetition of each wallbox driven by services. Skipped while the
+        previous tick or a call of the main run still waits for a box (review W2: the timer does not wait, two checks at
+        once would send a second try twice)."""
+        if self.__dict__.get("_svc_busy") or self.__dict__.get("_svc_open"):
+            return
+        self.__dict__["_svc_busy"] = True
+        try:
+            now = dt_util.now()
+            for v in list(self.vehicles.values()):
+                if not dn.configured(v.cfg):
+                    continue
+                try:
+                    await self._svc_tick_car(v, self.wallbox_control(v), now)
+                except Exception as err:  # noqa: BLE001 - a box that does not answer must never stop Plugwhen
+                    _LOGGER.debug("Plugwhen: wallbox driven by services of %s: %s", v.name, err)
+        finally:
+            self.__dict__["_svc_busy"] = False
 
     async def _svc_tick_car(self, v: Vehicle, caps: dict[str, Any], now: datetime) -> None:
         link = self._svc_link(v)
@@ -2521,7 +2550,7 @@ class Plugwhen:
             c = dn.call(caps, dn.CURRENT, link.held)
             try:
                 if c is not None:
-                    await self.hass.services.async_call(c[0], c[1], c[2], blocking=True)
+                    await self._svc_call(*c)
                 link.repeated(ts)
             except Exception as err:  # noqa: BLE001 - waits for the next interval like a sent one
                 link.repeated(ts)
@@ -4412,27 +4441,29 @@ class Plugwhen:
             return err_text(err)
         return None
 
-    def _preclim_pause(self, v: Vehicle) -> None:
+    def _preclim_pause(self, v: Vehicle, now: datetime | None = None) -> None:
         """During a pause nothing starts: the status says so (review K4)."""
-        dep = self._preclim_departure(v)
+        dep = self._preclim_departure(v, now)
         v.preclim = {"state": "off", "reason": "paused", "start_at": None,
                      "departure": dep.isoformat() if dep else None, "temp_c": None}
 
-    def _preclim_departure(self, v: Vehicle) -> datetime | None:
-        """The departure pre-climatising aims at (0.11.0). A learned one: the same day at the weekday's pre-climatising time
+    def _preclim_departure(self, v: Vehicle, now: datetime | None = None) -> datetime | None:
+        """The departure pre-climatising aims at (0.11.0). A learned one: the next weekday's pre-climatising time after `now`
         (learning.preclim_departure: of the last five departures the median, the earliest when they vary by more than
         15 minutes; only minute values from a plug pull once there are three), not the early departure the charging plan aims
-        at. One from the entity or the calendar stays as it is (known limitation: an entity holding the wallbox departure time
-        Plugwhen writes itself is read back, not blocked)."""
+        at - and not on the day of that one (review B1: once the early departure is over it is "tomorrow", while today's
+        pre-climatising time is still to come; vorklima.learned_departure). One from the entity or the calendar stays as it
+        is (known limitation: an entity holding the wallbox departure time Plugwhen writes itself is read back, not blocked)."""
         dep = v.departure
         if dep is None or v.departure_source != "learned" or v.model is None:
             return dep
-        hour = v.model.plan(dep.weekday()).departure_preclim
-        return at_hour(dep.date(), hour, dep.tzinfo) if hour is not None else dep
+        own = vk.learned_departure(now or dt_util.now(), v.model.plan, at_hour, days=LOOKAHEAD_DAYS, min_samples=MIN_SAMPLES,
+                                   min_share=MIN_DRIVE_SHARE)
+        return own if own is not None else dep
 
     async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
         cfg = v.cfg
-        dep = self._preclim_departure(v)
+        dep = self._preclim_departure(v, now)
         eid = str(cfg.get(V_PRECLIM_ENTITY) or "").strip()
         st = self.hass.states.get(eid) if eid else None
         act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE), attrs=dict(st.attributes) if st is not None else None)

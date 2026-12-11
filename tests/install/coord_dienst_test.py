@@ -11,10 +11,14 @@ Runs in the Home Assistant image (imports homeassistant), found by tests/install
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -262,6 +266,8 @@ class FormTests(unittest.TestCase):
                          {dn.V_SVC_CURRENT: "service_format"})
         self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_STOP: ""}), {dn.V_SVC_STOP: "service_pair"})
         self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_MIN: 20}), {dn.V_SVC_MIN: "amps_min_above_max"})
+        for key in (dn.V_SVC_CURRENT, dn.V_SVC_START, dn.V_SVC_STOP):   # review W1 (0.11.0 end state)
+            self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, key: "homeassistant.restart"}), {key: "service_blocked"})
 
     def test_an_old_car_is_unchanged(self):
         from custom_components.plugwhen import config_flow as cf
@@ -270,6 +276,88 @@ class FormTests(unittest.TestCase):
         self.assertEqual(cf.vehicle_errors(hass, old), {})
         self.assertEqual(old, self.BASE)                                           # nothing added, nothing rewritten
         self.assertFalse(dn.configured(old))
+
+
+class ReviewEndTests(unittest.TestCase):
+    """Review of the 0.11.0 end state: B2 (saved only on a change), W1 (blocked services), W2 (time limit, no overlapping
+    ticks), W3 (0 A as the stop: no blind give-back while the sensor is gone)."""
+
+    def test_b2_ticks_without_a_change_save_nothing(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(12, 5))
+        v.charging = True
+        ticks(p, v, caps, box, at(12, 2), 10)                                      # the checks are done (a change: saved)
+        saves = []
+        p._evcc_store = SimpleNamespace(async_delay_save=lambda *a, **k: saves.append(a))
+        seq = ticks(p, v, caps, box, at(12, 3), 50)                                # ten ticks, the failsafe repetition among them
+        self.assertTrue(seq)
+        self.assertEqual(saves, [])
+        p.states[SENSOR] = "8"                                                     # by hand: a real change, saved
+        ticks(p, v, caps, box, at(12, 4), 5)
+        self.assertEqual(len(saves), 1)
+
+    def test_w1_a_blocked_service_is_never_called(self):
+        bad = {dn.V_SVC_CURRENT: "homeassistant.restart", dn.V_SVC_START: "homeassistant.reload_all",
+               dn.V_SVC_STOP: "recorder.purge", dn.V_SVC_REPEAT: 15}
+        p, v, box, caps = setup(bad)
+        drive(p, v, box, at(11), at(13, 30))
+        ticks(p, v, caps, box, at(12), 60)
+        self.assertEqual([c for c in p.hass.services.calls if c[0] in ("homeassistant", "recorder")], [])
+        self.assertFalse(dn.configured(v.cfg))
+
+    def test_w2_a_hanging_service_counts_as_failed(self):
+        p, v, box, caps = setup()
+
+        async def hang(domain, name, data, blocking=False):
+            await asyncio.sleep(10)
+        p.hass.services.async_call = hang
+        t0 = time.monotonic()
+        with mock.patch.object(dn, "CALL_TIMEOUT_S", 0.05):
+            run(p._direct_step(v, at(11)))
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertTrue(any(": Fehler" in x for x in p.diag))
+
+    def test_w2_ticks_do_not_overlap(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(12, 5))
+        v.charging = True
+        ticks(p, v, caps, box, at(12, 2), 10)
+        names = []
+
+        async def scenario():
+            gate = asyncio.Event()
+
+            async def slow(domain, name, data, blocking=False):
+                names.append(name)
+                await gate.wait()
+            p.hass.services.async_call = slow
+            with mock.patch.object(co.dt_util, "now", lambda: at(12, 10)):
+                first = asyncio.ensure_future(p._svc_tick())
+                await asyncio.sleep(0)                                             # the first tick waits for the box
+                await p._svc_tick()                                                # skipped, never a second send
+                gate.set()
+                await first
+        run(scenario())
+        self.assertEqual(names, ["set_current"])
+
+    def test_w3_zero_stop_waits_for_the_sensor(self):
+        p, v, box, caps = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: "", dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(11, 5))                                        # 0 A, the value before was 16
+        p.states[SENSOR] = "unavailable"
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 15)), [])            # nothing sent blind
+        self.assertEqual(ticks(p, v, caps, box, at(11, 16), 30), [])               # and 0 A is no longer repeated
+        p.states[SENSOR] = "0"                                                     # back, still Plugwhen's value
+        self.assertEqual(drive(p, v, box, at(11, 20), at(11, 25)), [("11:20", "set_current", 16)])
+
+    def test_w3_the_guard_throttled_meanwhile_stays(self):
+        p, v, box, caps = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: ""})
+        drive(p, v, box, at(11), at(11, 5))
+        p.states[SENSOR] = "unavailable"
+        v.mode = "learn"
+        drive(p, v, box, at(11, 10), at(11, 15))
+        p.states[SENSOR] = "6"                                                     # someone else's value: left as it is
+        self.assertEqual(drive(p, v, box, at(11, 20), at(11, 30)), [])
 
 
 class OldCarTests(unittest.TestCase):

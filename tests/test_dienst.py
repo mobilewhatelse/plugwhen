@@ -307,5 +307,68 @@ class PersistTests(unittest.TestCase):
         j.load(None)
 
 
+class BlockedTests(unittest.TestCase):
+    """Review W1 (0.11.0 end state): services that act on Home Assistant or the system are never a wallbox command (as the
+    guard, review 7 K3): refused in the form and never called at run time (an old entry from a pre-release)."""
+
+    BAD = ("homeassistant.restart", "hassio.host_reboot", "backup.create", "recorder.purge", "system_log.clear",
+           "logger.set_level", "persistent_notification.create", "plugwhen.charge_now", "automation.reload",
+           "template.reload", "homeassistant.reload_all", "input_number.reload_custom")
+
+    def test_blocked(self):
+        for s in self.BAD:
+            self.assertTrue(dn.blocked_service(s), s)
+        for s in ("keba.set_current", "script.wallbox_current", "wallbox.enable", "switch.turn_on", "automation.trigger"):
+            self.assertFalse(dn.blocked_service(s), s)
+
+    def test_form_refuses_each_field(self):
+        for key in (dn.V_SVC_CURRENT, dn.V_SVC_START, dn.V_SVC_STOP):
+            for s in self.BAD:
+                self.assertEqual(dn.config_errors({**CFG, key: s}), {key: "service_blocked"}, (key, s))
+
+    def test_never_called(self):
+        for s in self.BAD:
+            c = dn.caps({**CFG, dn.V_SVC_CURRENT: s, dn.V_SVC_START: s, dn.V_SVC_STOP: s})
+            for cmd in (dn.CURRENT, dn.START, dn.STOP):
+                self.assertIsNone(dn.call(c, cmd, 10), (s, cmd))
+            self.assertIsNone(dn.service_call([s, "current"], 10))
+            self.assertEqual(dn.on_remove({"svc_on": False, "svc_start": s}), [])
+        self.assertFalse(dn.configured({dn.V_SVC_CURRENT: "homeassistant.restart"}))
+
+
+class KeepTests(unittest.TestCase):
+    """Review B2 (0.11.0 end state): the coordinator saves the link only when it really changed - not in every tick of 5 s and
+    not for each failsafe repetition (only its time moves on)."""
+
+    def test_nothing_changed_nothing_to_save(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertTrue(k.changed())                        # the command itself: saved once
+        saves = 0
+        for i in range(10):                                 # ten ticks, the repetition every 15 s among them
+            if k.repeat_due(5.0 * (i + 1), 15.0):
+                k.repeated(5.0 * (i + 1))
+            saves += k.changed()
+        self.assertEqual(saves, 0)
+
+    def test_a_real_change_is_saved(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        k.changed()
+        k.release()
+        self.assertTrue(k.changed())
+        self.assertFalse(k.changed())
+        k.sent(dn.STOP, None, 50.0)
+        self.assertTrue(k.changed())
+
+    def test_loaded_is_not_changed(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        j = dn.Link()
+        j.load(k.to_dict())
+        self.assertFalse(j.changed())
+        self.assertFalse(dn.Link().changed())               # a new, empty link: nothing to save either
+
+
 if __name__ == "__main__":
     unittest.main()
