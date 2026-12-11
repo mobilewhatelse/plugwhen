@@ -297,7 +297,7 @@ class OnRemoveTests(unittest.TestCase):
 
 class ReleaseCountTests(unittest.TestCase):
     """0.11.0 (step 2): a local daily count per reason of the give-back (date -> {reason: count}, about 30 days kept); the sum of
-    the last 7 days is what the weekly statistics may carry (only with sharing on and only with SEND_RELEASE_COUNTS)."""
+    the last 7 days is what the weekly statistics may carry (only with sharing on; SEND_RELEASE_COUNTS on from 0.11.0)."""
 
     def test_count_per_day_and_reason(self):
         from ladestrom import count_release
@@ -333,7 +333,7 @@ class ReleaseCountTests(unittest.TestCase):
 
     def test_sending_is_off_by_default(self):
         from ladestrom import SEND_RELEASE_COUNTS
-        self.assertIs(SEND_RELEASE_COUNTS, False)
+        self.assertIs(SEND_RELEASE_COUNTS, True)   # 0.11.0: on (privacy list "announced from 0.11.0"), only with sharing
 
 
 if __name__ == "__main__":

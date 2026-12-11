@@ -1582,7 +1582,7 @@ class Plugwhen:
         devices = direct_stats.summary(self._usage.get("wallbox") or {})
         if devices:
             extra["geraete"] = devices
-        if la.SEND_RELEASE_COUNTS:   # default off: the service does not keep it yet and the privacy list does not name it
+        if la.SEND_RELEASE_COUNTS and self.share_usage:   # 0.11.0: only with "Share anonymous data" on, reason -> number
             week = la.release_week(getattr(self, "_release_counts", None), now)
             if week:
                 extra["rueckgabe_gruende"] = week

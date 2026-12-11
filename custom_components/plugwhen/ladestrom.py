@@ -235,11 +235,11 @@ def release_reason(*, charge_now: bool, mode: str | None, plugged: bool | None, 
 
 # ---------- 0.11.0 (step 2): a local daily count per reason of the give-back ----------
 # Kept in Plugwhen's store (date -> {reason: count}, KEEP_DAYS). Only reason names and numbers, never an entity or a name.
-# The sum of the last WEEK_DAYS days may go along with the weekly statistics (only with "Share anonymous data" on), but only
-# with SEND_RELEASE_COUNTS: the statistics service keeps only fields it knows (it drops unknown ones without an error) and the
-# privacy list does not name this field yet. Until both are done it stays off (docs/ENTWURF_DATENSCHUTZ_RUECKGABEGRUND.md).
+# The sum of the last WEEK_DAYS days goes along with the weekly statistics, only with "Share anonymous data" on (field
+# zusatz.rueckgabe_gruende, reason name -> number). The privacy list names it as "announced from 0.11.0"; no new catalogue
+# version, no repair note. SEND_RELEASE_COUNTS = False would stop it again without changing anything else.
 
-SEND_RELEASE_COUNTS = False
+SEND_RELEASE_COUNTS = True
 KEEP_DAYS = 30
 WEEK_DAYS = 7
 MAX_REASONS = 20      # per day; a reason more is not counted

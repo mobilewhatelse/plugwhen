@@ -538,18 +538,38 @@ class ReleaseCountTests(unittest.TestCase):
         p._written, p._routes, p._geo, p._usage, p._fleet = {}, {}, {}, {}, {}
         self.assertEqual(p._evcc_data()["rueckgabe"], {day: {"mix_base": 1}})
 
-    def test_weekly_statistics_only_with_the_constant(self):
+    def test_weekly_statistics_only_with_sharing(self):
+        """0.11.0: sent with "Share anonymous data" on (no new catalogue version, no repair note); off: never."""
+        self.assertIs(co.la.SEND_RELEASE_COUNTS, True)
         p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
         drive(p, v, at(11), at(13, 30))
         p._usage = {}
-        self.assertIsNone(p.usage_extras(at(20)))   # default: never sent
+        p.share_usage = False
+        self.assertIsNone(p.usage_extras(at(20)))   # sharing off: nothing
+        p.share_usage = True
+        extra = p.usage_extras(at(20))
+        self.assertEqual(extra, {"rueckgabe_gruende": {"mix_base": 1}})
+        for k, n in extra["rueckgabe_gruende"].items():   # only reason name -> number, nothing else
+            self.assertIsInstance(k, str)
+            self.assertIs(type(n), int)
+        p._katalog_asked = False
+        self.assertEqual(p.usage_extras(at(20)), extra)   # no catalogue condition for this field
+
+    def test_weekly_statistics_off_with_the_constant(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(11), at(13, 30))
+        p._usage = {}
+        p.share_usage = True
         old = co.la.SEND_RELEASE_COUNTS
-        co.la.SEND_RELEASE_COUNTS = True
+        co.la.SEND_RELEASE_COUNTS = False
         try:
-            self.assertEqual(p.usage_extras(at(20)), {"rueckgabe_gruende": {"mix_base": 1}})
+            self.assertIsNone(p.usage_extras(at(20)))
         finally:
             co.la.SEND_RELEASE_COUNTS = old
 
+    def test_catalogue_unchanged(self):
+        """No new catalogue version for this field (announced on the privacy page from 0.11.0): no repair note for users."""
+        self.assertEqual(co.rm.KATALOG, 1)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -928,6 +928,23 @@ class TodayWeekCardTests(unittest.TestCase):
                             self.fail(f"{lang} {path} {state}: {type(e).__name__}: {e} | {c['content'][:120]}")
 
 
+class FeedbackReleaseCountsTest(unittest.TestCase):
+    """0.11.0: the card 'Feedback and data sharing' says that with 'Share anonymous data' the weekly sum per reason of the
+    charging current give-back goes along (only reasons and numbers, no times)."""
+
+    def test_release_counts_hint(self):
+        from dashboard import feedback_section
+        ids_ = {"feedback_text": "text.f", "feedback_send": "button.f", "share_usage": "switch.s"}
+        for lang, needles in (("de", ("Anonyme Daten teilen", "ab 0.11.0", "Rückgaben des Ladestroms je Grund",
+                                      "nur Gründe und Zahlen", "ohne Zeitpunkte")),
+                              ("en", ("Share anonymous data", "from 0.11.0", "give-backs of the charging current per reason",
+                                      "only reasons and numbers", "no times"))):
+            with self.subTest(lang=lang):
+                text = json.dumps(feedback_section(ids_, lang), ensure_ascii=False)
+                for n in needles:
+                    self.assertIn(n, text)
+
+
 class FeedbackContactTest(unittest.TestCase):
     """0.11.0: the card 'Feedback and data sharing' says what the voluntary contact is for: follow-up questions and an answer,
     only for that, never passed on or published, without it no answer."""
