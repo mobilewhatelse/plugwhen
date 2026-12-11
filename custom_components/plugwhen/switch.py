@@ -427,11 +427,11 @@ class PreclimSwitch(PlugwhenEntity, SwitchEntity, RestoreEntity):
         return {"status": p.get("state"), "reason": p.get("reason"), "start_at": p.get("start_at"), "temp_c": p.get("temp_c")}
 
     async def async_turn_on(self, **kwargs) -> None:
-        self.vehicle.preclim_on = True
+        self.plug.set_preclim(self.vehicle, True)   # one entry in the latest messages and the logbook
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)
 
     async def async_turn_off(self, **kwargs) -> None:
-        self.vehicle.preclim_on = False
+        self.plug.set_preclim(self.vehicle, False)
         self.async_write_ha_state()
         await self.plug.async_recompute(self.vehicle)

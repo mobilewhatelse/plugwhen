@@ -288,6 +288,7 @@ class Plugwhen:
         self._messages: dict[str, list[dict[str, str]]] = {}   # per vehicle the latest messages, newest first
         self._done_sent: dict[str, list[str]] = {}   # per vehicle the start times of the charges told as done
         self._preclim: dict[str, dict] = {}   # 0.11.0: per vehicle the last pre-climatising start (dep, state, at, stopped)
+        self._preclim_log: dict[str, dict] = {}   # 0.11.0: per vehicle what the timeline was told for the departure (vorklima.log_step)
         # 0.11.0: pause for some hours, linked with the guard's pause (pause.py); kept in the store, the link is a switch
         self.pause = Pause()
         self.pause_coupled = True
@@ -333,6 +334,7 @@ class Plugwhen:
         self._messages = stored.get("messages", {}) if isinstance(stored.get("messages"), dict) else {}
         self._done_sent = stored.get("done", {}) if isinstance(stored.get("done"), dict) else {}
         self._preclim = stored.get("preclim", {}) if isinstance(stored.get("preclim"), dict) else {}   # no second start after a restart
+        self._preclim_log = stored.get("preclim_log", {}) if isinstance(stored.get("preclim_log"), dict) else {}   # no second entry
         self.pause = Pause.from_dict(stored.get("pause"))   # a restart in the middle of a pause goes on with the rest of it
         boosts = stored.get("boost") if isinstance(stored.get("boost"), dict) else {}
         for v in self.vehicles.values():
@@ -4324,6 +4326,7 @@ class Plugwhen:
     def _store_data(self) -> dict[str, Any]:
         return {"sent": self._sent, "messages": self._messages, "done": self._done_sent, "pause": self.pause.to_dict(),
                 "preclim": {k: r for k, r in getattr(self, "_preclim", {}).items() if k in self.vehicles},   # review K3
+                "preclim_log": {k: r for k, r in self._preclim_said().items() if k in self.vehicles},
                 "boost": {v.sub_id: v.boost.isoformat() for v in self.vehicles.values() if v.boost is not None}}
 
     def _remember_message(self, v: Vehicle, message: str, kind: str = "info") -> None:
@@ -4354,6 +4357,22 @@ class Plugwhen:
         if temp is None:
             temp = (getattr(self, "_wx", None) or {}).get(now.replace(minute=0, second=0, microsecond=0))
         return temp
+
+    def _preclim_said(self) -> dict[str, dict]:
+        log = getattr(self, "_preclim_log", None)
+        if log is None:
+            log = self._preclim_log = {}
+        return log
+
+    def set_preclim(self, v: Vehicle, on: bool) -> None:
+        """The switch "Pre-climatise (experimental)": one entry in the latest messages and the logbook when it really changes;
+        switched on again, the next run tells the plan again."""
+        if v.preclim_on == on:
+            return
+        v.preclim_on = on
+        self._preclim_said().pop(v.sub_id, None)
+        self._store.async_delay_save(self._store_data, 1)
+        self._remember_message(v, vk.switch_text(on, self._lang().startswith("de")))
 
     async def _preclim_step(self, v: Vehicle, now: datetime) -> None:
         """Never a reason for the run to stop: a fault is logged and the rest goes on."""
@@ -4415,6 +4434,8 @@ class Plugwhen:
         if rec and rec.get("state") in ("started", "failed") and not rec.get("left") and (v.plugged is False or seen is False):
             rec["left"] = True   # review W1/K1: it left after the start: no stop any more, a later departure is a new one
             self._store.async_delay_save(self._store_data, 1)
+            if rec.get("state") == "started" and not rec.get("stopped"):
+                self._remember_message(v, vk.ended_text(de))
         if rec and rec.get("state") == "started" and not rec.get("stopped"):
             if vk.moved(dep, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
                 rec["moved"] = int(rec.get("moved") or 0) + 1
@@ -4423,13 +4444,14 @@ class Plugwhen:
         stop_st = self.hass.states.get(str(cfg.get(V_PRECLIM_STOP_ENTITY) or "").strip() or "-")
         stop = vk.action(cfg.get(V_PRECLIM_STOP_ENTITY), cfg.get(V_PRECLIM_STOP_SERVICE), stop=True,
                          attrs=dict(stop_st.attributes) if stop_st is not None else None)
-        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=dep,
+        enabled = v.preclim_on and mode != "off"
+        if vk.should_stop(now, done=rec, enabled=enabled, departure=dep,
                           source=v.departure_source, plugged=v.plugged, home=home, has_stop=stop is not None):
             rec["stopped"] = True
             self._store.async_delay_save(self._store_data, 1)
             error = await self._preclim_call(stop, de)
             if error is None:
-                self._remember_message(v, "Vorklimatisieren gestoppt." if de else "Pre-climatising stopped.")
+                self._remember_message(v, vk.stopped_text(vk.stop_reason(now, rec, enabled), de))
             else:
                 self._remember_message(v, (f"Vorklimatisieren konnte nicht gestoppt werden: {error}" if de
                                            else f"Pre-climatising could not be stopped: {error}"), "warn")
@@ -4441,6 +4463,12 @@ class Plugwhen:
         # review M2: a missing action is tried again in every run until the departure; one message once it is missing
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
+        said = self._preclim_said()
+        text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold)
+        if text:   # planned / skipped with the reason: once per departure (kind info)
+            said[v.sub_id] = told_now
+            self._store.async_delay_save(self._store_data, 1)
+            self._remember_message(v, text)
         if out["state"] == "skipped" and out["reason"] == "unavailable":
             if waiting is None:
                 waiting = {"dep": dep.isoformat(), "state": "waiting", "since": now.isoformat()}
@@ -4465,10 +4493,9 @@ class Plugwhen:
             if error is not None:
                 rec["state"], rec["error"] = "failed", error
             self._store.async_delay_save(self._store_data, 1)
-            hhmm = dt_util.as_local(dep).strftime("%H:%M") if hasattr(dep, "strftime") else ""
             if error is None:
-                self._remember_message(v, f"Vorklimatisieren gestartet (Abfahrt {hhmm})." if de
-                                       else f"Pre-climatising started (departure {hhmm}).")
+                said[v.sub_id] = vk.said_started(dep)
+                self._remember_message(v, vk.started_text(now, dep, de))
             else:
                 await self._preclim_tell(v, (
                     f"Vorklimatisieren konnte nicht gestartet werden ({error}). Für diese Abfahrt wird es nicht noch einmal versucht."

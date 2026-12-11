@@ -199,6 +199,104 @@ def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, 
     return {**out, "state": "start"}
 
 
+# ---------- entries in the latest messages, the timeline and the logbook (kind info) ----------
+# Once per departure, never in every run: `said` = {"dep": iso, "said": [what was told for it]} is kept by the coordinator.
+
+SKIP_TOLD = ("driving", "not_home", "not_plugged", "warm", "temp_unknown")   # the others: a setting, no trip, own message
+_SKIP_TEXT = {"driving": ("Auto fährt", "car is driving"), "not_home": ("Auto nicht zu Hause", "car not at home"),
+              "not_plugged": ("Auto nicht angesteckt", "car not plugged in"),
+              "temp_unknown": ("Außentemperatur unbekannt", "outdoor temperature unknown")}
+_STOP_TEXT = {"switched_off": ("ausgeschaltet", "switched off"), "moved": ("Abfahrt verschoben", "departure moved"),
+              "still_plugged": ("Auto nach der Abfahrtszeit noch angesteckt", "car still plugged in after the departure time")}
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _clock(t: Any, now: datetime, de: bool) -> str:
+    """HH:MM, with "morgen"/"tomorrow" or the date when it is not today (local time of `now`)."""
+    t = _when(t)
+    if t is None:
+        return ""
+    if t.tzinfo is not None and now.tzinfo is not None:
+        t = t.astimezone(now.tzinfo)
+    hhmm = t.strftime("%H:%M")
+    days = (t.date() - now.date()).days
+    if days == 0:
+        return hhmm
+    if days == 1:
+        return f"{'morgen' if de else 'tomorrow'} {hhmm}"
+    return f"{t.day:02d}.{t.month:02d}. {hhmm}" if de else f"{t.day} {_MONTHS[t.month - 1]} {hhmm}"
+
+
+def _num(x: Any) -> str:
+    return f"{float(x):.1f}".rstrip("0").rstrip(".")
+
+
+def switch_text(on: bool, de: bool) -> str:
+    if de:
+        return f"Vorklimatisieren (experimentell) {'eingeschaltet' if on else 'ausgeschaltet'}."
+    return f"Pre-climatising (experimental) switched {'on' if on else 'off'}."
+
+
+def said_started(departure: datetime) -> dict[str, Any]:
+    return {"dep": departure.isoformat(), "said": ["started"]}
+
+
+def log_step(out: dict[str, Any], said: dict[str, Any] | None, now: datetime, de: bool,
+             threshold_c: Any = DEFAULT_THRESHOLD_C) -> tuple[str | None, dict[str, Any] | None]:
+    """The entry to write for `out` (vorklima.decide) and the new `said`: "planned" once per departure (with the departure and
+    the start time), "skipped" once per departure with the reason (only SKIP_TOLD). (None, said) when nothing is new.
+    The start, the stop and the end have their own texts (started_text, stopped_text, ended_text)."""
+    state, reason, dep = out.get("state"), out.get("reason"), _when(out.get("departure"))
+    if state == "planned":
+        what = "planned"
+    elif state == "skipped" and reason in SKIP_TOLD:
+        what = "skipped"
+    else:
+        return None, said
+    if said and same_departure(dep, said.get("dep")):
+        if what in (said.get("said") or []) or "started" in (said.get("said") or []):
+            return None, said
+        said = {"dep": said["dep"], "said": [*said.get("said", []), what]}
+    else:
+        said = {"dep": dep.isoformat(), "said": [what]}
+    if what == "planned":
+        start = _clock(out.get("start_at"), now, de)
+        if de:
+            return f"Vorklimatisieren geplant: Abfahrt {_clock(dep, now, de)}, Start {start}.", said
+        return f"Pre-climatising planned: departure {_clock(dep, now, de)}, start {start}.", said
+    if reason == "warm":
+        t, th = _num(out.get("temp_c")), _num(_clamp(threshold_c, THRESHOLD_MIN_C, THRESHOLD_MAX_C, DEFAULT_THRESHOLD_C))
+        why = f"zu warm ({t} °C, Schwelle {th} °C)" if de else f"too warm ({t} °C, threshold {th} °C)"
+    else:
+        why = _SKIP_TEXT[reason][0 if de else 1]
+    if de:
+        return f"Vorklimatisieren übersprungen (Abfahrt {_clock(dep, now, de)}): {why}.", said
+    return f"Pre-climatising skipped (departure {_clock(dep, now, de)}): {why}.", said
+
+
+def started_text(now: datetime, departure: datetime, de: bool) -> str:
+    if de:
+        return f"Vorklimatisieren gestartet um {_clock(now, now, de)} (Abfahrt {_clock(departure, now, de)})."
+    return f"Pre-climatising started at {_clock(now, now, de)} (departure {_clock(departure, now, de)})."
+
+
+def stop_reason(now: datetime, done: dict[str, Any], enabled: bool) -> str:
+    """Why should_stop said stop: switched off, still plugged in after the departure, or the departure moved."""
+    if not enabled:
+        return "switched_off"
+    dep = _when(done.get("dep"))
+    return "still_plugged" if dep is not None and now >= dep + STOP_AFTER else "moved"
+
+
+def stopped_text(reason: str, de: bool) -> str:
+    why = _STOP_TEXT.get(reason, _STOP_TEXT["moved"])[0 if de else 1]
+    return f"Vorklimatisieren gestoppt: {why}." if de else f"Pre-climatising stopped: {why}."
+
+
+def ended_text(de: bool) -> str:
+    return "Vorklimatisieren beendet: Auto abgesteckt oder losgefahren." if de else "Pre-climatising ended: car unplugged or left."
+
+
 def should_stop(now: datetime, *, done: dict[str, Any] | None, enabled: bool, departure: datetime | None, source: str | None,
                 plugged: bool | None, home: bool | None, has_stop: bool) -> bool:
     """Call the stop action once: only after a start of Plugwhen's, only with a stop action set, only while the car is still

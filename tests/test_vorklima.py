@@ -300,5 +300,91 @@ class ModeChoiceTests(unittest.TestCase):
         self.assertEqual(vk.effective_mode("always", "off"), "always")
 
 
+class TimelineTests(unittest.TestCase):
+    """Entries in the latest messages, the timeline and the logbook (0.11.0): switched on/off, planned, started, skipped
+    (with the reason), ended/stopped; once per departure, never in every run."""
+
+    PLAN_AT = DEP - timedelta(hours=2)
+
+    def test_switch_text(self):
+        self.assertEqual(vk.switch_text(True, True), "Vorklimatisieren (experimentell) eingeschaltet.")
+        self.assertEqual(vk.switch_text(False, True), "Vorklimatisieren (experimentell) ausgeschaltet.")
+        self.assertEqual(vk.switch_text(True, False), "Pre-climatising (experimental) switched on.")
+        self.assertEqual(vk.switch_text(False, False), "Pre-climatising (experimental) switched off.")
+
+    def test_planned_once_with_departure_and_start(self):
+        out = decide(self.PLAN_AT)
+        text, said = vk.log_step(out, None, self.PLAN_AT, True)
+        self.assertEqual(text, "Vorklimatisieren geplant: Abfahrt 07:30, Start 07:00.")
+        self.assertEqual(vk.log_step(decide(self.PLAN_AT + timedelta(minutes=5)), said, self.PLAN_AT, True)[0], None)
+        text, _ = vk.log_step(out, None, self.PLAN_AT, False)
+        self.assertEqual(text, "Pre-climatising planned: departure 07:30, start 07:00.")
+
+    def test_planned_for_another_day_names_the_day(self):
+        now = DEP - timedelta(hours=20)   # the evening before
+        self.assertEqual(vk.log_step(decide(now), None, now, True)[0],
+                         "Vorklimatisieren geplant: Abfahrt morgen 07:30, Start morgen 07:00.")
+        self.assertEqual(vk.log_step(decide(now), None, now, False)[0],
+                         "Pre-climatising planned: departure tomorrow 07:30, start tomorrow 07:00.")
+        far = DEP - timedelta(days=3)
+        self.assertIn("15.12. 07:30", vk.log_step(decide(far), None, far, True)[0])
+
+    def test_skipped_once_with_the_reason(self):
+        now = DEP - timedelta(minutes=20)
+        for kw, de, en in (({"plugged": False}, "Auto nicht angesteckt", "car not plugged in"),
+                           ({"home": False}, "Auto nicht zu Hause", "car not at home"),
+                           ({"driving": True}, "Auto fährt", "car is driving"),
+                           ({"mode": "cold", "temp_c": 5.0}, "zu warm (5 °C, Schwelle 0 °C)", "too warm (5 °C, threshold 0 °C)"),
+                           ({"mode": "cold", "temp_c": None}, "Außentemperatur unbekannt", "outdoor temperature unknown")):
+            with self.subTest(kw=kw):
+                out = decide(now, **kw)
+                text, said = vk.log_step(out, None, now, True)
+                self.assertEqual(text, f"Vorklimatisieren übersprungen (Abfahrt 07:30): {de}.")
+                self.assertEqual(vk.log_step(out, None, now, False)[0], f"Pre-climatising skipped (departure 07:30): {en}.")
+                self.assertIsNone(vk.log_step(decide(now + timedelta(minutes=5), **kw), said, now, True)[0])
+
+    def test_skipped_after_planned_is_told(self):
+        _, said = vk.log_step(decide(self.PLAN_AT), None, self.PLAN_AT, True)
+        now = DEP - timedelta(minutes=25)
+        self.assertIn("übersprungen", vk.log_step(decide(now, plugged=False), said, now, True)[0])
+
+    def test_silent_states(self):
+        now = DEP - timedelta(minutes=20)
+        for out in (decide(now, enabled=False), decide(now, mode="off"), decide(now, action_state="missing"),
+                    decide(now, departure=None), decide(now, source="learned"), decide(DEP + timedelta(minutes=1)),
+                    decide(now, action_state="unavailable"), decide(now)):   # unavailable has its own message; start: started_text
+            with self.subTest(out=out):
+                self.assertIsNone(vk.log_step(out, None, now, True)[0])
+
+    def test_new_departure_is_planned_again(self):
+        _, said = vk.log_step(decide(self.PLAN_AT), None, self.PLAN_AT, True)
+        nxt = DEP + timedelta(days=1)
+        now = DEP + timedelta(hours=1)
+        self.assertIn("geplant", vk.log_step(decide(now, departure=nxt), said, now, True)[0])
+
+    def test_started_text(self):
+        now = DEP - timedelta(minutes=29)
+        self.assertEqual(vk.started_text(now, DEP, True), "Vorklimatisieren gestartet um 07:01 (Abfahrt 07:30).")
+        self.assertEqual(vk.started_text(now, DEP, False), "Pre-climatising started at 07:01 (departure 07:30).")
+        said = vk.said_started(DEP)
+        self.assertIsNone(vk.log_step(decide(now + timedelta(minutes=5)), said, now, True)[0])
+
+    def test_stop_reason_and_texts(self):
+        done = {"dep": DEP.isoformat(), "state": "started", "moved": 2}
+        self.assertEqual(vk.stop_reason(DEP - timedelta(minutes=10), done, enabled=False), "switched_off")
+        self.assertEqual(vk.stop_reason(DEP + timedelta(minutes=16), done, enabled=True), "still_plugged")
+        self.assertEqual(vk.stop_reason(DEP - timedelta(minutes=10), done, enabled=True), "moved")
+        self.assertEqual(vk.stopped_text("switched_off", True), "Vorklimatisieren gestoppt: ausgeschaltet.")
+        self.assertEqual(vk.stopped_text("still_plugged", True),
+                         "Vorklimatisieren gestoppt: Auto nach der Abfahrtszeit noch angesteckt.")
+        self.assertEqual(vk.stopped_text("moved", True), "Vorklimatisieren gestoppt: Abfahrt verschoben.")
+        self.assertEqual(vk.stopped_text("moved", False), "Pre-climatising stopped: departure moved.")
+        self.assertEqual(vk.stopped_text("still_plugged", False),
+                         "Pre-climatising stopped: car still plugged in after the departure time.")
+        self.assertEqual(vk.stopped_text("switched_off", False), "Pre-climatising stopped: switched off.")
+        self.assertEqual(vk.ended_text(True), "Vorklimatisieren beendet: Auto abgesteckt oder losgefahren.")
+        self.assertEqual(vk.ended_text(False), "Pre-climatising ended: car unplugged or left.")
+
+
 if __name__ == "__main__":
     unittest.main()

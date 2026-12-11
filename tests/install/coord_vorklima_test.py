@@ -70,7 +70,12 @@ def plugwhen(states: dict | None = None, fail: set | None = None, store: dict | 
         p.out.append((title, message))
         return True
     p._deliver = deliver
-    p._remember_message = lambda v, message, kind="info": p.kept.append(message)
+    p.kinds: list[str] = []
+
+    def remember(v, message, kind="info"):
+        p.kept.append(message)
+        p.kinds.append(kind)
+    p._remember_message = remember
     return p
 
 
@@ -427,6 +432,91 @@ class ReviewFixTests(unittest.TestCase):
                 p, v = plugwhen({"sensor.outdoor": temp}), car(**{co.V_PRECLIM_MODE: "cold"})
                 p._unit = lambda eid: "°F"
                 self.assertEqual(run(p, v, IN)["state"], state)
+
+
+class TimelineTests(unittest.TestCase):
+    """0.11.0: entries in the latest messages, the timeline and the logbook (kind info): switched on/off, planned, started,
+    skipped with the reason, ended/stopped; once per departure, never in every run."""
+
+    def test_planned_once_then_started_then_ended(self):
+        p, v = plugwhen(), car()
+        for m in (120, 90, 60, 40):
+            run(p, v, DEP - timedelta(minutes=m))
+        self.assertEqual(p.kept, ["Vorklimatisieren geplant: Abfahrt 07:30, Start 07:00."])
+        run(p, v, IN)
+        run(p, v, IN + timedelta(minutes=5))
+        self.assertEqual(p.kept[1:], ["Vorklimatisieren gestartet um 07:01 (Abfahrt 07:30)."])
+        v.plugged = False
+        run(p, v, DEP + timedelta(minutes=5))
+        run(p, v, DEP + timedelta(minutes=10))
+        self.assertEqual(p.kept[2:], ["Vorklimatisieren beendet: Auto abgesteckt oder losgefahren."])
+        self.assertEqual(set(p.kinds), {"info"})
+
+    def test_skipped_once_with_the_reason(self):
+        p, v = plugwhen(), car()
+        v.plugged = False
+        for m in (0, 5, 10, 15):
+            run(p, v, IN + timedelta(minutes=m))
+        self.assertEqual(p.kept, ["Vorklimatisieren übersprungen (Abfahrt 07:30): Auto nicht angesteckt."])
+        self.assertEqual(p.kinds, ["info"])
+
+    def test_warm_skip_names_the_temperature(self):
+        p, v = plugwhen({"sensor.outdoor": "5"}), car(**{co.V_PRECLIM_MODE: "cold"})
+        run(p, v, IN)
+        self.assertEqual(p.kept, ["Vorklimatisieren übersprungen (Abfahrt 07:30): zu warm (5 °C, Schwelle 0 °C)."])
+
+    def test_skipped_then_plugged_in_starts(self):
+        p, v = plugwhen(), car()
+        v.plugged = False
+        run(p, v, IN)
+        v.plugged = True
+        run(p, v, IN + timedelta(minutes=5))
+        self.assertEqual(len(p.kept), 2)
+        self.assertIn("gestartet", p.kept[1])
+
+    def test_stop_with_the_reason_no_duplicate(self):
+        p, v = plugwhen(), car(**{co.V_PRECLIM_STOP_ENTITY: "button.car_stop"})
+        run(p, v, IN)
+        run(p, v, DEP + timedelta(minutes=16))
+        run(p, v, DEP + timedelta(minutes=21))
+        self.assertEqual(p.kept[1:], ["Vorklimatisieren gestoppt: Auto nach der Abfahrtszeit noch angesteckt."])
+        p, v = plugwhen(), car(**{co.V_PRECLIM_STOP_ENTITY: "button.car_stop"})
+        run(p, v, IN)
+        v.preclim_on = False
+        run(p, v, IN + timedelta(minutes=5))
+        self.assertEqual(p.kept[1:], ["Vorklimatisieren gestoppt: ausgeschaltet."])
+
+    def test_switch_on_and_off_once(self):
+        p, v = plugwhen(), car()
+        v.preclim_on = False
+        p.set_preclim(v, True)
+        p.set_preclim(v, True)   # already on: no second entry
+        self.assertTrue(v.preclim_on)
+        p.set_preclim(v, False)
+        self.assertFalse(v.preclim_on)
+        self.assertEqual(p.kept, ["Vorklimatisieren (experimentell) eingeschaltet.",
+                                  "Vorklimatisieren (experimentell) ausgeschaltet."])
+        self.assertEqual(p.kinds, ["info", "info"])
+
+    def test_switched_on_again_plans_again(self):
+        p, v = plugwhen(), car()
+        run(p, v, DEP - timedelta(hours=2))
+        p.set_preclim(v, False)
+        p.set_preclim(v, True)
+        run(p, v, DEP - timedelta(minutes=90))
+        self.assertEqual([t for t in p.kept if "geplant" in t], ["Vorklimatisieren geplant: Abfahrt 07:30, Start 07:00."] * 2)
+
+    def test_told_kept_over_a_restart(self):
+        store: dict = {}
+        p, v = plugwhen(store=store), car()
+        p._messages, p._done_sent, p.pause = {}, {}, SimpleNamespace(to_dict=lambda: {})
+        p.vehicles = {"sub": v}
+        run(p, v, DEP - timedelta(hours=2))
+        kept = p._store_data()["preclim_log"]
+        p2, v2 = plugwhen(store={k: dict(r) for k, r in store.items()}), car()
+        p2._preclim_log = {k: dict(r) for k, r in kept.items()}
+        run(p2, v2, DEP - timedelta(minutes=90))
+        self.assertEqual(p2.kept, [])
 
 
 if __name__ == "__main__":
