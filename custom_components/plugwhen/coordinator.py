@@ -4149,7 +4149,9 @@ class Plugwhen:
     def _preclim_departure(self, v: Vehicle) -> datetime | None:
         """The departure pre-climatising aims at (0.11.0). A learned one: the same day at the weekday's pre-climatising time
         (learning.preclim_departure: of the last five departures the median, the earliest when they vary by more than
-        15 minutes), not the early departure the charging plan aims at. One from the entity or the calendar stays as it is."""
+        15 minutes; only minute values from a plug pull once there are three), not the early departure the charging plan aims
+        at. One from the entity or the calendar stays as it is (known limitation: an entity holding the wallbox departure time
+        Plugwhen writes itself is read back, not blocked)."""
         dep = v.departure
         if dep is None or v.departure_source != "learned" or v.model is None:
             return dep

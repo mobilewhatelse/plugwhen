@@ -128,10 +128,10 @@ def records_from_hourly(
         if capacity_kwh and km is not None and MIN_CONSUMPTION_KM <= km <= 1500.0 and r["fall"] > 0:
             cons = round(r["fall"] / 100.0 * capacity_kwh / km, 3)
         tl = temps.get(d)
-        first = None
+        first, pulled = None, False
         if km is not None and km >= 2.0:
-            first = departure_minute(r["first_move"], (plug_pulls or {}).get(d))
-        out.append(DayRecord(d, km=km, first_move_hour=first,
+            first, pulled = _departure(r["first_move"], (plug_pulls or {}).get(d))
+        out.append(DayRecord(d, km=km, first_move_hour=first, plug_pull=pulled,
                              home_kwh=home, away_kwh=away, consumption=cons, charged_kwh=charged,
                              temp_c=round(sum(tl) / len(tl), 1) if tl else None, odometer_km=r["last_o"],
                              parked_drop_pct=parked))
@@ -143,13 +143,16 @@ def departure_minute(odometer_hour: float | None, pulls: float | list[float] | N
     first rose up to the end of that hour (the odometer reports a few minutes late, sometimes in the next hour). A pull
     outside (in the evening after the way home, long before the trip) is no departure: then the hour of the odometer as
     before. Without an odometer hour no pull is taken (the car was away overnight, a pull that day is no departure)."""
-    if odometer_hour is None:
-        return None
-    if pulls is None:
-        return odometer_hour
+    return _departure(odometer_hour, pulls)[0]
+
+
+def _departure(odometer_hour: float | None, pulls: float | list[float] | None) -> tuple[float | None, bool]:
+    """(departure, taken from a plug pull)."""
+    if odometer_hour is None or pulls is None:
+        return odometer_hour, False
     vals = [float(pulls)] if isinstance(pulls, (int, float)) else [float(x) for x in pulls if isinstance(x, (int, float))]
     fit = [p for p in vals if odometer_hour - PULL_BEFORE_H <= p < odometer_hour + 1.0]
-    return max(fit) if fit else odometer_hour
+    return (max(fit), True) if fit else (odometer_hour, False)
 
 
 def to_km(value: float | None, unit: str | None) -> float | None:

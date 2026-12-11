@@ -75,6 +75,7 @@ class DayRecord:
     temp_c: float | None = None          # mean outdoor temperature of the day (None without an outdoor temperature)
     odometer_km: float | None = None     # odometer at the end of the day (only for the fleet values, as a 10 000 km step)
     parked_drop_pct: float | None = None  # a whole day parked and not charged: fall of the state of charge in % (else None)
+    plug_pull: bool = False              # 0.11.0: first_move_hour is the minute of a real plug pull (else the odometer hour)
 
     def clean_km(self) -> float | None:
         if self.km is None or self.km < 0 or self.km > MAX_PLAUSIBLE_KM_DAY:
@@ -122,10 +123,14 @@ def minutes_hour(hour: float) -> float:
     return round(hour * 60.0) / 60.0
 
 
-def preclim_departure(values: list[float]) -> float | None:
-    """The departure pre-climatising aims at, from departures in time order: of the last PRECLIM_LAST the median, or the
-    earliest when they differ by more than PRECLIM_SPREAD_MIN minutes (a cabin warm a little early beats a cold one)."""
-    last = values[-PRECLIM_LAST:]
+def preclim_departure(values: list[float] | list[tuple[float, bool]]) -> float | None:
+    """The departure pre-climatising aims at, from departures in time order (a value, or (value, from a plug pull)): with at
+    least PRECLIM_MIN_OWN minute values from a plug pull only those count (hour values of mornings without a pull are left
+    out). Of the last PRECLIM_LAST the median, or the earliest when they differ by more than PRECLIM_SPREAD_MIN minutes (a
+    cabin warm a little early beats a cold one)."""
+    pairs = [v if isinstance(v, tuple) else (v, False) for v in values]
+    exact = [h for h, e in pairs if e]
+    last = (exact if len(exact) >= PRECLIM_MIN_OWN else [h for h, _ in pairs])[-PRECLIM_LAST:]
     if len(last) < MIN_DEPARTURE_DAYS:
         return None
     spread = round((max(last) - min(last)) * 60.0)
@@ -179,8 +184,8 @@ class MobilityModel:
         kms = [k for k in (r.clean_km() for r in recs) if k is not None]
         if not kms:
             return WeekdayPlan(weekday, 0, None, None, None, None, None)
-        hours = self._departures(recs)
-        own = hours
+        own = self._departures(recs)
+        hours = [h for h, _ in own]
         if len(own) < PRECLIM_MIN_OWN and weekday < 5:   # few days of its own: the workdays together, until it has enough
             work = sorted((r for wd in range(5) for r in self.days.get(wd, [])), key=lambda r: r.day)
             own = self._departures(work)
@@ -204,13 +209,13 @@ class MobilityModel:
         )
 
     @staticmethod
-    def _departures(recs: list[DayRecord]) -> list[float]:
-        """The departures (first trips) of the records in their order."""
+    def _departures(recs: list[DayRecord]) -> list[tuple[float, bool]]:
+        """The departures (first trips) of the records in their order: (decimal hour, from a plug pull)."""
         used = [r for r in recs if (r.clean_km() or 0.0) >= MIN_DRIVE_KM]
-        hours = [r.first_move_hour for r in used if r.first_move_hour is not None]
-        night = [h for h in hours if h < NIGHT_END_HOUR]
+        hours = [(r.first_move_hour, r.plug_pull) for r in used if r.first_move_hour is not None]
+        night = [h for h, _ in hours if h < NIGHT_END_HOUR]
         if len(night) < len(hours) - len(night):   # mostly day trips: a trip after midnight is the way home, not a departure
-            hours = [h for h in hours if h >= NIGHT_END_HOUR]
+            hours = [x for x in hours if x[0] >= NIGHT_END_HOUR]
         return hours
 
     def week(self) -> list[WeekdayPlan]:
@@ -257,7 +262,7 @@ class MobilityModel:
 
     def to_dict(self) -> dict[str, Any]:
         return {"days": {str(wd): [[r.day.isoformat(), r.km, r.first_move_hour, r.home_kwh, r.away_kwh, r.consumption, r.charged_kwh,
-                                    r.temp_c, r.odometer_km] for r in lst] for wd, lst in self.days.items() if lst}}
+                                    r.temp_c, r.odometer_km, r.plug_pull] for r in lst] for wd, lst in self.days.items() if lst}}
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> MobilityModel:
@@ -265,7 +270,8 @@ class MobilityModel:
         for _, rows in (d.get("days") or {}).items():
             for row in rows:
                 try:
-                    m.add_day(DayRecord(date.fromisoformat(row[0]), *[None if x is None else float(x) for x in row[1:9]]))
+                    m.add_day(DayRecord(date.fromisoformat(row[0]), *[None if x is None else float(x) for x in row[1:9]],
+                                        plug_pull=len(row) > 9 and row[9] is True))
                 except (TypeError, ValueError, IndexError):
                     continue
         return m
