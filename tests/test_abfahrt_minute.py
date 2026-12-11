@@ -223,13 +223,32 @@ class PreclimRuleTest(unittest.TestCase):
 
     def test_hour_values_left_out_with_three_minute_values(self):
         recs = [DayRecord(MON + timedelta(weeks=i), km=30.0, first_move_hour=h, plug_pull=e) for i, (h, e) in enumerate(
-            [(hm(7, 45), True), (7.0, False), (hm(7, 50), True), (7.0, False), (hm(7, 48), True)])]
+            [(hm(7, 45), True), (8.0, False), (hm(7, 50), True), (8.0, False), (hm(7, 48), True)])]
         self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, hm(7, 48))   # 07:45 07:50 07:48: median
 
     def test_hour_values_count_with_fewer_minute_values(self):
         recs = [DayRecord(MON + timedelta(weeks=i), km=30.0, first_move_hour=h, plug_pull=e) for i, (h, e) in enumerate(
-            [(hm(7, 45), True), (7.0, False), (hm(7, 50), True), (7.0, False)])]
-        self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, 7.0)          # two minute values: all, earliest
+            [(hm(7, 45), True), (6.0, False), (hm(7, 50), True), (6.0, False)])]
+        self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, 6.0)          # two minute values: all, earliest
+
+    def test_hour_value_refined_by_a_minute_value_of_the_same_hour(self):
+        # mornings without a pull in the hour of 07 take the measured minute of that hour (the earliest if several)
+        recs = [DayRecord(MON + timedelta(weeks=i), km=30.0, first_move_hour=h, plug_pull=e) for i, (h, e) in enumerate(
+            [(7.0, False), (hm(7, 50), True), (7.0, False), (hm(7, 44), True), (7.0, False)])]
+        p = self.model(recs).plan(0)
+        self.assertAlmostEqual(p.departure_preclim, hm(7, 44))   # 07:44 07:50 07:44 07:44 07:44: steady, median
+        self.assertEqual(p.departure_early, 7.0)                 # the charging plan keeps the hour values
+        self.assertAlmostEqual(p.departure_hour, 7.0)
+
+    def test_other_hours_stay_hour_values(self):
+        recs = [DayRecord(MON + timedelta(weeks=i), km=30.0, first_move_hour=h, plug_pull=e) for i, (h, e) in enumerate(
+            [(6.0, False), (hm(7, 50), True), (10.0, False)])]
+        self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, 6.0)   # 06:00 07:50 10:00: the earliest
+
+    def test_only_minute_values_of_the_same_weekday(self):
+        recs = [DayRecord(MON + timedelta(days=1, weeks=i), km=30.0, first_move_hour=6.0) for i in range(4)]   # Tuesdays 06
+        recs.append(DayRecord(MON + timedelta(weeks=1), km=30.0, first_move_hour=hm(6, 40), plug_pull=True))   # a Monday
+        self.assertEqual(self.model(recs).plan(1).departure_preclim, 6.0)
 
     def test_kept_over_a_restart(self):
         m = self.model(weekday_days(0, [hm(7, 46), hm(7, 49), hm(7, 51)]))
@@ -317,12 +336,12 @@ FIELD_PLUG = [('12-01 09:55:12', 'off'), ('12-01 20:11:14', 'on'), ('12-02 02:01
               ('12-11 07:48:31', 'unavailable'), ('12-11 07:48:31', 'off')]
 
 
-def field_model(until: date) -> MobilityModel:
+def field_model(until: date, extra: list | None = None) -> MobilityModel:
     days = {D(2026, int(md[:2]), int(md[3:])): (km, h) for md, km, h in FIELD_DAYS}
     trips = {d: [(h, km)] for d, (km, h) in days.items() if h is not None and km > 0 and d <= until}
     seq = [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in FIELD_PLUG]
     pulls = Pulls()
-    pulls.merge([t for t in strict_pulls(seq) if t.date() <= until])
+    pulls.merge([t for t in strict_pulls(seq) + (extra or []) if t.date() <= until])
     m = MobilityModel()
     for r in records_from_hourly(odometer(D(2026, 10, 11), until, trips), plug_pulls=pulls.by_day()):
         m.add_day(r)
@@ -342,20 +361,31 @@ class FieldDataTest(unittest.TestCase):
                           "11. 07:45"])
 
     def test_friday_with_data_up_to_thursday(self):
-        # minute values Mon-Fri, last five: 03. 07:30, 04. 07:49, 07. 07:48, 08. 15:35, 10. 11:48 -> spread > 15 min -> 07:30
+        # Friday's hour values in the hour of 07 are refined by 04.12. 07:49 -> all 07:49 -> start 07:19 (before 06:30)
         p = field_model(D(2026, 12, 10)).plan(4)
-        self.assertAlmostEqual(p.departure_preclim, hm(7, 30))   # start 07:00, before 06:30
+        self.assertAlmostEqual(p.departure_preclim, hm(7, 49))
         self.assertEqual(p.departure_hour, 7.0)                  # the charging plan keeps its median of the Fridays
 
     def test_friday_and_monday_with_today(self):
         m = field_model(D(2026, 12, 11))
-        # last five: 04. 07:49, 07. 07:48, 08. 15:35, 10. 11:48, 11. 07:45 -> 07:45
+        # Friday: the hour of 07 refined by the earliest pull of that hour, 11.12. 07:45; Monday by 07.12. 07:48
         self.assertAlmostEqual(m.plan(4).departure_preclim, hm(7, 45))
-        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 45))
+        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 48))
+        self.assertAlmostEqual(m.plan(2).departure_preclim, hm(7, 51))   # Wednesday by 02.12. 07:51
+        self.assertAlmostEqual(m.plan(3).departure_preclim, hm(7, 30))   # Thursday by 03.12. 07:30, 10.12. 11:48 widens
+
+    def test_tuesday_refined_by_its_pull_of_0640(self):
+        # the pull of Tue 01.12. 06:40 (on the car's Home Assistant before the recorder window) refines the Tuesdays of
+        # the hour of 06 (03.11., 10.11., 24.11., 01.12.); 17.11. 10:xx and 08.12. 15:35 stay -> earliest 06:40, start 06:10
+        for until in (D(2026, 12, 10), D(2026, 12, 11)):
+            with self.subTest(until=until):
+                p = field_model(until, extra=[datetime(2026, 12, 1, 6, 40, 24, tzinfo=TZ)]).plan(1)
+                self.assertAlmostEqual(p.departure_preclim, hm(6, 40))
+                self.assertEqual(p.departure_early, 6.0)
 
     def test_borrowed_minutes_never_after_the_weekdays_own_hour(self):
-        # Tuesdays leave in the hour of 06 (eight Tuesdays, hour values, one minute value 08.12. 15:35): the 07:45 of the
-        # workdays would start pre-climatising after the car left, so Tuesday keeps its own values (earliest 06:00)
+        # without the pull of 01.12. (the recorder no longer has it): Tuesdays leave in the hour of 06 (hour values, one
+        # minute value 08.12. 15:35); the minutes of the workdays would start after the car left, Tuesday keeps 06:00
         self.assertEqual(field_model(D(2026, 12, 11)).plan(1).departure_preclim, 6.0)
 
     def test_weekend_keeps_its_own(self):

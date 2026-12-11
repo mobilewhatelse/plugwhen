@@ -184,20 +184,21 @@ class MobilityModel:
         kms = [k for k in (r.clean_km() for r in recs) if k is not None]
         if not kms:
             return WeekdayPlan(weekday, 0, None, None, None, None, None)
-        own = self._departures(recs)
-        hours = [h for h, _ in own]
+        hours = [h for h, _ in self._departures(recs)]
+        own = [(h, e) for _, h, e in self._refined(recs)]
         if weekday < 5 and sum(1 for _, e in own if e) < PRECLIM_MIN_OWN:
             # few minute values of its own: the workdays together once they have enough minute values (field 11.12.2026:
             # eight Fridays, two of them with a plug pull, stayed at 07:00), or as before with few departures of its own
-            work = self._departures(sorted((r for wd in range(5) for r in self.days.get(wd, [])), key=lambda r: r.day))
+            work = sorted((x for wd in range(5) for x in self._refined(self.days.get(wd, []))), key=lambda x: x[0])
+            work_p = [(h, e) for _, h, e in work]
             if len(own) < PRECLIM_MIN_OWN:
-                own = work
-            elif sum(1 for _, e in work if e) >= PRECLIM_MIN_OWN:
-                borrowed = preclim_departure(work)
+                own = work_p
+            elif sum(1 for _, e in work_p if e) >= PRECLIM_MIN_OWN:
+                borrowed = preclim_departure(work_p)
                 # never later than the weekday's own early hour allows (hour values are the full hour: a departure in
                 # the hour of 06 is 06:59 at the latest), or it would start after the car left (Tuesdays at 06:xx)
                 if borrowed is not None and borrowed < quantile_low(hours) + 1.0:
-                    own = work
+                    own = work_p
         shares = []
         for r in recs:
             if r.home_kwh is None or r.away_kwh is None:
@@ -216,6 +217,23 @@ class MobilityModel:
             departure_early=minutes_hour(quantile_low(hours)) if len(hours) >= MIN_DEPARTURE_DAYS else None,
             departure_preclim=preclim_departure(own),
         )
+
+    @classmethod
+    def _refined(cls, recs: list[DayRecord]) -> list[tuple[date, float, bool]]:
+        """The departures of one weekday for pre-climatising: (day, decimal hour, minute value). An hour value (a morning
+        without a plug pull) in the same hour as a measured minute of that weekday takes that minute (the earliest of the
+        hour): a Tuesday 06:00 becomes 06:40 when a Tuesday was measured at 06:40. Other hours stay hour values."""
+        used = [r for r in recs if (r.clean_km() or 0.0) >= MIN_DRIVE_KM and r.first_move_hour is not None]
+        kept = {id(r) for r in used}
+        night = [r for r in used if r.first_move_hour < NIGHT_END_HOUR]
+        if len(night) < len(used) - len(night):
+            kept = {id(r) for r in used if r.first_move_hour >= NIGHT_END_HOUR}
+        vals = [(r.day, r.first_move_hour, r.plug_pull) for r in used if id(r) in kept]
+        first: dict[int, float] = {}
+        for _, h, e in vals:
+            if e:
+                first[int(h)] = min(first.get(int(h), h), h)
+        return [(d, first[int(h)], True) if not e and int(h) in first else (d, h, e) for d, h, e in vals]
 
     @staticmethod
     def _departures(recs: list[DayRecord]) -> list[tuple[float, bool]]:
