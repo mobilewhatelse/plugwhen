@@ -926,3 +926,20 @@ class TodayWeekCardTests(unittest.TestCase):
                             self._render(c["content"], {}, state)
                         except Exception as e:  # noqa: BLE001
                             self.fail(f"{lang} {path} {state}: {type(e).__name__}: {e} | {c['content'][:120]}")
+
+
+class FeedbackContactTest(unittest.TestCase):
+    """0.11.0: the card 'Feedback and data sharing' says what the voluntary contact is for: follow-up questions and an answer,
+    only for that, never passed on or published, without it no answer."""
+
+    def test_contact_hint(self):
+        from dashboard import feedback_section
+        ids_ = {"feedback_text": "text.f", "feedback_send": "button.f", "share_usage": "switch.s"}
+        for lang, needles in (("de", ("Kontakt", "Rückfragen", "Antwort", "nicht weitergegeben", "nicht veröffentlicht",
+                                      "Ohne Kontakt ist keine Antwort möglich")),
+                              ("en", ("contact", "follow-up questions", "answer", "never passed on", "never published",
+                                      "Without a contact no answer is possible"))):
+            with self.subTest(lang=lang):
+                text = json.dumps(feedback_section(ids_, lang), ensure_ascii=False)
+                for n in needles:
+                    self.assertIn(n, text)

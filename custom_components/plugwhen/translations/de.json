@@ -23,8 +23,8 @@
           "description": "Was funktioniert, was nicht, was du dir wünschst."
         },
         "contact": {
-          "name": "Kontakt (optional)",
-          "description": "Eine E-Mail-Adresse, wenn du eine Antwort möchtest."
+          "name": "Kontakt (optional, für eine Antwort)",
+          "description": "Freiwillig, z. B. eine E-Mail-Adresse: nur für Rückfragen und eine Antwort auf deine Rückmeldung. Er wird nur dafür genutzt, nicht weitergegeben und nicht veröffentlicht. Ohne Kontakt ist keine Antwort möglich."
         },
         "include_setup": {
           "name": "Einrichtung mitsenden",

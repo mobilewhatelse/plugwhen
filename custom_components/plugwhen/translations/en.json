@@ -23,8 +23,8 @@
           "description": "What works, what does not, what you would like."
         },
         "contact": {
-          "name": "Contact (optional)",
-          "description": "An e-mail address if you want an answer."
+          "name": "Contact (optional, for an answer)",
+          "description": "Voluntary, e.g. an e-mail address: only for follow-up questions and an answer to your feedback. It is used only for that, never passed on and never published. Without a contact no answer is possible."
         },
         "include_setup": {
           "name": "Include setup",

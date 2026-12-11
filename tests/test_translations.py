@@ -80,5 +80,23 @@ class TranslationKeyTests(unittest.TestCase):
                         self.assertNotIn("keba", str(text).lower())
 
 
+class ContactFieldTests(unittest.TestCase):
+    """0.11.0: the voluntary contact field of the action 'Send feedback' says what it is for and that it is not passed on."""
+
+    def test_contact_field_texts(self):
+        t = {k: flat(json.loads(p.read_text(encoding="utf-8"))) for k, p in FILES.items()}
+        for name, needles in (("strings", ("answer", "follow-up questions", "never passed on", "never published",
+                                           "Without a contact no answer is possible")),
+                              ("en", ("answer", "follow-up questions", "never passed on", "never published",
+                                      "Without a contact no answer is possible")),
+                              ("de", ("Antwort", "Rückfragen", "nicht weitergegeben", "nicht veröffentlicht",
+                                      "Ohne Kontakt ist keine Antwort möglich"))):
+            with self.subTest(file=name):
+                text = t[name]["services.send_feedback.fields.contact.name"] + " " + \
+                    t[name]["services.send_feedback.fields.contact.description"]
+                for n in needles:
+                    self.assertIn(n, text)
+
+
 if __name__ == "__main__":
     unittest.main()
