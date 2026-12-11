@@ -20,6 +20,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from custom_components.plugwhen import coordinator as co  # noqa: E402
 from custom_components.plugwhen.learning import DayRecord, MobilityModel  # noqa: E402
+from homeassistant.util import dt as dt_util  # noqa: E402
+
+VIENNA = "Europe/Vienna"
+
+
+def setUpModule():
+    # Home Assistant's time zone, not the process's (the container runs in UTC): the code converts with dt_util.as_local
+    global _old_tz
+    _old_tz = dt_util.get_default_time_zone()
+    dt_util.set_default_time_zone(dt_util.get_time_zone(VIENNA))
+
+
+def tearDownModule():
+    dt_util.set_default_time_zone(_old_tz)
 
 TZ = timezone(timedelta(hours=1))
 PLUG = "binary_sensor.car_plugged"
@@ -31,7 +45,7 @@ def hm(h: int, m: int) -> float:
 
 def plugwhen(*vehicles) -> co.Plugwhen:
     p = co.Plugwhen.__new__(co.Plugwhen)
-    p.hass = SimpleNamespace(config=SimpleNamespace(language="de"), services=SimpleNamespace(), states=SimpleNamespace(get=lambda e: None))
+    p.hass = SimpleNamespace(config=SimpleNamespace(language="de", time_zone=VIENNA), services=SimpleNamespace(), states=SimpleNamespace(get=lambda e: None))
     p.vehicles = {v.sub_id: v for v in vehicles}
     p.saved = 0
 
@@ -63,6 +77,16 @@ class NotePullTest(unittest.TestCase):
         self.assertEqual(v.pulls.by_day(), {date(2026, 12, 11): [hm(7, 45)]})
         self.assertEqual(p.saved, 1)
         self.assertEqual(p._plug_data()["pulls"]["sub"], {"2026-12-11": [hm(7, 45)]})
+
+    def test_utc_state_time_counts_in_the_home_assistant_time_zone(self):
+        # the state machine keeps last_changed in UTC: 06:45:20 UTC is 07:45 in Vienna (December, +01:00)
+        v = car()
+        p = plugwhen(v)
+        p._note_pull(change(PLUG, "on", "off", T.astimezone(timezone.utc)))
+        self.assertEqual(v.pulls.by_day(), {date(2026, 12, 11): [hm(7, 45)]})
+        late = datetime(2026, 12, 11, 23, 30, tzinfo=timezone.utc)   # 00:30 of the next day in Vienna
+        p._note_pull(change(PLUG, "on", "off", late))
+        self.assertEqual(v.pulls.by_day()[date(2026, 12, 12)], [hm(0, 30)])
 
     def test_not_over_unavailable_and_not_at_a_restart(self):
         v = car()
