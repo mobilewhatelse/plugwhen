@@ -24,6 +24,7 @@ from .const import (
     V_PRECLIM_LEARNED,
     O_OUTDOOR_TEMP, O_WEATHER, CHART_SCHEME_DEFAULT, CHART_SCHEMES, O_CHART_SCHEME,
 )
+from . import dienst as dn
 from . import vorklima as vk
 from .voraus import DEFAULT_CAP as DEFAULT_DAILY_CAP, DEFAULT_DAYS as DEFAULT_DAYS_AHEAD, MAX_DAYS as MAX_DAYS_AHEAD
 from .rueckmeldung import KATALOG, privacy_url
@@ -95,6 +96,17 @@ def _vehicle_fields(d: dict[str, Any]) -> dict[Any, Any]:
         # L5 (0.11.0): a wallbox Plugwhen does not find on a device - the choice by hand wins over the device
         _opt(V_WALLBOX_SWITCH, d): _ent(["switch", "input_boolean"]),
         _opt(V_WALLBOX_CURRENT, d): _ent(["number", "input_number", "select", "input_select"]),
+        # 0.11.0 (experimental): a wallbox driven by actions (services), no maker named (dienst.py); all optional, the type is
+        # "service" once the action for the current is set
+        _opt(dn.V_SVC_CURRENT, d): TextSelector(),
+        _opt(dn.V_SVC_FIELD, d): TextSelector(),
+        _opt(dn.V_SVC_START, d): TextSelector(),
+        _opt(dn.V_SVC_STOP, d): TextSelector(),
+        _opt(dn.V_SVC_SENSOR, d): _ent(["sensor", "number", "input_number"]),
+        _opt(dn.V_SVC_MIN, d): _num(dn.CURRENT_RANGE[0], dn.CURRENT_RANGE[1], 1, "A"),
+        _opt(dn.V_SVC_MAX, d): _num(dn.CURRENT_RANGE[0], dn.CURRENT_RANGE[1], 1, "A"),
+        _opt(dn.V_SVC_REPEAT, d): _num(dn.REPEAT_RANGE[0], dn.REPEAT_RANGE[1], 1, "s"),
+        _opt(dn.V_SVC_FALLBACK, d): _num(0, dn.CURRENT_RANGE[1], 1, "A"),
         _opt(V_DEPARTURE, d): _ent(["time", "datetime", "input_datetime", "sensor"]),
         _opt(V_CALENDAR, d): _ent("calendar"),
         vol.Required(V_STOCK, default=d.get(V_STOCK, 0)): _num(0, 100, 5, "%"),
@@ -371,7 +383,7 @@ def _beside(hass: HomeAssistant, entity_id: str | None, units: tuple[str, ...]) 
 
 def vehicle_errors(hass: HomeAssistant, u: dict[str, Any]) -> dict[str, str]:
     """The checks of the car form: odometer and state of charge are two different sensors with the right units, minimum below
-    maximum, notify services written as notify.xxx, the pre-climatising action."""
+    maximum, notify services written as notify.xxx, the pre-climatising action, the actions of a wallbox driven by services."""
     if u[V_ODOMETER] == u[V_SOC]:
         return {V_SOC: "same_entity"}
     errors = unit_errors(hass.states.get, u, VEHICLE_UNITS)
@@ -381,7 +393,7 @@ def vehicle_errors(hass: HomeAssistant, u: dict[str, Any]) -> dict[str, str]:
         return {V_CHARGE_MIN: "min_above_max"}
     if any("." not in x.strip() for x in (u.get(V_NOTIFY) or "").split(",") if x.strip()):
         return {V_NOTIFY: "notify_format"}
-    return vk.config_errors(u)   # pre-climatising: domain.service, an entity kind that can be started (review K5)
+    return vk.config_errors(u) or dn.config_errors(u)   # pre-climatising (review K5); the wallbox driven by services (0.11.0)
 
 
 def _sensors_from_evcc_values(hass: HomeAssistant, state: dict[str, Any] | None, key: str, proposal: dict[str, Any]) -> bool:

@@ -34,7 +34,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_START: "x"}), {dn.V_SVC_START: "service_format"})
         # start and stop come together, or neither (then 0 A stops)
         self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_STOP: ""}), {dn.V_SVC_STOP: "service_pair"})
-        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_MIN: 16, dn.V_SVC_MAX: 10}), {dn.V_SVC_MIN: "min_above_max"})
+        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_MIN: 16, dn.V_SVC_MAX: 10}), {dn.V_SVC_MIN: "amps_min_above_max"})
         # fields of the service type without the service for the current: said, not silently ignored
         self.assertEqual(dn.config_errors({dn.V_SVC_START: "wallbox.enable", dn.V_SVC_STOP: "wallbox.disable"}),
                          {dn.V_SVC_CURRENT: "service_missing"})

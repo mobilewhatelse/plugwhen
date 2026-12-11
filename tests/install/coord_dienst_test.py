@@ -239,6 +239,39 @@ class SwitchStopTests(unittest.TestCase):
         self.assertEqual([x for e, x in p.written if e == sw], ["on", "off"])
 
 
+class FormTests(unittest.TestCase):
+    """The set-up: the fields of the type in the car form, checked; an old car without them is unchanged."""
+
+    BASE = {co.V_ODOMETER: "sensor.km", co.V_SOC: "sensor.soc", co.V_CHARGE_MIN: 1.4, co.V_CHARGE_MAX: 11}
+
+    def test_fields_in_the_form(self):
+        from custom_components.plugwhen import config_flow as cf
+        keys = [str(k) for k in cf._vehicle_fields({})]
+        for key in dn.FIELDS:
+            self.assertIn(key, keys)
+        self.assertLess(keys.index(co.V_WALLBOX_CURRENT), keys.index(dn.V_SVC_CURRENT))   # next to the other wallbox fields
+        self.assertEqual(cf._vehicle_fields({dn.V_SVC_MAX: 32}) and
+                         [k.description["suggested_value"] for k in cf._vehicle_fields({dn.V_SVC_MAX: 32}) if str(k) == dn.V_SVC_MAX],
+                         [32])
+
+    def test_checked(self):
+        from custom_components.plugwhen import config_flow as cf
+        hass = type("H", (), {"states": type("S", (), {"get": lambda self, e: None})()})()
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG}), {})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, dn.V_SVC_CURRENT: "Set current"}),
+                         {dn.V_SVC_CURRENT: "service_format"})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_STOP: ""}), {dn.V_SVC_STOP: "service_pair"})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_MIN: 20}), {dn.V_SVC_MIN: "amps_min_above_max"})
+
+    def test_an_old_car_is_unchanged(self):
+        from custom_components.plugwhen import config_flow as cf
+        hass = type("H", (), {"states": type("S", (), {"get": lambda self, e: None})()})()
+        old = dict(self.BASE)
+        self.assertEqual(cf.vehicle_errors(hass, old), {})
+        self.assertEqual(old, self.BASE)                                           # nothing added, nothing rewritten
+        self.assertFalse(dn.configured(old))
+
+
 class OldCarTests(unittest.TestCase):
     def test_a_car_without_the_new_fields_is_detected_as_before(self):
         p = co.Plugwhen.__new__(co.Plugwhen)

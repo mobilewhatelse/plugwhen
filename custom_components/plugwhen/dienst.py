@@ -95,8 +95,8 @@ def config_errors(u: dict[str, Any]) -> dict[str, str]:
     if bool(start) != bool(stop):
         return {(V_SVC_STOP if start else V_SVC_START): "service_pair"}
     lo, hi = _amp(u.get(V_SVC_MIN)), _amp(u.get(V_SVC_MAX))
-    if lo is not None and hi is not None and lo > hi:
-        return {V_SVC_MIN: "min_above_max"}
+    if (lo if lo is not None else DEFAULT_MIN_A) > (hi if hi is not None else DEFAULT_MAX_A):   # an empty field is its default
+        return {V_SVC_MIN: "amps_min_above_max"}
     return {}
 
 
