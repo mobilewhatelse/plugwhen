@@ -310,8 +310,28 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   Wallbox ohne eigenes Gerät (Template, Shelly, ein `input_boolean`) wählst du beim Auto von Hand: *Wallbox-Schalter* (switch,
   input_boolean) und *Ladestrom* (number, input_number oder eine Liste in A). Was dort steht, gewinnt vor dem, was Plugwhen am Gerät
   findet. *Bereit zum Schalten?* zeigt den Schalter, prüf ihn also, bevor du *Direkt* wählst. Mit *Ladestrom nach Plan* wird der
-  Strom vor dem Einschalten gesetzt und nach dem Ausschalten zurückgegeben, wie bei Start/Stopp. Nicht gebaut: Stoppen mit 0 A statt
-  eines Schalters.
+  Strom vor dem Einschalten gesetzt und nach dem Ausschalten zurückgegeben, wie bei Start/Stopp. Stoppen mit 0 A gibt es nur bei der
+  Wallbox mit Dienst-Steuerung (nächster Punkt).
+- **Wallbox mit Dienst-Steuerung (0.11.0, experimentell):** für eine Wallbox ohne Ladestrom-Entität, die nur über Aktionen
+  (Dienste) gesteuert wird, etwa eine KEBA P20/P30 über die keba-Integration (`keba.set_current` mit dem Feld `current`,
+  `keba.enable`, `keba.disable`; welche Boxen bekannt sind, steht in der Kompatibilitätsliste). Beim Auto trägst du ein:
+  *Wallbox-Dienst für den Ladestrom* (`domain.service`) und sein *Feld* (Standard `current`), optional *Dienst zum Starten* und
+  *Dienst zum Stoppen* (nur beide zusammen; ohne sie stoppt der *Wallbox-Schalter* oder, ohne ihn, 0 A), den *Sensor eingestellter
+  Strom*, den Bereich (Standard 6 bis 16 A) und bei einer Box mit Failsafe *erneut senden alle* (kürzer als die Failsafe-Zeit) und
+  den *Rückfallstrom*. Damit gewinnt der Typ *Dienst* vor allem, was Plugwhen am Gerät findet. In *Direkt*: außerhalb der geplanten
+  Netz-Viertelstunden gestoppt, darin gestartet, mit *Ladestrom zur Planung* vorher der Strom zur geplanten Leistung (abgerundet,
+  im Bereich), am Ende erst Stopp, dann der Strom zurück; Sicherheitsnetz vor der Abfahrt wie bei Start/Stopp, nur Netz im Plan.
+  **Geprüft wird am Sensor, nicht an der Antwort der Aktion:** Zeigt die Box einen Befehl nach 30 Sekunden nicht (Start und Stopp:
+  am Laden, nach 90 bzw. 60 Sekunden), sendet Plugwhen ihn einmal erneut, danach eine Meldung (Logbuch, Protokoll, Benachrichtigung)
+  und kein weiterer Versuch. Ohne Sensor wird der Strom nicht gesetzt (nur Start und Stopp). Solange Plugwhen einen Strom hält,
+  sendet es ihn im eingestellten Takt erneut; fällt die Box trotzdem auf ihren Rückfallstrom, geht der eigene Wert einmal je Eingriff
+  erneut hinaus. Ein Wert von Hand oder vom Wächter bleibt: Plugwhen lässt ihn bis zum Ende des Fensters stehen und gibt nur
+  Eigenes zurück. Mit verbundenem Viertelstunden-Wächter gilt ein kleinerer Wert immer als Drosselung des Wächters, und ein Start,
+  der nicht sichtbar wird, wird nur gemeldet, nie erneut gesendet (der Wächter kann die Box angehalten haben). *Lernen*, *Aus*,
+  *Pause* und Entfernen geben zurück: den Strom von vor dem Eingriff, einen Stopp von Plugwhen mit dem Start-Dienst (bei 0 A den
+  Strom von vorher). Ein Neuladen oder Neustart gibt nichts zurück; solange Home Assistant nicht läuft, wiederholt niemand, eine Box
+  mit Failsafe fällt dann auf ihren Rückfallstrom (nach dem Start sendet Plugwhen seinen Wert einmal erneut). An keiner echten Wallbox getestet; offen sind die Reaktionszeit der Box und
+  ob `enable` ohne Freigabe (RFID) lädt.
 - **Ruhig und sicher auch bei *Moduswechsel* und *nur Start/Stopp* (0.11.0):** derselbe Kern wie beim Mischbetrieb, ohne Schalter. Ein
   Wechsel wartet mindestens 10 Minuten nach dem letzten (von Netz zurück auf Sonne 30 Minuten), ein laufendes Netz-Fenster endet an
   seinem Ende oder sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst Ladestand), und gleich nach jeder
@@ -720,6 +740,7 @@ Wallbox schalten müssen (und ihre Zeilen auf *Heute*), gehören zu *Direkt*.
 | Mit dem längsten Tag planen (gelernte Tage) | ja | ja (das Ziel für evcc) | geplant und angezeigt | Schalter *Mit dem längsten Tag planen* aus: dann der übliche Tag (standardmäßig an); Kalenderfahrten behalten ihre Reichweite |
 | Sonnenladen: Sonne plus Mindeststrom | ja, Auswahl standardmäßig *Nur Sonne* | nur ein Hinweis in *Plan für evcc* | nein | Auswahl *Sonnenladen* auf *Nur Sonne* |
 | Generische Wallbox (Schalter an/aus) | ja | nein | nein | *Direkt* nicht wählen; oder die Felder *Wallbox-Schalter* / *Ladestrom* leeren |
+| Wallbox mit Dienst-Steuerung (experimentell) | ja | nein | nein | *Direkt* nicht wählen; oder das Feld *Wallbox-Dienst für den Ladestrom* leeren |
 | Jetzt laden | ja | ja (evcc-Modus `now`) | nur ein Hinweis | den Knopf nicht drücken |
 | Pause | alle Betriebsarten: nichts wird geschaltet, was Plugwhen gesetzt hat, wird zurückgegeben | evcc-Plan und -Modus werden zurückgegeben | nichts zurückzugeben | Auswahl *Pause* auf *Aus* |
 | Meldung: Ladung fertig | ja | ja | ja | Schalter *Meldung: Ladung fertig* (standardmäßig aus) |

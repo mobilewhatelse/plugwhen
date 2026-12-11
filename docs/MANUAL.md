@@ -479,7 +479,28 @@ what it can do (the card *Ready to switch?* shows it):
   (template, Shelly, an `input_boolean`) can be chosen by hand at the car: *Wallbox switch* (switch, input_boolean) and *Charging
   current* (number, input_number or a list in A). What is chosen there wins over what Plugwhen finds on the device. *Ready to
   switch?* shows the switch, so check it before you choose *Direct*. With *Charging current to plan* the current is set before
-  switching on and given back after switching off, as with start/stop. Not built: stopping with 0 A instead of a switch.
+  switching on and given back after switching off, as with start/stop. Stopping with 0 A exists only for the wallbox driven by
+  services (next point).
+- **Wallbox driven by services (0.11.0, experimental):** for a wallbox without a charging current entity that is driven by
+  actions (services) only, for example a KEBA P20/P30 through the keba integration (`keba.set_current` with the field `current`,
+  `keba.enable`, `keba.disable`; the compatibility list says which boxes are known). At the car you enter: *Wallbox service for the
+  charging current* (`domain.service`) and its *field* (default `current`), optional *Service to start* and *Service to stop* (only
+  both together; without them the *Wallbox switch* stops, or without it 0 A), the *Sensor set current*, the range (default 6 to 16 A)
+  and for a box with a failsafe *send again every* (shorter than the failsafe time) and the *fallback current*. The type *Service*
+  then wins over everything Plugwhen finds on the device. In *Direct*: stopped outside the planned grid quarter hours, started in
+  them, with *Charging current to plan* the current to the planned power first (rounded down, inside the range), at the end the stop
+  first, then the current back; the safety net before the departure as for start/stop, grid only in the plan. **Checked at the
+  sensor, not at the answer of the action:** when the box does not show a command after 30 seconds (start and stop: at the charging
+  state, after 90 and 60 seconds), Plugwhen sends it once more, then a message (logbook, log, notification) and no further try.
+  Without the sensor the current is not set (start and stop only). While Plugwhen holds a current it sends it again at the set
+  interval; when the box falls back to its fallback current anyway, its own value goes out again once per intervention. A value set
+  by hand or by the guard stays: Plugwhen leaves it until the window ends and gives back only its own. With the quarter-hour peak
+  guard linked a lower value always counts as the guard's throttle, and a start that does not show is only reported, never sent
+  again (the guard may have paused the box). *Learn*, *Off*, *Pause* and removing give back: the current from before the
+  intervention, a stop of Plugwhen's with the start service (with 0 A the current from before). A reload or restart gives nothing
+  back; while Home Assistant is not running nothing is repeated, a box with a failsafe falls back to its fallback current then (after
+  the start Plugwhen sends its value once more).
+  Not tested on a real wallbox; open are the reaction time of the box and whether `enable` charges without an authorisation (RFID).
 - **Calm and safe for *Mode change* and *Start/stop only* too (0.11.0):** the same core as the mixed mode, without a switch. A change
   waits at least 10 minutes after the last one (from grid back to solar 30 minutes), a running grid window ends at its end or as soon
   as the energy planned for it is in (wallbox counter, else the state of charge), and right after every quarter-hour border
@@ -620,6 +641,7 @@ the wallbox (and their lines on *Today*) belong to *Direct*.
 | Plan with the longest day (learned days) | yes | yes (the target for evcc) | planned and shown | switch *Plan with the longest day* off: the usual day instead (default on); calendar trips keep their range |
 | Sun charging: sun plus minimum current | yes, select default *Only sun* | only a hint in *Plan for evcc* | no | select *Sun charging* to *Only sun* |
 | Generic wallbox (switch on/off) | yes | no | no | do not choose *Direct*; or remove the fields *Wallbox switch* / *Charging current* |
+| Wallbox driven by services (experimental) | yes | no | no | do not choose *Direct*; or empty the field *Wallbox service for the charging current* |
 | Charge now | yes | yes (evcc mode `now`) | only a hint | do not press the button |
 | Pause | all modes: nothing is switched, what Plugwhen set is given back | evcc plan and mode given back | nothing to give back | select *Pause* to *Off* |
 | Message: charge done | yes | yes | yes | switch *Message: charge done* (default off) |

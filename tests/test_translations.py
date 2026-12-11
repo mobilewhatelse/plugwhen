@@ -58,5 +58,27 @@ class TranslationKeyTests(unittest.TestCase):
         self.assertEqual(self.t["de"]["config_subentries.vehicle.step.user.data.wallbox_switch_entity"], "Wallbox-Schalter (optional)")
 
 
+    def test_wallbox_driven_by_services_0_11_0(self):
+        fields = ("wallbox_service_current", "wallbox_service_field", "wallbox_service_start", "wallbox_service_stop",
+                  "wallbox_service_sensor", "wallbox_service_min_a", "wallbox_service_max_a", "wallbox_service_repeat_s",
+                  "wallbox_service_fallback_a")
+        for name, t in self.t.items():
+            for step in ("config.step.add_car", "config_subentries.vehicle.step.user", "config_subentries.vehicle.step.reconfigure"):
+                for part in ("data", "data_description"):
+                    for key in fields:
+                        with self.subTest(file=name, key=f"{step}.{part}.{key}"):
+                            self.assertTrue(t.get(f"{step}.{part}.{key}"))
+            for err in ("field_format", "service_pair", "service_missing", "amps_min_above_max"):
+                for base in ("config.error", "config_subentries.vehicle.error"):
+                    with self.subTest(file=name, key=f"{base}.{err}"):
+                        self.assertTrue(t.get(f"{base}.{err}"))
+        # no maker named in the texts of the form (only the docs and the compatibility list name them)
+        for name, t in self.t.items():
+            for key, text in t.items():
+                if "wallbox_service" in key:
+                    with self.subTest(file=name, key=key):
+                        self.assertNotIn("keba", str(text).lower())
+
+
 if __name__ == "__main__":
     unittest.main()

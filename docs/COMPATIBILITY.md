@@ -38,7 +38,8 @@ Needs odometer and state of charge.
 
 Plugwhen finds what a wallbox can do on its device in Home Assistant. In the mode *Direct* there are three variants of control:
 *trip* (the wallbox has its own departure mode with departure time and energy), *mode* (a choice between sun mode and grid mode) and
-*buttons* (start and stop only). With evcc, evcc controls and Plugwhen only writes the plan into it (mode *Via evcc*).
+*buttons* (start and stop only), and (0.11.0) *switch* (switch on/off) and *service* (wallbox driven by services: current, start and
+stop by actions, experimental, entered by hand at the car). With evcc, evcc controls and Plugwhen only writes the plan into it (mode *Via evcc*).
 
 | Integration | Control | Status |
 |---|---|---|
@@ -46,6 +47,7 @@ Plugwhen finds what a wallbox can do on its device in Home Assistant. In the mod
 | Anker SOLIX (`anker_solix`, community) | | 🟡 in use, not tested |
 | Wallbox with start and stop buttons | Variant *buttons*: two buttons instead of a current value | 🟡 in use, not tested |
 | Wallbox with a sun mode / grid mode choice | Variant *mode* | ❔ not checked, please report |
+| KEBA P20/P30 (`keba`) | Variant *service* (experimental): `keba.set_current` (field `current`), `keba.enable`, `keba.disable`, sensor set current; mind the failsafe of the box | ❔ experimental, not tested on a real wallbox (from the docs of the integration), please report |
 | evcc (any wallbox that evcc controls) | Mode *Via evcc*: Plugwhen writes the plan into evcc | ❔ not checked, please report |
 | go-e, openWB, Easee, others | | ❔ not checked, please report |
 

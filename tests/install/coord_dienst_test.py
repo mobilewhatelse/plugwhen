@@ -1,0 +1,296 @@
+"""Coordinator: the wallbox driven by services (0.11.0, experimental; dienst.py).
+
+A wallbox without a number entity for the current: Plugwhen calls a service for the current (with its field in A) and one each
+for start and stop - or 0 A as the stop. The box here is a dummy of the service: it shows the current it was given in the
+sensor *set current*, unless it refuses. Checked: the window (current before start, stop before the current back), the check by
+the sensor (once more, then said, no lasting fire), the failsafe repetition, a fall-back once per intervention, the guard has
+the last word, the give-back in learn and pause, 0 A as the stop, and a car without the new type stays as it was.
+
+Runs in the Home Assistant image (imports homeassistant), found by tests/install/run_coordinator_tests.py.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from coord_ladestrom_test import grid_plan  # noqa: E402
+from coord_mischbetrieb_test import at, car, plugwhen, run  # noqa: E402
+from custom_components.plugwhen import coordinator as co  # noqa: E402
+from custom_components.plugwhen import dienst as dn  # noqa: E402
+
+SENSOR = "sensor.wb_set_current"
+CFG = {dn.V_SVC_CURRENT: "wallbox.set_current", dn.V_SVC_FIELD: "current", dn.V_SVC_START: "wallbox.enable",
+       dn.V_SVC_STOP: "wallbox.disable", dn.V_SVC_SENSOR: SENSOR}
+
+
+class Box:
+    """The dummy of the service: set_current shows in the sensor (unless `refuse`), enable/disable are noted."""
+
+    def __init__(self, p, states: dict) -> None:
+        self.p, self.states, self.refuse, self.calls = p, states, False, []
+        inner = p.hass.services.async_call
+
+        async def call(domain, name, data, blocking=False):
+            await inner(domain, name, data, blocking)
+            if domain != "wallbox":
+                return
+            self.calls.append((name, data.get("current")) if name == "set_current" else (name, None))
+            if name == "set_current" and not self.refuse:
+                states[SENSOR] = str(data["current"])
+        p.hass.services.async_call = call
+
+    def take(self) -> list:
+        out, self.calls = self.calls, []
+        return out
+
+
+def setup(cfg: dict | None = None, states: dict | None = None, on: bool = True, plan: dict | None = None, mode: str = "direct"):
+    cfg = {**CFG, **(cfg or {})}
+    states = {SENSOR: "16", **(states or {})}
+    caps = dn.caps(cfg, cfg.get(co.V_WALLBOX_SWITCH))
+    p = plugwhen(states, caps)
+    p._meter_ids = lambda v, now=None: {}
+    v = car(mode, plan=plan if plan is not None else grid_plan())
+    v.cfg.update(cfg)
+    v.current_plan = on
+    p.vehicles = {v.sub_id: v}
+    return p, v, Box(p, states), caps
+
+
+def drive(p, v, box, start, end, step=timedelta(minutes=5), each=None):
+    out, t = [], start
+    while t < end:
+        if each:
+            each(t)
+        run(p._direct_step(v, t))
+        out += [(t.strftime("%H:%M"), *c) for c in box.take()]
+        t += step
+    return out
+
+
+def ticks(p, v, caps, box, start, seconds, step=5):
+    out = []
+    for s in range(0, seconds, step):
+        t = start + timedelta(seconds=s)
+        run(p._svc_tick_car(v, caps, t))
+        out += [(s, *c) for c in box.take()]
+    return out
+
+
+class WindowTests(unittest.TestCase):
+    def test_the_window(self):
+        p, v, box, _ = setup()
+        seq = drive(p, v, box, at(11), at(13, 30))
+        # outside the window stopped (once), at its beginning the current first, then the start; at its end the other way
+        self.assertEqual(seq, [("11:00", "disable", None), ("12:00", "set_current", 10), ("12:00", "enable", None),
+                               ("13:00", "disable", None), ("13:00", "set_current", 16)])
+        self.assertEqual(v.amps["why"], "released")
+        self.assertTrue(any("Ladestrom 16 A zurückgegeben" in x for x in p.diag))
+
+    def test_without_the_switch_only_start_and_stop(self):
+        p, v, box, _ = setup(on=False)
+        self.assertEqual(drive(p, v, box, at(11), at(13, 30)),
+                         [("11:00", "disable", None), ("12:00", "enable", None), ("13:00", "disable", None)])
+
+    def test_without_a_sensor_no_current(self):
+        p, v, box, _ = setup({dn.V_SVC_SENSOR: ""})
+        self.assertEqual([c for c in drive(p, v, box, at(11), at(13, 30)) if c[1] == "set_current"], [])
+
+    def test_the_range_is_kept(self):
+        p, v, box, _ = setup({dn.V_SVC_MIN: 8}, plan=grid_plan({at(12): 3.0}))    # 4.3 A wanted: the minimum of the box
+        self.assertIn(("12:00", "set_current", 8), drive(p, v, box, at(12), at(12, 5)))
+
+    def test_charge_now_starts_with_the_full_current(self):
+        p, v, box, _ = setup()
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(11), at(11, 5)), [("11:00", "enable", None)])
+        self.assertTrue(v.safety["switched"])
+        self.assertTrue(p.can_charge_now(v))
+
+
+class CheckTests(unittest.TestCase):
+    """The effect is checked at the sensor, not at the answer of the service."""
+
+    def test_a_refused_current_once_more_then_said(self):
+        p, v, box, caps = setup()
+        drive(p, v, box, at(11), at(12))
+        box.refuse = True
+        drive(p, v, box, at(12), at(12, 1))                                        # 10 A sent, the sensor stays at 16
+        v.charging = True                                                          # it charges, with 16 A
+        seq = ticks(p, v, caps, box, at(12), 120)
+        self.assertEqual(seq, [(30, "set_current", 10)])                           # once more, nothing after that
+        self.assertEqual(sum("nicht angenommen" in x for x in p.diag), 1)
+        notes = [c for c in p.hass.services.calls if c[0] == "persistent_notification"]
+        self.assertEqual(len(notes), 1)
+        drive(p, v, box, at(12, 5), at(12, 30))                                    # the rules keep their hands off
+        self.assertEqual(box.take(), [])
+
+    def test_a_stop_not_taken(self):
+        p, v, box, caps = setup()
+        drive(p, v, box, at(11), at(13, 5))
+        v.charging = True                                                          # still charging after the stop at 13:00
+        seq = ticks(p, v, caps, box, at(13), 150)
+        self.assertEqual([c for c in seq if c[1] == "disable"], [(60, "disable", None)])
+        self.assertEqual(sum("nicht angenommen" in x for x in p.diag), 1)
+
+    def test_a_start_not_taken_with_the_guard_is_only_said(self):
+        p, v, box, caps = setup()
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(11), at(12, 5))
+        seq = ticks(p, v, caps, box, at(12), 200)                                  # plugged in, not charging
+        self.assertEqual([c for c in seq if c[1] == "enable"], [])
+        self.assertEqual(sum("nicht angenommen" in x for x in p.diag), 1)
+
+
+class FailsafeTests(unittest.TestCase):
+    def test_repeated_while_held_and_not_after_the_give_back(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(12, 5))
+        seq = ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 60)
+        self.assertEqual([c[1:] for c in seq], [("set_current", 10)] * 4)
+        drive(p, v, box, at(13), at(13, 5))                                        # given back
+        self.assertEqual(ticks(p, v, caps, box, at(13), 60), [])
+
+    def test_no_repetition_without_failsafe(self):
+        p, v, box, caps = setup()
+        drive(p, v, box, at(11), at(12, 5))
+        v.charging = True
+        self.assertEqual(ticks(p, v, caps, box, at(12, 1), 120), [])
+
+    def test_a_fall_back_once_per_intervention(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15, dn.V_SVC_FALLBACK: 6})
+        drive(p, v, box, at(11), at(12, 5))
+        v.charging = True
+        p.states[SENSOR] = "6"                                                     # the box fell back
+        self.assertEqual(ticks(p, v, caps, box, at(12, 2), 5), [(0, "set_current", 10)])
+        drive(p, v, box, at(12, 5), at(12, 6))                                     # the rules do not take it for a change
+        self.assertNotIn("foreign", str(p._direct["sub"].get("amps")))
+        p.states[SENSOR] = "6"                                                     # the second time: someone else
+        self.assertEqual(ticks(p, v, caps, box, at(12, 7), 30), [])
+        drive(p, v, box, at(12, 10), at(12, 55))
+        self.assertEqual(box.take(), [])
+        self.assertEqual(p.states[SENSOR], "6")
+
+    def test_with_the_guard_a_lower_value_stays(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15, dn.V_SVC_FALLBACK: 6})
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(11), at(12, 5))
+        p.states[SENSOR] = "6"                                                     # the guard throttles
+        self.assertEqual(ticks(p, v, caps, box, at(12, 2), 60), [])                # no resend, no repetition
+        seq = drive(p, v, box, at(12, 5), at(13, 5))
+        self.assertEqual([c for c in seq if c[1] == "set_current"], [])            # never lifted, nothing given back over it
+
+
+class GiveBackTests(unittest.TestCase):
+    def test_learn_gives_back_the_current(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(12, 5))
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(12, 10), at(12, 15)), [("12:10", "set_current", 16)])
+
+    def test_a_pause_outside_the_window_allows_charging_again(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(11, 5))                                        # stopped by Plugwhen
+        run(p._direct_step(v, at(11, 10), hold=True))
+        self.assertEqual(box.take(), [("enable", None)])
+        run(p._direct_step(v, at(11, 15), hold=True))
+        self.assertEqual(box.take(), [])
+
+    def test_nothing_of_plugwhen_nothing_back(self):
+        p, v, box, _ = setup(mode="learn")
+        self.assertEqual(drive(p, v, box, at(11), at(13)), [])
+
+
+class ZeroTests(unittest.TestCase):
+    """Neither a start nor a stop service: 0 A stops, the current starts; held (and repeated) both."""
+
+    def test_the_window_with_zero(self):
+        p, v, box, caps = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: "", dn.V_SVC_REPEAT: 15})
+        seq = drive(p, v, box, at(11), at(13, 30))
+        self.assertEqual(seq, [("11:00", "set_current", 0), ("12:00", "set_current", 10), ("13:00", "set_current", 0)])
+        self.assertEqual(ticks(p, v, caps, box, at(13) + timedelta(seconds=10), 10), [(5, "set_current", 0)])   # held
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(13, 30), at(13, 35)), [("13:30", "set_current", 16)])   # the value before
+
+    def test_zero_without_the_switch_starts_with_the_maximum(self):
+        p, v, box, _ = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: ""}, on=False)
+        self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 5)))
+
+    def test_a_fall_back_while_stopped_is_lowered_again_also_with_the_guard(self):
+        p, v, box, caps = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: "", dn.V_SVC_REPEAT: 15, dn.V_SVC_FALLBACK: 6})
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(11), at(11, 5))
+        p.states[SENSOR] = "6"
+        self.assertEqual(ticks(p, v, caps, box, at(11, 2), 5), [(0, "set_current", 0)])
+
+
+class SwitchStopTests(unittest.TestCase):
+    def test_the_wallbox_switch_starts_and_stops(self):
+        sw = "input_boolean.wb_laden"
+        p, v, box, _ = setup({dn.V_SVC_START: "", dn.V_SVC_STOP: "", co.V_WALLBOX_SWITCH: sw}, states={sw: "off"})
+        seq = drive(p, v, box, at(11), at(13, 30))
+        self.assertEqual(seq, [("12:00", "set_current", 10), ("13:00", "set_current", 16)])
+        self.assertEqual([x for e, x in p.written if e == sw], ["on", "off"])
+
+
+class FormTests(unittest.TestCase):
+    """The set-up: the fields of the type in the car form, checked; an old car without them is unchanged."""
+
+    BASE = {co.V_ODOMETER: "sensor.km", co.V_SOC: "sensor.soc", co.V_CHARGE_MIN: 1.4, co.V_CHARGE_MAX: 11}
+
+    def test_fields_in_the_form(self):
+        from custom_components.plugwhen import config_flow as cf
+        keys = [str(k) for k in cf._vehicle_fields({})]
+        for key in dn.FIELDS:
+            self.assertIn(key, keys)
+        self.assertLess(keys.index(co.V_WALLBOX_CURRENT), keys.index(dn.V_SVC_CURRENT))   # next to the other wallbox fields
+        self.assertEqual(cf._vehicle_fields({dn.V_SVC_MAX: 32}) and
+                         [k.description["suggested_value"] for k in cf._vehicle_fields({dn.V_SVC_MAX: 32}) if str(k) == dn.V_SVC_MAX],
+                         [32])
+
+    def test_checked(self):
+        from custom_components.plugwhen import config_flow as cf
+        hass = type("H", (), {"states": type("S", (), {"get": lambda self, e: None})()})()
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG}), {})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, dn.V_SVC_CURRENT: "Set current"}),
+                         {dn.V_SVC_CURRENT: "service_format"})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_STOP: ""}), {dn.V_SVC_STOP: "service_pair"})
+        self.assertEqual(cf.vehicle_errors(hass, {**self.BASE, **CFG, dn.V_SVC_MIN: 20}), {dn.V_SVC_MIN: "amps_min_above_max"})
+
+    def test_an_old_car_is_unchanged(self):
+        from custom_components.plugwhen import config_flow as cf
+        hass = type("H", (), {"states": type("S", (), {"get": lambda self, e: None})()})()
+        old = dict(self.BASE)
+        self.assertEqual(cf.vehicle_errors(hass, old), {})
+        self.assertEqual(old, self.BASE)                                           # nothing added, nothing rewritten
+        self.assertFalse(dn.configured(old))
+
+
+class OldCarTests(unittest.TestCase):
+    def test_a_car_without_the_new_fields_is_detected_as_before(self):
+        p = co.Plugwhen.__new__(co.Plugwhen)
+        v = car()
+        v.cfg[co.V_WALLBOX_SWITCH] = "input_boolean.wb_laden"
+        import homeassistant.helpers.entity_registry as er
+        orig = er.async_get
+        er.async_get = lambda hass: type("R", (), {"async_get": lambda self, e: None})()
+        try:
+            p.hass = type("H", (), {"states": type("S", (), {"get": lambda self, e: None})()})()
+            p._guard_currents = lambda: set()
+            p.wallbox_now = lambda v: None
+            caps = p.wallbox_control(v)
+        finally:
+            er.async_get = orig
+        self.assertEqual(caps["variant"], "switch")
+        self.assertNotIn("service_current", caps)
+        self.assertEqual(dn.config_errors(dict(v.cfg)), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

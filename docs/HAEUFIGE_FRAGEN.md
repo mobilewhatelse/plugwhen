@@ -171,12 +171,15 @@ Meldung. Attribute `sun_plan`, `sun_plan_chart`, `sun_plan_alt` des *Ladeplans* 
 ## Wallboxen
 
 **Welche Wallbox-Varianten kennt Plugwhen?**
-Abfahrtsmodus (Wattpilot), Moduswechsel (Sonnen- und Netzmodus), nur Start/Stopp und (0.11.0) eine generische Wallbox mit Schalter an/aus.
+Abfahrtsmodus (Wattpilot), Moduswechsel (Sonnen- und Netzmodus), nur Start/Stopp und (0.11.0) eine generische Wallbox mit Schalter an/aus sowie (experimentell) eine Wallbox mit Dienst-Steuerung.
 
 **Wie findet es den Schalter einer generischen Wallbox?**
 Ein Schalter am Gerät der Wallbox mit einem Namen wie *laden*, *charging*, *allow*, *Freigabe* oder *enable* (nie Sperre, Phase, Licht oder LED), nach Abfahrtsmodus, Moduswechsel und Start/Stopp. Oder von Hand wählen: Die optionalen Felder *Wallbox-Schalter* (switch, input_boolean) und *Ladestrom* (number,
 input_number, Liste in A) je Auto gewinnen vor dem Gefundenen, auch für eine Wallbox ohne Gerät. *Bereit zum Schalten?* zeigt den Schalter: Prüfe ihn, bevor du *Direkt* wählst. An in Netz-Viertelstunden und im Sicherheitsnetz, sonst aus; zurückgegeben wird nur, was Plugwhen gesetzt hat, eine Handänderung bleibt, ein nicht erreichbarer Schalter bleibt in Ruhe.
-Stoppen mit 0 A ist nicht gebaut.
+Stoppen mit 0 A gibt es nur bei der Wallbox mit Dienst-Steuerung.
+
+**Meine Wallbox hat keine Ladestrom-Entität, nur Aktionen (z. B. KEBA). Geht das? (0.11.0, experimentell)**
+Ja, als Wallbox mit Dienst-Steuerung: beim Auto die Aktion für den Strom (z. B. `keba.set_current`, Feld `current`), optional Start und Stopp (`keba.enable`, `keba.disable`) und den Sensor *eingestellter Strom* eintragen, bei einer Box mit Failsafe auch *erneut senden alle* (kürzer als die Failsafe-Zeit, bei KEBA standardmäßig 30 s, also z. B. 15) und den Rückfallstrom. Plugwhen prüft jeden Befehl am Sensor, nicht an der Antwort; nimmt die Box einen nicht an, kommt nach einem zweiten Versuch eine Meldung. Was der Wächter drosselt oder anhält, hebt Plugwhen nie auf. An keiner echten Wallbox getestet; Details in der Anleitung.
 
 **Warum plant eine Start/Stopp-Wallbox keine Sonne?**
 Ohne Sonnenmodus kann sie nicht gezielt mit der Sonne laden; Plugwhen drückt Start nur in Netz-Viertelstunden. In *Direkt* ist der Plan deshalb nur Netz, und der Sonnenladeplan sagt es. Dasselbe gilt für einen Schalter. Wallboxen mit Moduswechsel oder Abfahrtsmodus wie bisher.
