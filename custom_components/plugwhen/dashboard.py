@@ -877,9 +877,17 @@ def build_views(vehicles: list[dict[str, Any]], language: str | None, currency: 
         tabs["settings"] += feedback_section(main_ids, language)
     if main_ids and "pause" in main_ids:   # 0.11.0: the pause in the settings, a line on Today while it runs
         tabs["settings"].insert(1, pause_section(main_ids, t, bool(waechter)))
-        tabs["overview"].insert(0, pause_line(main_ids["pause"], t))
-    if main_ids and "news" in main_ids:   # 0.11.0: the news card on Today, after the pause line; nothing while there are none
-        tabs["overview"].insert(1 if "pause" in main_ids else 0, news_section(main_ids["news"], language))
+    # 0.11.0: the pause line and the news card are conditional cards: put into the first section of Today, not into sections of
+    # their own (a section whose only card is hidden still takes a place in the grid and pushed the rest down, field 11.12.2026)
+    top: list[dict] = []
+    if main_ids and "pause" in main_ids:
+        top += pause_line(main_ids["pause"], t)["cards"]
+    if main_ids and "news" in main_ids:   # the news card after the pause line; nothing while there are none
+        top += news_section(main_ids["news"], language)["cards"]
+    if top and tabs["overview"]:
+        tabs["overview"][0]["cards"] = top + tabs["overview"][0]["cards"]
+    elif top:
+        tabs["overview"].insert(0, {"type": "grid", "cards": top})
     if main_ids and "share_usage" in main_ids:   # quiet, only while sharing is off: what the fleet values would bring
         n = 1   # after the controls (of the first car)
         tabs["settings"].insert(n, fleet_off_section(main_ids["share_usage"], language))

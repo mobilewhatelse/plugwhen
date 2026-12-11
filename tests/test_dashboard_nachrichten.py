@@ -55,7 +55,8 @@ class NewsDashboardTests(unittest.TestCase):
             today = build_views(CAR, lang, main_ids=MAIN)[0]["sections"]
             found = [s for s in today if NEWS in json.dumps(s)]
             self.assertEqual(len(found), 1)
-            cond = found[0]["cards"][0]
+            # in the first section of Today, after the pause line (no section of its own: it would stay an empty gap while hidden)
+            cond = [c for c in found[0]["cards"] if NEWS in json.dumps(c)][0]
             self.assertEqual(cond["type"], "conditional")
             self.assertEqual(cond["conditions"], [{"condition": "state", "entity": NEWS, "state": "on"}])
             md = cond["card"]
