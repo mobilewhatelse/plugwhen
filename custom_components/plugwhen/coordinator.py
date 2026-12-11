@@ -50,7 +50,7 @@ from .history import records_from_hourly, to_km, to_kwh
 from .insight import learning_check
 from .links import pick
 from .inputs import availability_from_attributes, departure_from_state, load_from_hours, merge_available, surplus_from_solar
-from .plugs import PlugLog
+from .plugs import BACKFILL_DAYS, PlugLog, Pulls, strict_pulls
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
 from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, trip_route_text
@@ -77,6 +77,12 @@ from .wallboxes import active_wallbox, car_hourly, cumulative, plan_order, share
 
 _LOGGER = logging.getLogger(__name__)
 _BAD = (None, "", STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+
+def at_hour(day, hour: float, tz) -> datetime:
+    """The departure of `day` at the decimal hour `hour` (7.8 = 07:48), to the full minute."""
+    m = int(round(float(hour) * 60.0))
+    return datetime.combine(day, time(min(23, m // 60), m % 60 if m < 24 * 60 else 59), tzinfo=tz)
 OWN_GRACE_S = 120   # a value Plugwhen set on the wallbox may take this long to show up before it is sent again
 DEPARTURE_SOC_MAX_AGE_S = 2 * 3600   # the state of charge at a departure (day log, "target reached") at most this old
 
@@ -136,6 +142,8 @@ class Vehicle:
     plug_log: PlugLog = field(default_factory=PlugLog)
     availability_source: str | None = None   # "entity", "solar", "entity+solar" or None
     plug_seeding: bool = False               # the recorder history is being read: do not write meanwhile
+    pulls: Pulls = field(default_factory=Pulls)   # 0.11.0: the minute the plug was pulled, per day (the departure to the minute)
+    pull_prev: bool | None = None            # evcc without a plug sensor: plugged in at the last run (a pull only from True to False)
     records: list = field(default_factory=list)   # daily records of the history (for the check of the learning)
     insight_cache: tuple | None = None       # ((reserve, number of records, loaded at), result)
     efficiency: float | None = None          # learned share of the wallbox energy that reaches the battery (None = default)
@@ -359,8 +367,12 @@ class Plugwhen:
         self._add_model = QuarterAddModel(calib.get("add"))
         for v in self.vehicles.values():
             v.shadow = ShadowLog(shadows.get(v.sub_id))
+        pulls = plug_data.get("pulls", {}) if isinstance(plug_data.get("pulls"), dict) else {}
         for v in self.vehicles.values():
             v.plug_log = PlugLog(plugs.get(v.sub_id))
+            v.pulls = Pulls.from_dict(pulls.get(v.sub_id))
+            if v.cfg.get(V_PLUGGED):   # the pulls of the last days the recorder still has (missed while Plugwhen was not running)
+                self.entry.async_create_background_task(self.hass, self._backfill_pulls(v), f"{DOMAIN} plug pulls")
             if not v.plug_log.items and v.cfg.get(V_PLUGGED):   # first start: what the recorder still has (a few days)
                 v.plug_seeding = True
                 self.entry.async_create_background_task(self.hass, self._seed_plugs(v), f"{DOMAIN} plug history")
@@ -420,8 +432,12 @@ class Plugwhen:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Plugwhen: local log not saved: %s", err)
 
-    def _state_changed(self, _event) -> None:
+    def _state_changed(self, event) -> None:
         """Compute again shortly after a watched entity changed (several changes at once count as one)."""
+        try:
+            self._note_pull(event)
+        except Exception as err:  # noqa: BLE001 - the departure to the minute must never stop the run
+            _LOGGER.debug("Plugwhen: plug pull not noted: %s", err)
         if self._pending is None:
             self._pending = async_call_later(self.hass, 2, self._after_change)
 
@@ -2827,6 +2843,7 @@ class Plugwhen:
             cumulative(hourly_wb) if hourly_wb else None,
             float(v.cfg.get(V_CAPACITY) or 0) or None,
             temp_c=series(temp_id, "mean", "state", _to_celsius) or None,
+            plug_pulls=v.pulls.by_day() or None,   # 0.11.0: the departure to the minute where the plug was pulled
         )
         v.records = records
         self._learn_efficiency(v, records, charge_sessions(soc_series, hourly_wb, float(v.cfg.get(V_CAPACITY) or 0) or None), now.date())
@@ -2852,8 +2869,7 @@ class Plugwhen:
             target = p.departure_early if p.departure_early is not None else p.departure_hour   # the early departure: ready in time
             if target is None or p.samples < MIN_SAMPLES or (p.drive_share or 0.0) < MIN_DRIVE_SHARE:
                 continue
-            hour = int(target)
-            dep = datetime.combine(day, time(hour, int(round((target - hour) * 60)) % 60), tzinfo=now.tzinfo)
+            dep = at_hour(day, target, now.tzinfo)
             if dep > now:
                 return dep
         return None
@@ -3282,7 +3298,57 @@ class Plugwhen:
             v.plug_seeding = False
         self._compute(v, dt_util.now())   # catch up with the current state
 
+    def _note_pull(self, event) -> None:
+        """The plug sensor went from on straight to off: the minute of the pull (the departure to the minute). Not over
+        unknown/unavailable (a restart or a dropout is no departure); on again within two minutes was a flicker."""
+        data = getattr(event, "data", None) or {}
+        eid, old, new = data.get("entity_id"), data.get("old_state"), data.get("new_state")
+        if not eid or old is None or new is None:
+            return
+        for v in self.vehicles.values():
+            if v.cfg.get(V_PLUGGED) != eid:
+                continue
+            when = dt_util.as_local(new.last_changed)
+            changed = False
+            if old.state == "on" and new.state == "off":
+                changed = v.pulls.add(when)
+                v.pulls.trim(when)
+            elif old.state == "off" and new.state == "on":
+                changed = v.pulls.replugged(when)
+            if changed:
+                self._save_plugs()
+
+    def _note_evcc_pull(self, v: Vehicle, now: datetime) -> None:
+        """evcc without a plug sensor: plugged in at the last run and not now (both known): a pull, to the minute of the run."""
+        if v.cfg.get(V_PLUGGED):
+            return
+        now_plugged = v.evcc_live.get("plugged") if v.evcc_live else None
+        if v.pull_prev is True and now_plugged is False and v.pulls.add(now):
+            v.pulls.trim(now)
+            self._save_plugs()
+        v.pull_prev = now_plugged if isinstance(now_plugged, bool) else None
+
+    async def _backfill_pulls(self, v: Vehicle) -> None:
+        """The plug pulls of the last BACKFILL_DAYS from the recorder (only on -> off, as while running). Without the recorder:
+        nothing, silently."""
+        eid = v.cfg.get(V_PLUGGED)
+        now = dt_util.now()
+        try:
+            from homeassistant.components.recorder import get_instance, history
+
+            states = await get_instance(self.hass).async_add_executor_job(
+                lambda: history.get_significant_states(self.hass, now - timedelta(days=BACKFILL_DAYS), now, [eid],
+                                                       significant_changes_only=False, no_attributes=True))
+            seq = [(dt_util.as_local(s.last_changed), s.state) for s in states.get(eid, [])]
+            if v.pulls.merge(strict_pulls(seq)):
+                v.pulls.trim(now)
+                self._save_plugs()
+                v.history_at = None   # learn again with the minutes
+        except Exception as err:  # noqa: BLE001 - without the recorder the pulls start now
+            _LOGGER.debug("Plugwhen: plug pulls of %s not readable: %s", v.name, err)
+
     def _track_plug(self, v: Vehicle, now: datetime) -> None:
+        self._note_evcc_pull(v, now)
         st = self._state(v.cfg.get(V_PLUGGED))
         if v.plug_seeding or v.plugged is None or v.plugged == v.plug_log.open:
             return
@@ -3302,7 +3368,8 @@ class Plugwhen:
     def _plug_data(self) -> dict[str, Any]:
         """The store of the plug-in times; "where" (0.10.3) = on the road / away per car. An older Plugwhen reads only "vehicles"."""
         return {"vehicles": {v.sub_id: v.plug_log.items for v in self.vehicles.values()},
-                "where": {v.sub_id: v.where for v in self.vehicles.values() if v.where}}
+                "where": {v.sub_id: v.where for v in self.vehicles.values() if v.where},
+                "pulls": {v.sub_id: v.pulls.to_dict() for v in self.vehicles.values() if v.pulls.days}}
 
     def _restore_where(self, stored: Any) -> None:
         """After a restart: on the road / away as it was (a store without it, or a broken one: nothing known, as before)."""
@@ -3621,8 +3688,7 @@ class Plugwhen:
             target = p.departure_early if p.departure_early is not None else p.departure_hour
             if target is None or p.samples < MIN_SAMPLES or (p.drive_share or 0.0) < MIN_DRIVE_SHARE:
                 continue
-            hour = int(target)
-            dep = datetime.combine(day, time(hour, int(round((target - hour) * 60)) % 60), tzinfo=now.tzinfo)
+            dep = at_hour(day, target, now.tzinfo)
             if dep <= now:
                 out.append(dep)
         # review B5: an entity departure wins - a learned departure before it is not the car's (sonnenfrist.known)
@@ -3811,8 +3877,7 @@ class Plugwhen:
             target = p.departure_early if p.departure_early is not None else p.departure_hour
             if target is None or p.samples < MIN_SAMPLES or (p.drive_share or 0.0) < MIN_DRIVE_SHARE:
                 continue
-            hour = int(target)
-            dep = datetime.combine(day, time(hour, int(round((target - hour) * 60)) % 60), tzinfo=now.tzinfo)
+            dep = at_hour(day, target, now.tzinfo)
             if dep > now:
                 out.append(trip_for(dep, day.weekday()))
         if v.departure is not None and v.departure_source == "entity":
@@ -4077,11 +4142,23 @@ class Plugwhen:
 
     def _preclim_pause(self, v: Vehicle) -> None:
         """During a pause nothing starts: the status says so (review K4)."""
+        dep = self._preclim_departure(v)
         v.preclim = {"state": "off", "reason": "paused", "start_at": None,
-                     "departure": v.departure.isoformat() if v.departure else None, "temp_c": None}
+                     "departure": dep.isoformat() if dep else None, "temp_c": None}
+
+    def _preclim_departure(self, v: Vehicle) -> datetime | None:
+        """The departure pre-climatising aims at (0.11.0). A learned one: the same day at the weekday's pre-climatising time
+        (learning.preclim_departure: of the last five departures the median, the earliest when they vary by more than
+        15 minutes), not the early departure the charging plan aims at. One from the entity or the calendar stays as it is."""
+        dep = v.departure
+        if dep is None or v.departure_source != "learned" or v.model is None:
+            return dep
+        hour = v.model.plan(dep.weekday()).departure_preclim
+        return at_hour(dep.date(), hour, dep.tzinfo) if hour is not None else dep
 
     async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
         cfg = v.cfg
+        dep = self._preclim_departure(v)
         eid = str(cfg.get(V_PRECLIM_ENTITY) or "").strip()
         st = self.hass.states.get(eid) if eid else None
         act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE), attrs=dict(st.attributes) if st is not None else None)
@@ -4103,14 +4180,14 @@ class Plugwhen:
             rec["left"] = True   # review W1/K1: it left after the start: no stop any more, a later departure is a new one
             self._store.async_delay_save(self._store_data, 1)
         if rec and rec.get("state") == "started" and not rec.get("stopped"):
-            if vk.moved(v.departure, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
+            if vk.moved(dep, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
                 rec["moved"] = int(rec.get("moved") or 0) + 1
             else:
                 rec.pop("moved", None)
         stop_st = self.hass.states.get(str(cfg.get(V_PRECLIM_STOP_ENTITY) or "").strip() or "-")
         stop = vk.action(cfg.get(V_PRECLIM_STOP_ENTITY), cfg.get(V_PRECLIM_STOP_SERVICE), stop=True,
                          attrs=dict(stop_st.attributes) if stop_st is not None else None)
-        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=v.departure,
+        if vk.should_stop(now, done=rec, enabled=v.preclim_on and mode != "off", departure=dep,
                           source=v.departure_source, plugged=v.plugged, home=home, has_stop=stop is not None):
             rec["stopped"] = True
             self._store.async_delay_save(self._store_data, 1)
@@ -4121,16 +4198,16 @@ class Plugwhen:
                 self._remember_message(v, (f"Vorklimatisieren konnte nicht gestoppt werden: {error}" if de
                                            else f"Pre-climatising could not be stopped: {error}"), "warn")
         out = vk.decide(now, enabled=v.preclim_on, mode=mode, threshold_c=v.preclim_threshold,
-                        temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=v.departure,
+                        temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=dep,
                         source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
                         lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
                         driving=loc.get("state") == "driving", action_state=action_state, done=rec)
         # review M2: a missing action is tried again in every run until the departure; one message once it is missing
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
-        waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(v.departure, rec.get("dep")) else None
+        waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
         if out["state"] == "skipped" and out["reason"] == "unavailable":
             if waiting is None:
-                waiting = {"dep": v.departure.isoformat(), "state": "waiting", "since": now.isoformat()}
+                waiting = {"dep": dep.isoformat(), "state": "waiting", "since": now.isoformat()}
                 store[v.sub_id] = waiting
                 self._store.async_delay_save(self._store_data, 1)
             since = vk._when(waiting.get("since")) or now
@@ -4143,7 +4220,7 @@ class Plugwhen:
                     waiting["dep"], phone=True)
         elif out["state"] == "start":
             told = bool(waiting and waiting.get("told"))
-            rec = {"dep": v.departure.isoformat(), "state": "started", "at": now.isoformat(), "src": v.departure_source}
+            rec = {"dep": dep.isoformat(), "state": "started", "at": now.isoformat(), "src": v.departure_source}
             if told:
                 rec["told"] = True
             store[v.sub_id] = rec   # kept before the call: a restart meanwhile never starts twice
@@ -4152,7 +4229,7 @@ class Plugwhen:
             if error is not None:
                 rec["state"], rec["error"] = "failed", error
             self._store.async_delay_save(self._store_data, 1)
-            hhmm = dt_util.as_local(v.departure).strftime("%H:%M") if hasattr(v.departure, "strftime") else ""
+            hhmm = dt_util.as_local(dep).strftime("%H:%M") if hasattr(dep, "strftime") else ""
             if error is None:
                 self._remember_message(v, f"Vorklimatisieren gestartet (Abfahrt {hhmm})." if de
                                        else f"Pre-climatising started (departure {hhmm}).")

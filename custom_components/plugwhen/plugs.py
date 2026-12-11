@@ -133,3 +133,101 @@ class PlugLog:
 
         return {"days": covered, "plug_ins": len(iv), "nights_plugged": len(nights), "typical_plug_in": med(ins),
                 "typical_unplug": med(outs), "plugged_now": self.open, "recorded_since": first.isoformat() if first else None}
+
+
+# ---------- the minute the plug was pulled (0.11.0: the learned departure to the minute) ----------
+
+PULL_KEEP_DAYS = 130                   # a little more than the history the departures are learned from (HISTORY_DAYS)
+BACKFILL_DAYS = 10                     # read from the recorder after a start (it keeps about ten days)
+
+
+def strict_pulls(states: list[tuple[datetime, str | None]]) -> list[datetime]:
+    """The times the plug sensor went from "on" straight to "off" (states in time order). Not over an unknown state: on,
+    unavailable, off is a restart or a dropout, not a departure. An "off" followed by "on" within MIN_INTERVAL is a flicker."""
+    out: list[datetime] = []
+    prev: str | None = None
+    for t, s in states:
+        s = s if s in ("on", "off") else None
+        if s == "on" and out and prev == "off" and t - out[-1] < MIN_INTERVAL:
+            out.pop()
+        if prev == "on" and s == "off":
+            out.append(t)
+        prev = s
+    return out
+
+
+class Pulls:
+    """The plug pulls per local day as decimal hours to the minute (7.8 = 07:48), kept in the plug store.
+    Only from the plug sensor (or evcc's plugged state): a departure time Plugwhen writes into a wallbox is never read back."""
+
+    def __init__(self) -> None:
+        self.days: dict[str, list[float]] = {}
+        self.last: datetime | None = None    # the last pull noted while running (for a flicker)
+
+    @staticmethod
+    def _hour(t: datetime) -> float:
+        return t.hour + t.minute / 60.0
+
+    def add(self, t: datetime) -> bool:
+        key, h = t.date().isoformat(), self._hour(t)
+        lst = self.days.setdefault(key, [])
+        self.last = t
+        if any(abs(x - h) < 0.5 / 60 for x in lst):
+            return False
+        lst.append(h)
+        lst.sort()
+        return True
+
+    def merge(self, times: list[datetime]) -> bool:
+        changed = False
+        for t in times:
+            changed |= self.add(t)
+        self.last = None
+        return changed
+
+    def replugged(self, t: datetime) -> bool:
+        """Plugged in again at `t`: a pull less than MIN_INTERVAL before was a flicker and is dropped. True if one was."""
+        last, self.last = self.last, None
+        if last is None or not timedelta(0) <= t - last < MIN_INTERVAL:
+            return False
+        lst = self.days.get(last.date().isoformat(), [])
+        h = self._hour(last)
+        keep = [x for x in lst if abs(x - h) >= 0.5 / 60]
+        if len(keep) == len(lst):
+            return False
+        if keep:
+            self.days[last.date().isoformat()] = keep
+        else:
+            self.days.pop(last.date().isoformat(), None)
+        return True
+
+    def trim(self, now: datetime) -> None:
+        cut = (now - timedelta(days=PULL_KEEP_DAYS)).date().isoformat()
+        self.days = {k: v for k, v in self.days.items() if k >= cut and v}
+
+    def by_day(self) -> dict[Any, list[float]]:
+        out = {}
+        for k, v in self.days.items():
+            try:
+                out[datetime.fromisoformat(k).date()] = list(v)
+            except ValueError:
+                continue
+        return out
+
+    def to_dict(self) -> dict[str, list[float]]:
+        return {k: list(v) for k, v in sorted(self.days.items()) if v}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Pulls:
+        p = cls()
+        if not isinstance(data, dict):
+            return p
+        for k, v in data.items():
+            try:
+                datetime.fromisoformat(str(k))
+            except ValueError:
+                continue
+            vals = sorted(float(x) for x in (v if isinstance(v, list) else []) if isinstance(x, (int, float)) and 0 <= x < 24)
+            if vals:
+                p.days[str(k)] = vals
+        return p

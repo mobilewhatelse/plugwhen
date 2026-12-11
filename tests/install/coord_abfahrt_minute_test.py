@@ -1,0 +1,171 @@
+"""Coordinator: the learned departure to the minute (0.11.0).
+
+The plug pull is noted from the state change of the plug sensor (on -> off only, not over unknown/unavailable, a flicker
+dropped), kept in the plug store, read from the recorder after a start (silently skipped without one), taken by evcc
+without a plug sensor; pre-climatising aims at the weekday's pre-climatising departure, the charging plan keeps its own.
+
+Runs in the Home Assistant image (imports homeassistant), found by tests/install/run_coordinator_tests.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from custom_components.plugwhen import coordinator as co  # noqa: E402
+from custom_components.plugwhen.learning import DayRecord, MobilityModel  # noqa: E402
+
+TZ = timezone(timedelta(hours=1))
+PLUG = "binary_sensor.car_plugged"
+
+
+def hm(h: int, m: int) -> float:
+    return h + m / 60.0
+
+
+def plugwhen(*vehicles) -> co.Plugwhen:
+    p = co.Plugwhen.__new__(co.Plugwhen)
+    p.hass = SimpleNamespace(config=SimpleNamespace(language="de"), services=SimpleNamespace(), states=SimpleNamespace(get=lambda e: None))
+    p.vehicles = {v.sub_id: v for v in vehicles}
+    p.saved = 0
+
+    def save(*a, **k):
+        p.saved += 1
+    p._plug_store = SimpleNamespace(async_delay_save=save)
+    return p
+
+
+def car(sub="sub", **cfg) -> co.Vehicle:
+    base = {co.V_PLUGGED: PLUG}
+    base.update(cfg)
+    return co.Vehicle(sub, "Auto", base)
+
+
+def change(eid, old, new, when):
+    st = lambda s: None if s is None else SimpleNamespace(state=s, last_changed=when)   # noqa: E731
+    return SimpleNamespace(data={"entity_id": eid, "old_state": st(old), "new_state": st(new)})
+
+
+T = datetime(2026, 12, 11, 7, 45, 20, tzinfo=TZ)
+
+
+class NotePullTest(unittest.TestCase):
+    def test_on_to_off_is_noted_and_saved(self):
+        v = car()
+        p = plugwhen(v)
+        p._note_pull(change(PLUG, "on", "off", T))
+        self.assertEqual(v.pulls.by_day(), {date(2026, 12, 11): [hm(7, 45)]})
+        self.assertEqual(p.saved, 1)
+        self.assertEqual(p._plug_data()["pulls"]["sub"], {"2026-12-11": [hm(7, 45)]})
+
+    def test_not_over_unavailable_and_not_at_a_restart(self):
+        v = car()
+        p = plugwhen(v)
+        p._note_pull(change(PLUG, "on", "unavailable", T))
+        p._note_pull(change(PLUG, "unavailable", "off", T + timedelta(minutes=1)))
+        p._note_pull(change(PLUG, None, "off", T))           # first state after a start
+        p._note_pull(change(PLUG, "unknown", "off", T))
+        self.assertEqual(v.pulls.by_day(), {})
+        self.assertEqual(p.saved, 0)
+
+    def test_flicker_is_dropped(self):
+        v = car()
+        p = plugwhen(v)
+        p._note_pull(change(PLUG, "on", "off", T))
+        p._note_pull(change(PLUG, "off", "on", T + timedelta(seconds=40)))
+        self.assertEqual(v.pulls.by_day(), {})
+
+    def test_only_the_car_of_that_sensor(self):
+        a, b = car("a"), car("b", **{co.V_PLUGGED: "binary_sensor.other"})
+        p = plugwhen(a, b)
+        p._note_pull(change("binary_sensor.other", "on", "off", T))
+        self.assertEqual(a.pulls.by_day(), {})
+        self.assertEqual(len(b.pulls.by_day()), 1)
+
+    def test_state_changed_never_breaks(self):
+        v = car()
+        p = plugwhen(v)
+        p._pending = object()   # a run is already asked for
+        p._state_changed(SimpleNamespace(data=None))
+        p._state_changed(change(PLUG, "on", "off", T))
+        self.assertEqual(len(v.pulls.by_day()), 1)
+
+
+class EvccPullTest(unittest.TestCase):
+    def test_from_plugged_to_unplugged_between_two_runs(self):
+        v = car(**{co.V_PLUGGED: None})
+        p = plugwhen(v)
+        for live, when in (({"plugged": True}, T - timedelta(minutes=5)), (None, T), ({"plugged": False}, T + timedelta(minutes=5))):
+            v.evcc_live = live
+            p._note_evcc_pull(v, when)
+        self.assertEqual(v.pulls.by_day(), {})   # evcc not reachable in between: no pull
+        v.evcc_live = {"plugged": True}
+        p._note_evcc_pull(v, T + timedelta(minutes=10))
+        v.evcc_live = {"plugged": False}
+        p._note_evcc_pull(v, T + timedelta(minutes=15))
+        self.assertEqual(v.pulls.by_day(), {date(2026, 12, 11): [hm(8, 0)]})
+
+
+class BackfillTest(unittest.TestCase):
+    def test_without_a_recorder_silently_nothing(self):
+        v = car()
+        p = plugwhen(v)
+        asyncio.run(p._backfill_pulls(v))
+        self.assertEqual(v.pulls.by_day(), {})
+
+
+def model_with_mondays(values):
+    m = MobilityModel()
+    mon = date(2026, 11, 2)
+    for i, h in enumerate(values):
+        m.add_day(DayRecord(mon + timedelta(weeks=i), km=30.0, first_move_hour=h))
+    return m
+
+
+class PreclimDepartureTest(unittest.TestCase):
+    def test_learned_departure_uses_the_preclim_time(self):
+        v = car()
+        v.model = model_with_mondays([hm(7, 45), hm(7, 52), hm(7, 48), hm(7, 50), hm(7, 47)])
+        v.departure, v.departure_source = datetime(2026, 12, 14, 7, 46, tzinfo=TZ), "learned"   # the early one (charging)
+        self.assertEqual(plugwhen(v)._preclim_departure(v), datetime(2026, 12, 14, 7, 48, tzinfo=TZ))
+
+    def test_varying_takes_the_earliest(self):
+        v = car()
+        v.model = model_with_mondays([hm(7, 45), hm(7, 20), hm(7, 48), hm(7, 50), hm(7, 47)])
+        v.departure, v.departure_source = datetime(2026, 12, 14, 7, 45, tzinfo=TZ), "learned"
+        self.assertEqual(plugwhen(v)._preclim_departure(v), datetime(2026, 12, 14, 7, 20, tzinfo=TZ))
+
+    def test_entity_and_calendar_stay(self):
+        v = car()
+        v.model = model_with_mondays([hm(7, 45), hm(7, 52), hm(7, 48)])
+        for src in ("entity", "calendar"):
+            v.departure, v.departure_source = datetime(2026, 12, 14, 9, 0, tzinfo=TZ), src
+            self.assertEqual(plugwhen(v)._preclim_departure(v), v.departure)
+
+    def test_learned_departure_to_the_minute(self):
+        v = car()
+        v.model = model_with_mondays([hm(7, 46), hm(7, 49), hm(7, 51), hm(7, 52)])
+        p = plugwhen(v)
+        now = datetime(2026, 12, 13, 20, 0, tzinfo=TZ)   # Sunday evening
+        p._next_trip = lambda v, now: None
+        p._state = lambda eid: None
+        dep = p._learned_departure(v, now)
+        self.assertEqual(dep, datetime(2026, 12, 14, 7, 46, tzinfo=TZ))   # the early departure for charging, to the minute
+
+
+class AtHourTest(unittest.TestCase):
+    def test_minutes(self):
+        d = date(2026, 12, 11)
+        self.assertEqual(co.at_hour(d, hm(7, 45), TZ).strftime("%H:%M"), "07:45")
+        self.assertEqual(co.at_hour(d, 7.9999, TZ).strftime("%H:%M"), "08:00")   # never 07:00 (minute 60)
+        self.assertEqual(co.at_hour(d, 23.999, TZ).strftime("%H:%M"), "23:59")
+
+
+if __name__ == "__main__":
+    unittest.main()

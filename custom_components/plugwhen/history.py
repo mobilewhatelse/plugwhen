@@ -5,7 +5,8 @@ of the wallbox and hands them over as lists of `(local hour start, value)`. This
 `learning.DayRecord` per day:
 
 * **km** = odometer at the end of the day minus the odometer at the end of the previous day,
-* **first_move_hour** = the first hour of the day in which the odometer rose (a trip started in that hour),
+* **first_move_hour** = the first hour of the day in which the odometer rose (a trip started in that hour); to the minute
+  when the plug was pulled shortly before (0.11.0, `plug_pulls`),
 * **home_kwh** = wallbox energy counter difference of the day (None without a counter or before it existed),
 * **away_kwh** = energy that raised the state of charge beyond what the wallbox delivered: the sum of the rises of
   the state of charge (steps of at least `MIN_RISE_PCT`) times the capacity, minus the wallbox energy that reached
@@ -35,6 +36,7 @@ MIN_CONSUMPTION_KM = 30.0   # a day needs this many km for a consumption value
 PARKED_KM = 0.5             # a day with less is a parked day (for the loss while parked)
 MAX_PARKED_DROP_PCT = 15.0  # a larger fall on a parked day is not the usual loss (sensor jump, long preconditioning)
 PARKED_NOISE_PCT = 1.0      # a parked day may show this much rise in total (state of charge jittering by a percent)
+PULL_BEFORE_H = 0.5         # a plug pull up to 30 min before the hour of the first odometer rise is that trip's departure
 
 Series = list[tuple[datetime, float | None]]
 
@@ -46,8 +48,12 @@ def records_from_hourly(
     capacity_kwh: float | None = None,
     efficiency: float = DEFAULT_EFFICIENCY,
     temp_c: Series | None = None,
+    plug_pulls: dict[date, float | list[float]] | None = None,
 ) -> list[DayRecord]:
-    """One record per local day covered by the odometer series. Series must be sorted by time."""
+    """One record per local day covered by the odometer series. Series must be sorted by time.
+
+    `plug_pulls`: per day the times (decimal hours) the plug was pulled (plugs.Pulls). On a day with a trip the last pull that
+    fits the first trip gives its minute (see `departure_minute`); a day without one keeps the hour of the odometer."""
     days: dict[date, dict] = {}
     temps: dict[date, list[float]] = {}
     for t, x in temp_c or []:
@@ -122,11 +128,28 @@ def records_from_hourly(
         if capacity_kwh and km is not None and MIN_CONSUMPTION_KM <= km <= 1500.0 and r["fall"] > 0:
             cons = round(r["fall"] / 100.0 * capacity_kwh / km, 3)
         tl = temps.get(d)
-        out.append(DayRecord(d, km=km, first_move_hour=r["first_move"] if km is not None and km >= 2.0 else None,
+        first = None
+        if km is not None and km >= 2.0:
+            first = departure_minute(r["first_move"], (plug_pulls or {}).get(d))
+        out.append(DayRecord(d, km=km, first_move_hour=first,
                              home_kwh=home, away_kwh=away, consumption=cons, charged_kwh=charged,
                              temp_c=round(sum(tl) / len(tl), 1) if tl else None, odometer_km=r["last_o"],
                              parked_drop_pct=parked))
     return [r for r in out if r.km is not None or r.home_kwh is not None]
+
+
+def departure_minute(odometer_hour: float | None, pulls: float | list[float] | None) -> float | None:
+    """The departure of a day to the minute: the last plug pull from PULL_BEFORE_H before the hour in which the odometer
+    first rose up to the end of that hour (the odometer reports a few minutes late, sometimes in the next hour). A pull
+    outside (in the evening after the way home, long before the trip) is no departure: then the hour of the odometer as
+    before. Without an odometer hour no pull is taken (the car was away overnight, a pull that day is no departure)."""
+    if odometer_hour is None:
+        return None
+    if pulls is None:
+        return odometer_hour
+    vals = [float(pulls)] if isinstance(pulls, (int, float)) else [float(x) for x in pulls if isinstance(x, (int, float))]
+    fit = [p for p in vals if odometer_hour - PULL_BEFORE_H <= p < odometer_hour + 1.0]
+    return max(fit) if fit else odometer_hour
 
 
 def to_km(value: float | None, unit: str | None) -> float | None:

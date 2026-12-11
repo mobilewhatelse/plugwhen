@@ -16,13 +16,18 @@ from . import PlugwhenEntry
 from . import ui_bausteine as ui
 from .charts import (chart_costs, chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_plan, chart_sun_windows)
-from .evcc_plan import evcc_plan
+from .evcc_plan import evcc_plan, hhmm
 from .heute import chart_checks, chart_next, chart_sun_share, today_view
 from .messages import ahead_text, evening_text
 from .notice import covered_by_plan, tip_ahead
 from .sources import data_sources
 from .const import CHART_SCHEME_DEFAULT, O_CHART_SCHEME, LEARNING_STATES, PLAN_STATES, POTENTIAL_STATES, READINESS_STATES, WOULD_STATES
 from .entity import PlugwhenEntity
+
+
+def _hhmm(hour: float | None) -> str | None:
+    """A learned departure as HH:MM (0.11.0: to the minute)."""
+    return None if hour is None else hhmm(hour)
 
 
 def _im_farbschema(fn: Callable[[Any], dict[str, Any]]) -> Callable[[Any], dict[str, Any]]:
@@ -390,7 +395,9 @@ class WeekPlanSensor(PlugwhenEntity, SensorEntity):
         return {
             "week": [
                 {"day": p.weekday, "samples": p.samples, "km_typical": p.km_typical, "km_high": p.km_high,
-                 "drive_share": p.drive_share, "departure_hour": p.departure_hour, "home_charge_share": p.home_charge_share}
+                 "drive_share": p.drive_share, "departure_hour": None if p.departure_hour is None else round(p.departure_hour, 2),
+                 "departure": _hhmm(p.departure_hour), "departure_early": _hhmm(p.departure_early),
+                 "departure_preclim": _hhmm(p.departure_preclim), "home_charge_share": p.home_charge_share}
                 for p in v.model.week()
             ],
             "history_days": v.history_days,

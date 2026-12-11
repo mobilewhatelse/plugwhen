@@ -6,7 +6,7 @@ two questions are answered:
 * **Would the range have been enough?** With the fixed reserve alone (what a car without learning would keep) and with the
   reserve lifted by what was learned for that weekday (the larger of the reserve and the weekday's 80th percentile).
 * **Was the departure guessed right?** The learned usual hour of the first trip against the real one, within one hour
-  (the history knows the hour, not the minute).
+  (the odometer history knows the hour; since 0.11.0 the minute where the plug was pulled shortly before).
 * **Would the car have been ready in time?** A plan that finishes at the learned departure is late whenever the car left
   earlier. Counted for the median hour and for the early hour (20th percentile) the plan now aims at.
 

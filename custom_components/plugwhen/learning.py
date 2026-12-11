@@ -9,7 +9,8 @@ Per weekday the model keeps the last `MAX_DAYS` records and answers:
 
 * `km_typical` (median) and `km_high` (80th percentile, nearest rank) of the kilometres,
 * `drive_share`: on how many of these days the car was used at all,
-* `departure_hour`: the usual hour of the first trip (median over the days it was used),
+* `departure_hour`: the usual time of the first trip (median over the days it was used, to the minute),
+* `departure_preclim`: the departure pre-climatising aims at (last five departures: the median, the earliest if they vary),
 * `home_charge_share`: of the energy charged on days with charging, the share that came from the home wallbox
   (the car also sees charging the wallbox does not),
 * the consumption in kWh per km (median of the last `MAX_CONSUMPTION` values, a default without data).
@@ -42,6 +43,9 @@ DEFAULT_CONSUMPTION = 0.20   # kWh per km, used until the car's own values are k
 MIN_DEPARTURE_DAYS = 2
 NIGHT_END_HOUR = 4.0         # a first trip before 4:00 is the way home of the evening before, unless that weekday mostly starts at night
 MIN_CHARGE_DAYS = 2
+PRECLIM_LAST = 5             # pre-climatising looks at the last five departures of the weekday ...
+PRECLIM_MIN_OWN = 3          # ... with fewer than three of its own (Monday to Friday) at those of Monday to Friday
+PRECLIM_SPREAD_MIN = 15      # differ they by more than this many minutes: the earliest of them, else the median
 HIGH_QUANTILE = 0.8
 
 # consumption and outdoor temperature (only with an outdoor temperature; without one everything stays as before)
@@ -63,7 +67,7 @@ def cold_factor(temp_c: float) -> float:
 class DayRecord:
     day: date
     km: float | None = None              # driven that day, None = unknown (no data)
-    first_move_hour: float | None = None  # local hour of the first trip, e.g. 7.0 (None if no trip)
+    first_move_hour: float | None = None  # local time of the first trip as decimal hours, e.g. 7.0 or 7.8 = 07:48 (None if no trip)
     home_kwh: float | None = None        # energy charged at the home wallbox (None = unknown)
     away_kwh: float | None = None        # energy charged elsewhere (None = unknown)
     consumption: float | None = None     # kWh per km on that day, if known
@@ -88,6 +92,7 @@ class WeekdayPlan:
     departure_hour: float | None
     home_charge_share: float | None  # 0..1, None = not enough days with charging
     departure_early: float | None = None  # the early departure (20th percentile): the plan aims at this, not at the median
+    departure_preclim: float | None = None  # 0.11.0: the departure pre-climatising aims at (`preclim_departure`)
 
 
 def quantile_high(values: list[float], q: float = HIGH_QUANTILE) -> float:
@@ -110,6 +115,21 @@ def km_high_robust(values: list[float], q: float = HIGH_QUANTILE) -> float:
         return quantile_high(values, q)
     above = max(3, n - math.ceil(q * n) + 1)
     return s[n - above]
+
+
+def minutes_hour(hour: float) -> float:
+    """A decimal hour rounded to the full minute (0.1 h = 6 min was too coarse for a departure)."""
+    return round(hour * 60.0) / 60.0
+
+
+def preclim_departure(values: list[float]) -> float | None:
+    """The departure pre-climatising aims at, from departures in time order: of the last PRECLIM_LAST the median, or the
+    earliest when they differ by more than PRECLIM_SPREAD_MIN minutes (a cabin warm a little early beats a cold one)."""
+    last = values[-PRECLIM_LAST:]
+    if len(last) < MIN_DEPARTURE_DAYS:
+        return None
+    spread = round((max(last) - min(last)) * 60.0)
+    return minutes_hour(min(last) if spread > PRECLIM_SPREAD_MIN else median(last))
 
 
 def quantile_low(values: list[float], q: float = 1.0 - HIGH_QUANTILE) -> float:
@@ -159,11 +179,11 @@ class MobilityModel:
         kms = [k for k in (r.clean_km() for r in recs) if k is not None]
         if not kms:
             return WeekdayPlan(weekday, 0, None, None, None, None, None)
-        used = [r for r in recs if (r.clean_km() or 0.0) >= MIN_DRIVE_KM]
-        hours = [r.first_move_hour for r in used if r.first_move_hour is not None]
-        night = [h for h in hours if h < NIGHT_END_HOUR]
-        if len(night) < len(hours) - len(night):   # mostly day trips: a trip after midnight is the way home, not a departure
-            hours = [h for h in hours if h >= NIGHT_END_HOUR]
+        hours = self._departures(recs)
+        own = hours
+        if len(own) < PRECLIM_MIN_OWN and weekday < 5:   # few days of its own: the workdays together, until it has enough
+            work = sorted((r for wd in range(5) for r in self.days.get(wd, [])), key=lambda r: r.day)
+            own = self._departures(work)
         shares = []
         for r in recs:
             if r.home_kwh is None or r.away_kwh is None:
@@ -177,10 +197,21 @@ class MobilityModel:
             km_typical=round(median(kms), 1),
             km_high=round(km_high_robust(kms), 1),
             drive_share=round(sum(1 for k in kms if k >= MIN_DRIVE_KM) / len(kms), 2),
-            departure_hour=round(median(hours), 1) if len(hours) >= MIN_DEPARTURE_DAYS else None,
+            departure_hour=minutes_hour(median(hours)) if len(hours) >= MIN_DEPARTURE_DAYS else None,
             home_charge_share=round(sum(shares) / len(shares), 2) if len(shares) >= MIN_CHARGE_DAYS else None,
-            departure_early=round(quantile_low(hours), 1) if len(hours) >= MIN_DEPARTURE_DAYS else None,
+            departure_early=minutes_hour(quantile_low(hours)) if len(hours) >= MIN_DEPARTURE_DAYS else None,
+            departure_preclim=preclim_departure(own),
         )
+
+    @staticmethod
+    def _departures(recs: list[DayRecord]) -> list[float]:
+        """The departures (first trips) of the records in their order."""
+        used = [r for r in recs if (r.clean_km() or 0.0) >= MIN_DRIVE_KM]
+        hours = [r.first_move_hour for r in used if r.first_move_hour is not None]
+        night = [h for h in hours if h < NIGHT_END_HOUR]
+        if len(night) < len(hours) - len(night):   # mostly day trips: a trip after midnight is the way home, not a departure
+            hours = [h for h in hours if h >= NIGHT_END_HOUR]
+        return hours
 
     def week(self) -> list[WeekdayPlan]:
         return [self.plan(wd) for wd in range(7)]
