@@ -1967,7 +1967,24 @@ class Plugwhen:
             # a newer guard (branch reserve-plan) writes its reserve per quarter hour itself; None for an older one
             "reserve_plan": st.get("reserve_plan"),
             "reserve_plan_computed_at": st.get("reserve_plan_computed_at"),
+            # guard 0.16.0 and later: the wallboxes it holds paused as its last measure (names of its devices)
+            "paused_by_guard": [str(x) for x in st.get("paused_by_guard") or [] if x],
         }
+
+    def _guard_paused_box(self, caps: dict[str, Any], now: datetime) -> bool:
+        """Review W4: the linked guard holds this box paused with the same service Plugwhen stops it with (a device of the guard
+        whose pause service is Plugwhen's stop service, named in its status attribute `paused_by_guard`). Only read; False
+        without a guard, on any doubt or error, so without a guard everything stays as before."""
+        try:
+            stop = caps.get("service_stop")
+            names = set(((self._guard_view(now) or {}).get("paused_by_guard")) or []) if stop else set()
+            if not names:
+                return False
+            entry = self.hass.config_entries.async_get_entry(self.entry.options.get(O_WAECHTER))
+            datas = [getattr(sub, "data", None) or {} for sub in (getattr(entry, "subentries", None) or {}).values()]
+            return any(d.get("service_pause") == stop and str(d.get("name") or "") in names for d in datas)
+        except Exception:  # noqa: BLE001 - only a check before the give-back; never stops anything
+            return False
 
     def _throttle_step(self, v: Vehicle, now: datetime, load: list[dict[str, Any]] | None, target_kw: float | None,
                        others: dict[datetime, float] | None) -> None:
@@ -2466,7 +2483,12 @@ class Plugwhen:
             kind = caps.get("service_stop_kind")
             link = self._svc_link(v)
             if kind == dn.STOP_SERVICE and mine.get("svc_on") is False:
-                out.append(await self._svc_send(v, caps, dn.START, None, now))
+                if self._guard_paused_box(caps, now):
+                    # review W4: the guard holds the same box paused; a start would lift its pause. Plugwhen forgets its own
+                    # stop, the guard allows charging again when it releases its pause.
+                    self._diag_action(v, now, "Start nicht gesendet: der Wächter hält die Wallbox pausiert")
+                else:
+                    out.append(await self._svc_send(v, caps, dn.START, None, now))
             elif kind == dn.STOP_ZERO:
                 sensor = self._svc_amps(caps)
                 if sensor is None and caps.get("service_sensor"):
