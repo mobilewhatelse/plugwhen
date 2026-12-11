@@ -525,5 +525,31 @@ class SunMinTests(unittest.TestCase):
         self.assertFalse(p.sun_min_offered(v))
 
 
+class ReleaseCountTests(unittest.TestCase):
+    """0.11.0 (step 2): every give-back is counted per day and reason in Plugwhen's store; the weekly statistics carry the sum
+    of 7 days only with sharing on and only with the constant SEND_RELEASE_COUNTS (default off)."""
+
+    def test_counted_in_the_store(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(11), at(13, 30))
+        day = at(13).strftime("%Y-%m-%d")
+        self.assertEqual(p._release_counts, {day: {"mix_base": 1}})
+        p._evcc_data = co.Plugwhen._evcc_data.__get__(p)
+        p._written, p._routes, p._geo, p._usage, p._fleet = {}, {}, {}, {}, {}
+        self.assertEqual(p._evcc_data()["rueckgabe"], {day: {"mix_base": 1}})
+
+    def test_weekly_statistics_only_with_the_constant(self):
+        p, v = plug({MODE: "Eco", AMPS: "16"}, CAPS_MODE)
+        drive(p, v, at(11), at(13, 30))
+        p._usage = {}
+        self.assertIsNone(p.usage_extras(at(20)))   # default: never sent
+        old = co.la.SEND_RELEASE_COUNTS
+        co.la.SEND_RELEASE_COUNTS = True
+        try:
+            self.assertEqual(p.usage_extras(at(20)), {"rueckgabe_gruende": {"mix_base": 1}})
+        finally:
+            co.la.SEND_RELEASE_COUNTS = old
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

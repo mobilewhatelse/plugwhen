@@ -260,6 +260,7 @@ class Plugwhen:
         self.share_usage = bool(entry.options.get("share_usage"))   # voluntary anonymous usage statistics (default off, rueckmeldung.py)
         self.feedback_text = ""
         self._usage: dict[str, Any] = {}
+        self._release_counts: dict[str, dict] = {}   # 0.11.0: per day and reason the give-backs of the charging current (local)
         self._usage_busy = False
         self._katalog_asked = False   # the note "confirm once" (share_usage_check) is open under Repairs
         # fleet values (flotte.py): {"autos": {sub_id: {"bis", "gemeldet"}}, "schluessel", "gueltig_bis", "modelle", "at"}
@@ -348,6 +349,7 @@ class Plugwhen:
                 rec.pop("ahead_target", None)
         self._geo = ev.get("geo", {}) if isinstance(ev.get("geo"), dict) else {}
         self._usage = ev.get("usage", {}) if isinstance(ev.get("usage"), dict) else {}
+        self._release_counts = ev.get("rueckgabe", {}) if isinstance(ev.get("rueckgabe"), dict) else {}
         self._fleet = ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
         self._news = load_news(ev.get("nachrichten"))
         if not self._usage.get("seit"):   # only for the rough class "running since"; stays here, never sent as a date
@@ -1417,7 +1419,8 @@ class Plugwhen:
 
     def _evcc_data(self) -> dict[str, Any]:
         return {"written": self._written, "routes": self._routes, "direct": self._direct, "geo": self._geo, "usage": self._usage,
-                "flotte": self._fleet, "nachrichten": getattr(self, "_news", {})}
+                "flotte": self._fleet, "nachrichten": getattr(self, "_news", {}),
+                "rueckgabe": getattr(self, "_release_counts", {})}
 
     # ---------- fleet values (flotte.py): trip days out, models in; only with sharing, never disturbs ----------
 
@@ -1579,6 +1582,10 @@ class Plugwhen:
         devices = direct_stats.summary(self._usage.get("wallbox") or {})
         if devices:
             extra["geraete"] = devices
+        if la.SEND_RELEASE_COUNTS:   # default off: the service does not keep it yet and the privacy list does not name it
+            week = la.release_week(getattr(self, "_release_counts", None), now)
+            if week:
+                extra["rueckgabe_gruende"] = week
         return extra or None
 
     def fleet_info(self, v: Vehicle) -> dict[str, Any]:
@@ -2172,6 +2179,7 @@ class Plugwhen:
                 reason = self._amps_release_reason(v, caps, hold)
                 mine["amps_last"] = {"entity": eid, "a": value, "at": now.isoformat(), "reason": reason}
                 self._diag_action(v, now, f"Ladestrom {value} A zurückgegeben, Grund: {reason}")
+                self._count_release(reason, now)
                 _LOGGER.info("Plugwhen: charging current given back (%s A), reason: %s", value, reason)
             mine.pop(la.KEY, None)
             v.amps = la.view_released(mine.get("amps_last"), now)
@@ -2191,6 +2199,17 @@ class Plugwhen:
         mine[la.KEY] = work
         v.amps = la.view(work, "set", eid)
         return f"{eid}={value}"
+
+    def _count_release(self, reason: str, now: datetime) -> None:
+        """0.11.0 (step 2): the local daily count per reason (ladestrom.count_release); never a reason for the run to stop."""
+        try:
+            counts = getattr(self, "_release_counts", None)
+            if counts is None:
+                counts = self._release_counts = {}
+            la.count_release(counts, reason, now)
+            self._evcc_store.async_delay_save(self._evcc_data, 30)
+        except Exception as err:  # noqa: BLE001 - only a count
+            _LOGGER.debug("Plugwhen: the give-back could not be counted: %s", err)
 
     def _amps_release_reason(self, v: Vehicle, caps: dict[str, Any], pause: bool = False) -> str:
         """Why the current is given back now (ladestrom.release_reason); only a note, never changes anything."""

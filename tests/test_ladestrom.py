@@ -295,5 +295,46 @@ class OnRemoveTests(unittest.TestCase):
         self.assertIsNone(on_remove({"entity": "number.wb", "orig": 16}, "6"))
 
 
+class ReleaseCountTests(unittest.TestCase):
+    """0.11.0 (step 2): a local daily count per reason of the give-back (date -> {reason: count}, about 30 days kept); the sum of
+    the last 7 days is what the weekly statistics may carry (only with sharing on and only with SEND_RELEASE_COUNTS)."""
+
+    def test_count_per_day_and_reason(self):
+        from ladestrom import count_release
+        c: dict = {}
+        d = datetime(2026, 12, 11, 23, 44, tzinfo=timezone.utc)
+        count_release(c, "switch_off", d)
+        count_release(c, "switch_off", d)
+        count_release(c, "mix_base", d + timedelta(hours=1))   # the next day
+        self.assertEqual(c, {"2026-12-11": {"switch_off": 2}, "2026-12-12": {"mix_base": 1}})
+
+    def test_kept_about_30_days(self):
+        from ladestrom import KEEP_DAYS, count_release
+        self.assertEqual(KEEP_DAYS, 30)
+        c = {"2026-11-01": {"unknown": 4}, "2026-11-12": {"shared": 1}, "kaputt": {"x": 1}}
+        count_release(c, "unknown", datetime(2026, 12, 11, 8, 0))
+        self.assertEqual(sorted(c), ["2026-11-12", "2026-12-11"])
+
+    def test_odd_reasons_are_cleaned(self):
+        from ladestrom import count_release
+        c: dict = {}
+        now = datetime(2026, 12, 11, 8, 0)
+        for r in ("mode_Learn", "", None, "x" * 80, "mix_a b", "a.b@c"):
+            count_release(c, r, now)
+        self.assertEqual(c["2026-12-11"], {"mode_learn": 1, "unknown": 2, "x" * 30: 1, "mix_ab": 1, "abc": 1})
+
+    def test_week_sum(self):
+        from ladestrom import release_week
+        c = {"2026-12-11": {"switch_off": 2, "mix_base": 1}, "2026-12-05": {"switch_off": 1},
+             "2026-12-04": {"shared": 9}, "2026-12-12": {"pause": 5}, "kaputt": 3}
+        self.assertEqual(release_week(c, datetime(2026, 12, 11, 20, 0)), {"mix_base": 1, "switch_off": 3})
+        self.assertIsNone(release_week({}, datetime(2026, 12, 11, 20, 0)))
+        self.assertIsNone(release_week(None, datetime(2026, 12, 11, 20, 0)))
+
+    def test_sending_is_off_by_default(self):
+        from ladestrom import SEND_RELEASE_COUNTS
+        self.assertIs(SEND_RELEASE_COUNTS, False)
+
+
 if __name__ == "__main__":
     unittest.main()

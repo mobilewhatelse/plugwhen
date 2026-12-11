@@ -233,6 +233,62 @@ def release_reason(*, charge_now: bool, mode: str | None, plugged: bool | None, 
     return "unknown"
 
 
+# ---------- 0.11.0 (step 2): a local daily count per reason of the give-back ----------
+# Kept in Plugwhen's store (date -> {reason: count}, KEEP_DAYS). Only reason names and numbers, never an entity or a name.
+# The sum of the last WEEK_DAYS days may go along with the weekly statistics (only with "Share anonymous data" on), but only
+# with SEND_RELEASE_COUNTS: the statistics service keeps only fields it knows (it drops unknown ones without an error) and the
+# privacy list does not name this field yet. Until both are done it stays off (docs/ENTWURF_DATENSCHUTZ_RUECKGABEGRUND.md).
+
+SEND_RELEASE_COUNTS = False
+KEEP_DAYS = 30
+WEEK_DAYS = 7
+MAX_REASONS = 20      # per day; a reason more is not counted
+_REASON_LEN = 30
+
+
+def _reason_name(reason: Any) -> str:
+    name = re.sub(r"[^a-z0-9_]", "", str(reason or "").lower())[:_REASON_LEN]
+    return name or "unknown"
+
+
+def _day(x: Any) -> datetime | None:
+    try:
+        return datetime.strptime(str(x), "%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+
+
+def count_release(counts: dict[str, Any], reason: Any, now: datetime) -> None:
+    """One give-back with `reason` (release_reason) on the day of `now` (local); days older than KEEP_DAYS and unreadable
+    entries are dropped."""
+    today = now.strftime("%Y-%m-%d")
+    oldest = (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    for k in list(counts):
+        if _day(k) is None or not isinstance(counts[k], dict) or k < oldest:
+            counts.pop(k, None)
+    day = counts.setdefault(today, {})
+    name = _reason_name(reason)
+    if name not in day and len(day) >= MAX_REASONS:
+        return
+    day[name] = int(day.get(name) or 0) + 1
+
+
+def release_week(counts: Any, now: datetime) -> dict[str, int] | None:
+    """The sum per reason of the last WEEK_DAYS days up to today (not later days); None when there is none."""
+    if not isinstance(counts, dict):
+        return None
+    today = now.strftime("%Y-%m-%d")
+    first = (now - timedelta(days=WEEK_DAYS - 1)).strftime("%Y-%m-%d")
+    out: dict[str, int] = {}
+    for k, day in counts.items():
+        if _day(k) is None or not isinstance(day, dict) or not first <= k <= today:
+            continue
+        for name, n in day.items():
+            if isinstance(n, int) and n > 0:
+                out[_reason_name(name)] = out.get(_reason_name(name), 0) + n
+    return dict(sorted(out.items())) or None
+
+
 def view_released(last: Any, now: datetime) -> dict[str, Any] | None:
     """The attribute `current` after a give-back: it says when and why (`released`), for `RELEASED_SHOW`; None afterwards."""
     if not isinstance(last, dict):
