@@ -289,5 +289,79 @@ class FieldDecember2026Test(unittest.TestCase):
         self.assertEqual(self.model(recs).plan(4).departure_preclim, 7.0)
 
 
+# ---------- field data of the car (read 11.12.2026): what the recorder really holds ----------
+# per day (month-day, km, hour of the first odometer rise) from the hourly statistics of the last two months
+FIELD_DAYS = [('10-12', 27.0, 7), ('10-13', 41.0, 6), ('10-14', 27.0, 7), ('10-15', 36.0, 14), ('10-16', 80.0, 7), ('10-17', 28.0, 14),
+              ('10-18', 24.0, 11), ('10-19', 80.0, 8), ('10-20', 59.0, 7), ('10-21', 136.0, 8), ('10-22', 17.0, 7), ('10-23', 0.0, None),
+              ('10-24', 39.0, 12), ('10-25', 1.0, 9), ('10-26', 129.0, 13), ('10-27', 29.0, 14), ('10-28', 132.0, 7), ('10-29', 49.0, 7),
+              ('10-30', 27.0, 7), ('10-31', 0.0, None), ('11-01', 0.0, None), ('11-02', 79.0, 8), ('11-03', 41.0, 6), ('11-04', 46.0, 7),
+              ('11-05', 40.0, 7), ('11-06', 31.0, 7), ('11-07', 68.0, 10), ('11-08', 6.0, 16), ('11-09', 61.0, 9), ('11-10', 42.0, 6),
+              ('11-11', 85.0, 7), ('11-12', 22.0, 18), ('11-13', 82.0, 7), ('11-14', 0.0, None), ('11-15', 53.0, 12), ('11-16', 27.0, 7),
+              ('11-17', 78.0, 10), ('11-18', 42.0, 7), ('11-19', 91.0, 7), ('11-20', 107.0, 7), ('11-21', 25.0, 12), ('11-22', 83.0, 14),
+              ('11-23', 79.0, 8), ('11-24', 26.0, 6), ('11-25', 136.0, 7), ('11-26', 80.0, 8), ('11-27', 39.0, 10), ('11-28', 17.0, 15),
+              ('11-29', 0.0, None), ('11-30', 65.0, 7), ('12-01', 25.0, 6), ('12-02', 41.0, 7), ('12-03', 121.0, 7), ('12-04', 41.0, 7),
+              ('12-05', 71.0, 14), ('12-06', 5.0, 1), ('12-07', 43.0, 7), ('12-08', 25.0, 15), ('12-09', 41.0, 7), ('12-10', 56.0, 11),
+              ('12-11', 12.0, 7)]
+# the plug sensor as the recorder returns it (a dropout "unavailable" and back within a second is usual for this wallbox)
+FIELD_PLUG = [('12-01 09:55:12', 'off'), ('12-01 20:11:14', 'on'), ('12-02 02:01:20', 'unavailable'), ('12-02 02:01:21', 'on'),
+              ('12-02 07:51:18', 'off'), ('12-02 07:52:19', 'unavailable'), ('12-02 07:52:20', 'off'), ('12-02 14:34:03', 'unavailable'),
+              ('12-02 14:34:03', 'off'), ('12-02 19:40:51', 'on'), ('12-02 19:41:43', 'unavailable'), ('12-02 19:41:43', 'on'),
+              ('12-03 06:36:57', 'unavailable'), ('12-03 06:36:57', 'on'), ('12-03 07:30:50', 'off'), ('12-03 14:21:29', 'unavailable'),
+              ('12-03 14:21:29', 'off'), ('12-03 19:53:05', 'on'), ('12-04 02:48:46', 'unavailable'), ('12-04 02:48:47', 'on'),
+              ('12-04 07:49:16', 'off'), ('12-04 12:55:37', 'unavailable'), ('12-04 12:55:38', 'off'), ('12-05 20:42:59', 'on'),
+              ('12-05 21:39:03', 'off'), ('12-05 22:04:47', 'on'), ('12-05 22:30:15', 'off'), ('12-06 02:12:09', 'unavailable'),
+              ('12-06 02:12:10', 'on'), ('12-07 04:57:21', 'unavailable'), ('12-07 04:57:22', 'on'), ('12-07 07:48:30', 'off'),
+              ('12-07 21:08:40', 'on'), ('12-08 15:35:10', 'off'), ('12-08 18:06:50', 'unavailable'), ('12-08 18:06:50', 'off'),
+              ('12-09 17:29:00', 'on'), ('12-09 18:39:58', 'unavailable'), ('12-09 18:39:59', 'on'), ('12-10 11:48:43', 'off'),
+              ('12-10 18:27:59', 'on'), ('12-11 07:45:44', 'off'), ('12-11 07:47:26', 'unavailable'), ('12-11 07:47:26', 'off'),
+              ('12-11 07:48:31', 'unavailable'), ('12-11 07:48:31', 'off')]
+
+
+def field_model(until: date) -> MobilityModel:
+    days = {D(2026, int(md[:2]), int(md[3:])): (km, h) for md, km, h in FIELD_DAYS}
+    trips = {d: [(h, km)] for d, (km, h) in days.items() if h is not None and km > 0 and d <= until}
+    seq = [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in FIELD_PLUG]
+    pulls = Pulls()
+    pulls.merge([t for t in strict_pulls(seq) if t.date() <= until])
+    m = MobilityModel()
+    for r in records_from_hourly(odometer(D(2026, 10, 11), until, trips), plug_pulls=pulls.by_day()):
+        m.add_day(r)
+    return m
+
+
+class FieldDataTest(unittest.TestCase):
+    """Field 11.12.2026: Plugwhen ran with the pulls, yet Friday stayed at 07:00. Friday has eight departures of its own,
+    only two of them from a plug pull (04.12., 11.12.): too few minute values, so the hour values of the older Fridays
+    (07:00) were taken and the earliest was 07:00. A weekday with fewer than three minute values of its own now takes the
+    minute values of Monday to Friday once those are three or more."""
+
+    def test_the_pulls_are_found(self):
+        seq = [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in FIELD_PLUG]
+        self.assertEqual([t.strftime("%d. %H:%M") for t in strict_pulls(seq)],
+                         ["02. 07:51", "03. 07:30", "04. 07:49", "05. 21:39", "05. 22:30", "07. 07:48", "08. 15:35", "10. 11:48",
+                          "11. 07:45"])
+
+    def test_friday_with_data_up_to_thursday(self):
+        # minute values Mon-Fri, last five: 03. 07:30, 04. 07:49, 07. 07:48, 08. 15:35, 10. 11:48 -> spread > 15 min -> 07:30
+        p = field_model(D(2026, 12, 10)).plan(4)
+        self.assertAlmostEqual(p.departure_preclim, hm(7, 30))   # start 07:00, before 06:30
+        self.assertEqual(p.departure_hour, 7.0)                  # the charging plan keeps its median of the Fridays
+
+    def test_friday_and_monday_with_today(self):
+        m = field_model(D(2026, 12, 11))
+        # last five: 04. 07:49, 07. 07:48, 08. 15:35, 10. 11:48, 11. 07:45 -> 07:45
+        self.assertAlmostEqual(m.plan(4).departure_preclim, hm(7, 45))
+        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 45))
+
+    def test_borrowed_minutes_never_after_the_weekdays_own_hour(self):
+        # Tuesdays leave in the hour of 06 (eight Tuesdays, hour values, one minute value 08.12. 15:35): the 07:45 of the
+        # workdays would start pre-climatising after the car left, so Tuesday keeps its own values (earliest 06:00)
+        self.assertEqual(field_model(D(2026, 12, 11)).plan(1).departure_preclim, 6.0)
+
+    def test_weekend_keeps_its_own(self):
+        m = field_model(D(2026, 12, 11))
+        self.assertEqual(m.plan(5).departure_preclim, 10.0)       # no minute values on Saturdays: as before
+
+
 if __name__ == "__main__":
     unittest.main()

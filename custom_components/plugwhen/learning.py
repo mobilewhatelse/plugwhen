@@ -186,9 +186,18 @@ class MobilityModel:
             return WeekdayPlan(weekday, 0, None, None, None, None, None)
         own = self._departures(recs)
         hours = [h for h, _ in own]
-        if len(own) < PRECLIM_MIN_OWN and weekday < 5:   # few days of its own: the workdays together, until it has enough
-            work = sorted((r for wd in range(5) for r in self.days.get(wd, [])), key=lambda r: r.day)
-            own = self._departures(work)
+        if weekday < 5 and sum(1 for _, e in own if e) < PRECLIM_MIN_OWN:
+            # few minute values of its own: the workdays together once they have enough minute values (field 11.12.2026:
+            # eight Fridays, two of them with a plug pull, stayed at 07:00), or as before with few departures of its own
+            work = self._departures(sorted((r for wd in range(5) for r in self.days.get(wd, [])), key=lambda r: r.day))
+            if len(own) < PRECLIM_MIN_OWN:
+                own = work
+            elif sum(1 for _, e in work if e) >= PRECLIM_MIN_OWN:
+                borrowed = preclim_departure(work)
+                # never later than the weekday's own early hour allows (hour values are the full hour: a departure in
+                # the hour of 06 is 06:59 at the latest), or it would start after the car left (Tuesdays at 06:xx)
+                if borrowed is not None and borrowed < quantile_low(hours) + 1.0:
+                    own = work
         shares = []
         for r in recs:
             if r.home_kwh is None or r.away_kwh is None:
