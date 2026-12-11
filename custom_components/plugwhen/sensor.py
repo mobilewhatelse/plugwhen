@@ -17,12 +17,23 @@ from . import ui_bausteine as ui
 from .charts import (chart_costs, chart_habit, chart_horizon, chart_learning, chart_plan, chart_plugs, chart_potential, chart_shadow,
                      chart_sun_plan, chart_sun_windows)
 from .evcc_plan import evcc_plan, hhmm
-from .heute import chart_checks, chart_next, chart_sun_share, today_view
+from .heute import chart_checks, chart_next, chart_sun_share, today_view, typical_of
 from .messages import ahead_text, evening_text
 from .notice import covered_by_plan, tip_ahead
 from .sources import data_sources
 from .const import CHART_SCHEME_DEFAULT, O_CHART_SCHEME, LEARNING_STATES, PLAN_STATES, POTENTIAL_STATES, READINESS_STATES, WOULD_STATES
 from .entity import PlugwhenEntity
+
+
+def _typical(v) -> dict[int, tuple[float, float]] | None:
+    """Per weekday (planned hour, typical hour) of the learned departures (0.11.0, only shown, heute.typical_of): the plan
+    aims at the early departure, people read the typical one."""
+    out = {}
+    for p in v.model.week():
+        planned = p.departure_early if p.departure_early is not None else p.departure_hour
+        if planned is not None and p.departure_typical is not None:
+            out[p.weekday] = (planned, p.departure_typical)
+    return out or None
 
 
 def _hhmm(hour: float | None) -> str | None:
@@ -153,6 +164,14 @@ class DepartureSensor(PlugwhenEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         return self.vehicle.departure
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """0.11.0: the state is the time the plan is ready by (a learned departure: the early one); `typical` is when the car
+        typically leaves (only shown, None when it is the same or the departure is not a learned one)."""
+        v = self.vehicle
+        usual = typical_of(v.departure, _typical(v)) if v.departure_source == "learned" else None
+        return {"source": v.departure_source, "typical": usual.isoformat() if usual else None}
+
 
 class ChargePlanSensor(PlugwhenEntity, SensorEntity):
     """The charging plan until the next departure. The attributes are the interface other integrations read
@@ -248,7 +267,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
                 km=n.km if n else None, departure=v.departure, reachable=n.reachable if n else None, ahead=v.ahead,
                 tip=tip if not (tip and tip["kind"] == "charge" and (v.pre_evening or covered_by_plan(a, n.charge_kwh if n else None, n.source if n else None))) else None,
                 pre_evening=v.pre_evening, pref_kw=float(v.cfg.get("charge_kw_pref") or 4.0), lang=self.hass.config.language,
-                goal_soc=n.target_soc if n else None)   # what the plan charges to (several days at once: above the need)
+                goal_soc=n.target_soc if n else None,   # what the plan charges to (several days at once: above the need)
+                typical=_typical(v))
             return {"next_chart": svg or None, "next_alt": alt or None}
         except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return {}
@@ -273,7 +293,8 @@ class ChargePlanSensor(PlugwhenEntity, SensorEntity):
                 notice_kind=v.notice.kind if v.notice else None, pre_evening=v.pre_evening,
                 daily_cap=float(v.cfg.get("daily_cap_soc") or 80.0) if int(v.cfg.get("days_ahead") or 3) > 1 else None,
                 lang=self.hass.config.language,
-                where=self.plug.location(v).get("state"))   # 0.10.3: "on the road" instead of "plug in" (shown only)
+                where=self.plug.location(v).get("state"),   # 0.10.3: "on the road" instead of "plug in" (shown only)
+                typical=_typical(v))   # 0.11.0: learned departures shown at their typical time (the plan stays early)
         except Exception:  # noqa: BLE001 - a display must never break the plan sensor
             return {}
 
@@ -396,7 +417,8 @@ class WeekPlanSensor(PlugwhenEntity, SensorEntity):
             "week": [
                 {"day": p.weekday, "samples": p.samples, "km_typical": p.km_typical, "km_high": p.km_high,
                  "drive_share": p.drive_share, "departure_hour": None if p.departure_hour is None else round(p.departure_hour, 2),
-                 "departure": _hhmm(p.departure_hour), "departure_early": _hhmm(p.departure_early),
+                 "departure": _hhmm(p.departure_typical if p.departure_typical is not None else p.departure_hour),
+                 "departure_median": _hhmm(p.departure_hour), "departure_early": _hhmm(p.departure_early),
                  "departure_preclim": _hhmm(p.departure_preclim), "home_charge_share": p.home_charge_share}
                 for p in v.model.week()
             ],

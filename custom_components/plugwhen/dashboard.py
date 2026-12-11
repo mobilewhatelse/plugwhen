@@ -31,7 +31,7 @@ ENTITY_KEYS = {
 
 TEXT = {
     "de": dict(
-        departure="Erwartete Abfahrt", charge="Noch zu laden", range="Nötige Reichweite",
+        departure="Geplant bis (Abfahrt)", charge="Noch zu laden", range="Nötige Reichweite",
         target="Ziel-Ladestand", ready="Bereit zur Abfahrt", plan_h="Ladeplan", plan="Ladeplan", pot_h="Potenzial",
         pot="Potenzial", plugs_h="Steckzeiten", settings="Einstellungen", week_h="Gelernter Wochenplan",
         reserve="Reserve beim Losfahren", reserve_after="Reserve nach der Fahrt", learn="Kilometer je Wochentag lernen",
@@ -192,7 +192,7 @@ TEXT = {
         bs_factor="Sonnenprognose × {f}", bs_deduct="Abzug fürs Haus {k} kW", bs_cap="Grenze für mehrere Tage {p} %",
     ),
     "en": dict(
-        departure="Expected departure", charge="Still to charge", range="Range needed",
+        departure="Planned until (departure)", charge="Still to charge", range="Range needed",
         target="Target state of charge", ready="Ready for departure", plan_h="Charge plan", plan="Charge plan", pot_h="Potential",
         pot="Potential", plugs_h="Plug-in times", settings="Settings", week_h="Learned week",
         reserve="Reserve at departure", reserve_after="Reserve after the trip", learn="Learn kilometres per weekday",

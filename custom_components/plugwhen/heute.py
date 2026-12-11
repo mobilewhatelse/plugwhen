@@ -51,7 +51,7 @@ T = {
         car_in="{kwh} kWh ins Auto", from_wb="{kwh} kWh aus der Wallbox", loss="{kwh} kWh Verlust ({p} %, {how})",
         per_pct="gelernt: {kwh} kWh je Prozentpunkt", wb_load="{kwh} kWh laden", wb_from="aus der Wallbox",
         measured="gemessen", estimated="geschätzt", until_t="bis {t}", latest="spätestens", charge_label="Laden",
-        ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", leaves_with="fährt mit {p} %",
+        ready_with="bereit mit {p} %", range_ca="ca. {km} km Reichweite", departure="Abfahrt", dep_typ="Abfahrt ca. {t}", plan_until="Ladeplan bis", leaves_with="fährt mit {p} %",
         week_to="Diese Woche bis {d}", k_km="erwartet", k_kwh="Verbrauch", k_charges="× laden", k_wb="{kwh} kWh",
         k_sun="Sonne", no_trip="keine Fahrt", long="lang {km}", long_km="lang {km} km", alt_long="{d} an langen Tagen bis {km} km",
         lg_long="lang = an langen Tagen (etwa jeder fünfte), dagegen sichert der Plan sich ab",
@@ -73,7 +73,7 @@ T = {
         nx_ready="Bereit für {d}", nx_to="Bis {d} auf {p} %", nx_charge="{w} laden nötig – für {d}", nx_sun="{w} mit Sonne vorladen",
         nx_before="Wird schon vorher geladen", nx_unreach="Voller Akku reicht nicht ganz", nx_soc="Ladestand jetzt",
         nx_target="Ziel {p} %", nx_for_km="für {km} km", nx_plugged="angesteckt", nx_unplugged="nicht angesteckt",
-        nx_dep="Abfahrt {t}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
+        nx_dep="Abfahrt {t}", nx_dep_typ="Abfahrt ca. {a} · bereit bis {b}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
         nx_full="volle Leistung ab {t}", nx_missing="fehlen {kwh} kWh", nx_sun_win="Sonne {a}–{b}", nx_sun_kwh="{kwh} kWh vorladen",
         nx_by="bis {t} · {kwh} kWh", nx_to_min="Bis {d} mindestens {m} %", nx_goal_head="geladen wird auf {p} %",
         nx_min="mindestens {p} %", nx_goal="Ziel {p} %",
@@ -104,7 +104,7 @@ T = {
         car_in="{kwh} kWh into the car", from_wb="{kwh} kWh from the wallbox", loss="{kwh} kWh loss ({p} %, {how})",
         per_pct="learned: {kwh} kWh per point", wb_load="charge {kwh} kWh", wb_from="from the wallbox",
         measured="measured", estimated="estimated", until_t="until {t}", latest="latest", charge_label="charging",
-        ready_with="ready with {p} %", range_ca="about {km} km range", departure="departure", leaves_with="leaves with {p} %",
+        ready_with="ready with {p} %", range_ca="about {km} km range", departure="departure", dep_typ="departure about {t}", plan_until="plan until", leaves_with="leaves with {p} %",
         week_to="This week until {d}", k_km="expected", k_kwh="used", k_charges="× charging", k_wb="{kwh} kWh",
         k_sun="sun share", no_trip="no trip", long="long {km}", long_km="long {km} km", alt_long="{d} on long days up to {km} km",
         lg_long="long = on long days (about one in five), the plan covers them",
@@ -126,7 +126,7 @@ T = {
         nx_ready="Ready for {d}", nx_to="{p} % by {d}", nx_charge="Charging needed {w} – for {d}", nx_sun="Charge ahead with the sun {w}",
         nx_before="Charged beforehand", nx_unreach="A full battery is not quite enough", nx_soc="state of charge now",
         nx_target="target {p} %", nx_for_km="for {km} km", nx_plugged="plugged in", nx_unplugged="not plugged in",
-        nx_dep="leaves {t}", nx_ahead="ahead up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
+        nx_dep="leaves {t}", nx_dep_typ="leaves about {a} · ready by {b}", nx_ahead="ahead up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
         nx_full="full power from {t}", nx_missing="{kwh} kWh missing", nx_sun_win="sun {a}-{b}", nx_sun_kwh="charge {kwh} kWh ahead",
         nx_by="by {t} · {kwh} kWh", nx_to_min="At least {m} % by {d}", nx_goal_head="charging to {p} %",
         nx_min="at least {p} %", nx_goal="target {p} %",
@@ -185,6 +185,18 @@ def _local(v: Any, now: datetime) -> datetime | None:
     if dt.tzinfo is None and now.tzinfo is not None:
         return dt.replace(tzinfo=now.tzinfo)
     return dt
+
+
+def typical_of(dep: datetime | None, typical: dict[int, tuple[float, float]] | None) -> datetime | None:
+    """The typical departure to show for a learned one (0.11.0): `typical` = {weekday: (planned hour, typical hour)}. A
+    departure at the planned (early) time of its weekday is a learned one: its typical time if that differs, else None."""
+    if dep is None or not typical or dep.weekday() not in typical:
+        return None
+    planned, usual = typical[dep.weekday()]
+    pm, um = int(round(planned * 60)), int(round(usual * 60))
+    if dep.hour * 60 + dep.minute != pm or um == pm or not 0 <= um < 24 * 60:
+        return None
+    return dep.replace(hour=um // 60, minute=um % 60)
 
 
 def _day(d: date, now: datetime, t: dict[str, Any]) -> str:
@@ -393,7 +405,7 @@ def chart_fill(soc: float | None, target: float | None, sun_pct: float = 0.0, la
 
 def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_kwh: float, consumption: float, efficiency: float,
                  efficiency_learned: bool, plan: dict | None, departure: Any, target_soc: float | None, horizon: dict | None,
-                 plugged: bool | None, t: dict[str, Any]) -> tuple[datetime | None, list[dict[str, Any]], bool]:
+                 plugged: bool | None, t: dict[str, Any], typical: dict[int, tuple[float, float]] | None = None) -> tuple[datetime | None, list[dict[str, Any]], bool]:
     h = horizon or {}
     groups = day_groups(h, now)
     charge = _plan_charge(plan, now)
@@ -449,7 +461,8 @@ def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_
         else:
             title, line = (t["trip_nokm"] if n == 1 else t["trips_nokm"].format(n=n)), ""
         after = _f(last, "soc_after_pct") if last else None
-        rows.append({"at": g["first"], "mark": "trip", "main": _day(g["date"], now, t), "sub": t["from_t"].format(t=f"{g['first']:%H:%M}"),
+        shown = typical_of(g["first"], typical) or g["first"]   # learned: the typical departure (the plan is ready earlier)
+        rows.append({"at": g["first"], "mark": "trip", "main": _day(g["date"], now, t), "sub": t["from_t"].format(t=f"{shown:%H:%M}"),
                      "title": title, "line": line, "right": f"{_pct(after)} %" if after is not None else "",
                      "right_sub": t["evening"] if after is not None else ""})
     if charged:
@@ -475,9 +488,14 @@ def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_
                      "note": note})
     if end is not None:
         rng = end_soc / 100.0 * capacity_kwh / consumption if end_soc is not None and consumption > 0 else None
-        rows.append({"at": end, "mark": "end", "main": _when(end, now, t), "sub": t["departure"],
+        usual = typical_of(end, typical)   # learned: the time is when the plan is ready, the car typically leaves later
+        line = t["range_ca"].format(km=_n(rng, t, 0)) if rng else ""
+        if usual is not None:   # the time on the left is the plan's, the line says when the car typically leaves
+            line = " · ".join(x for x in (t["dep_typ"].format(t=f"{usual:%H:%M}"), f"{_n(rng, t, 0)} km" if rng else "") if x)
+        rows.append({"at": end, "mark": "end", "main": _when(end, now, t),
+                     "sub": t["plan_until"] if usual is not None else t["departure"],
                      "title": (t["ready_with"] if charged else t["leaves_with"]).format(p=_pct(end_soc)) if end_soc is not None else t["departure"],
-                     "line": t["range_ca"].format(km=_n(rng, t, 0)) if rng else "",
+                     "line": line,
                      "right": f"{_pct(end_soc)} %" if end_soc is not None else ""})
     rows.sort(key=lambda r: (r["at"], ["now", "sun", "trip", "charge", "end"].index(r["mark"])))
     return end, rows, charged
@@ -485,7 +503,8 @@ def _rows_of_way(now: datetime, *, soc: float, range_km: float | None, capacity_
 
 def chart_way(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
               efficiency_learned: bool = False, plan: dict | None = None, departure: Any = None, target_soc: float | None = None,
-              horizon: dict | None = None, plugged: bool | None = None, lang: str | None = None) -> tuple[str, str]:
+              horizon: dict | None = None, plugged: bool | None = None, lang: str | None = None,
+              typical: dict[int, tuple[float, float]] | None = None) -> tuple[str, str]:
     """The timeline (SVG) and its alt text. Empty while the state of charge is unknown."""
     t = _t(lang)
     if soc is None or capacity_kwh <= 0 or consumption <= 0:
@@ -493,7 +512,7 @@ def chart_way(now: datetime, *, soc: float | None, capacity_kwh: float, consumpt
     range_km = soc / 100.0 * capacity_kwh / consumption
     end, rows, charged = _rows_of_way(now, soc=soc, range_km=range_km, capacity_kwh=capacity_kwh, consumption=consumption,
                                       efficiency=efficiency, efficiency_learned=efficiency_learned, plan=plan, departure=departure,
-                                      target_soc=target_soc, horizon=horizon, plugged=plugged, t=t)
+                                      target_soc=target_soc, horizon=horizon, plugged=plugged, t=t, typical=typical)
     head = (t["way_to"] if charged else t["way_days"]).format(d=_when(end, now, t)) if end is not None else t["soc_now"].capitalize()
     style = {"now": (ui.TEXT_STARK, False, False), "sun": (ui.SONNE, True, False), "trip": (ui.AKZENT, False, True),
              "charge": (ui.NETZ, True, False), "end": (ui.AKZENT, True, False)}
@@ -512,6 +531,7 @@ def chart_way(now: datetime, *, soc: float | None, capacity_kwh: float, consumpt
 
 def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
                plan: dict | None = None, departure: Any = None, horizon: dict | None = None, daily_cap: float | None = None,
+               typical: dict[int, tuple[float, float]] | None = None,
                lang: str | None = None, days: int = 7) -> tuple[str, str]:
     """One row per day from today on (as far as the look-ahead reaches, at most `days`), the charging between the days."""
     t = _t(lang)
@@ -611,7 +631,7 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
                         f"<rect x='2' y='{y - 2}' width='4' height='46' rx='2' fill='{ui.AKZENT}'/>")
         body.append(ui.text(12, y + L1, t["wd"][d.weekday()], weight="700", size=ui.S_TITEL, fill=ui.TEXT_STARK))
         if g is not None:   # the first departure of the day (it was a column of the week preview table)
-            body.append(ui.text(50, y + L1, f"{g['first']:%H:%M}"))
+            body.append(ui.text(50, y + L1, f"{typical_of(g['first'], typical) or g['first']:%H:%M}"))   # learned: the typical time
         body.append(ui.text(12, y + L2, t["today"] if d == now.date() else f"{d:%d.%m.}"))
         body.append(ui.spur(B0, B1, y + BAR, cap))
         if g is None:
@@ -669,7 +689,8 @@ def chart_week(now: datetime, *, soc: float | None, capacity_kwh: float, consump
 def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consumption: float, efficiency: float,
                efficiency_learned: bool, plan: dict | None, departure: Any, target_soc: float | None, horizon: dict | None,
                plugged: bool | None, notice_kind: str | None, pre_evening: dict | None, daily_cap: float | None,
-               lang: str | None, where: str | None = None) -> dict[str, Any]:
+               lang: str | None, where: str | None = None,
+               typical: dict[int, tuple[float, float]] | None = None) -> dict[str, Any]:
     """The attributes of the plan sensor for the views today and week. Each part is made on its own: one that fails is None.
     `where` (0.10.3): where the car is (unterwegs.location), only for the headline of today."""
     out: dict[str, Any] = {"today": None, "fill_chart": None, "way_chart": None, "week_chart": None}
@@ -693,13 +714,13 @@ def today_view(now: datetime, *, soc: float | None, capacity_kwh: float, consump
     try:
         svg, alt = chart_way(now, soc=soc, capacity_kwh=capacity_kwh, consumption=consumption, efficiency=efficiency,
                              efficiency_learned=efficiency_learned, plan=plan, departure=departure, target_soc=target_soc,
-                             horizon=horizon, plugged=plugged, lang=lang)
+                             horizon=horizon, plugged=plugged, lang=lang, typical=typical)
         out["way_chart"], extra["way_alt"] = svg or None, alt
     except Exception:  # noqa: BLE001
         pass
     try:
         svg, alt = chart_week(now, soc=soc, capacity_kwh=capacity_kwh, consumption=consumption, efficiency=efficiency, plan=plan,
-                              departure=departure, horizon=horizon, daily_cap=daily_cap, lang=lang)
+                              departure=departure, horizon=horizon, daily_cap=daily_cap, lang=lang, typical=typical)
         out["week_chart"], extra["week_alt"] = svg or None, alt
     except Exception:  # noqa: BLE001
         pass
@@ -787,7 +808,7 @@ def chart_sun_share(data: dict[str, Any] | None, lang: str | None = None) -> tup
 def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target_soc: float | None, km: float | None,
                departure: Any, reachable: bool | None = None, ahead: dict | None = None, tip: dict | None = None,
                pre_evening: dict | None = None, pref_kw: float | None = None, lang: str | None = None,
-               goal_soc: float | None = None) -> tuple[str, str]:
+               goal_soc: float | None = None, typical: dict[int, tuple[float, float]] | None = None) -> tuple[str, str]:
     """The next departure (0.10.2, it was a line of text): a short headline, the state of charge as a large number with a bar to
     the target at the departure, chips for plugged in and the departure, and for tomorrow's charging the times as chips.
     `tip`: the heads-up of the notification (notice.Ahead as a dict). Missing values leave their element out.
@@ -876,7 +897,10 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     row1 = []
     if plugged is not None:
         row1.append(("stecker", t["nx_plugged"] if plugged else t["nx_unplugged"], ui.OK if plugged else ui.WARNUNG))
-    if dep_s:
+    usual = typical_of(dep, typical)
+    if dep_s and usual is not None:   # learned: the typical departure, and the time the plan is ready by
+        row1.append(("fahne", t["nx_dep_typ"].format(a=f"{usual:%H:%M}", b=f"{dep:%H:%M}"), ui.AKZENT))
+    elif dep_s:
         row1.append(("fahne", t["nx_dep"].format(t=dep_s), ui.AKZENT))
     ah = ahead or {}
     if ah.get("filling") and _f(ah, "target_soc") is not None:
