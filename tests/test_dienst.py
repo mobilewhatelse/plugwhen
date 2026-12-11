@@ -1,0 +1,278 @@
+"""Wallbox driven by services (0.11.0, experimental): the pure rules of dienst.py - the set-up, the service call with its
+parameter, the limits, the check by the sensor (not by the answer of the service), the failsafe repetition and the give-back.
+
+The design follows the guard's wallbox driven by services (viertelstunden-waechter 0.16.2, wallbox_dienst.py): a failsafe
+fall-back is taken once per intervention, the effect is checked at the sensor, only what Plugwhen set is given back.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / "plugwhen"))
+
+import dienst as dn  # noqa: E402
+
+CFG = {dn.V_SVC_CURRENT: "wallbox.set_current", dn.V_SVC_FIELD: "current", dn.V_SVC_START: "wallbox.enable",
+       dn.V_SVC_STOP: "wallbox.disable", dn.V_SVC_SENSOR: "sensor.wb_set_current"}
+
+
+class SetupTests(unittest.TestCase):
+    def test_configured_only_with_a_current_service(self):
+        self.assertTrue(dn.configured(CFG))
+        self.assertFalse(dn.configured({}))
+        self.assertFalse(dn.configured({dn.V_SVC_CURRENT: "  "}))
+        self.assertFalse(dn.configured({dn.V_SVC_CURRENT: "not a service"}))
+
+    def test_errors(self):
+        self.assertEqual(dn.config_errors({}), {})                                 # an old car: nothing to check
+        self.assertEqual(dn.config_errors(CFG), {})
+        self.assertEqual(dn.config_errors({dn.V_SVC_CURRENT: "Set Current"}), {dn.V_SVC_CURRENT: "service_format"})
+        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_FIELD: "cur rent"}), {dn.V_SVC_FIELD: "field_format"})
+        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_START: "x"}), {dn.V_SVC_START: "service_format"})
+        # start and stop come together, or neither (then 0 A stops)
+        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_STOP: ""}), {dn.V_SVC_STOP: "service_pair"})
+        self.assertEqual(dn.config_errors({**CFG, dn.V_SVC_MIN: 16, dn.V_SVC_MAX: 10}), {dn.V_SVC_MIN: "min_above_max"})
+        # fields of the service type without the service for the current: said, not silently ignored
+        self.assertEqual(dn.config_errors({dn.V_SVC_START: "wallbox.enable", dn.V_SVC_STOP: "wallbox.disable"}),
+                         {dn.V_SVC_CURRENT: "service_missing"})
+
+    def test_stop_kind(self):
+        self.assertEqual(dn.stop_kind(CFG), dn.STOP_SERVICE)
+        self.assertEqual(dn.stop_kind({dn.V_SVC_CURRENT: "wallbox.set_current"}, switch="switch.wb"), dn.STOP_SWITCH)
+        self.assertEqual(dn.stop_kind({dn.V_SVC_CURRENT: "wallbox.set_current"}), dn.STOP_ZERO)
+
+    def test_limits_default_and_clamped(self):
+        self.assertEqual(dn.limits({}), (6, 16))
+        self.assertEqual(dn.limits({dn.V_SVC_MIN: 8, dn.V_SVC_MAX: 32}), (8, 32))
+        self.assertEqual(dn.limits({dn.V_SVC_MIN: 2, dn.V_SVC_MAX: 99}), (6, 62))
+        self.assertEqual(dn.limits({dn.V_SVC_MIN: "x", dn.V_SVC_MAX: None}), (6, 16))
+
+    def test_repeat_and_fallback(self):
+        self.assertEqual(dn.repeat_s({}), 0.0)                                     # no failsafe entered: nothing repeated
+        self.assertEqual(dn.repeat_s({dn.V_SVC_REPEAT: 15}), 15.0)
+        self.assertEqual(dn.repeat_s({dn.V_SVC_REPEAT: 1}), float(dn.REPEAT_MIN_S))
+        self.assertEqual(dn.repeat_s({dn.V_SVC_REPEAT: 9999}), 300.0)
+        self.assertEqual(dn.fallback_a({dn.V_SVC_FALLBACK: 6}), 6)
+        self.assertEqual(dn.fallback_a({dn.V_SVC_FALLBACK: 0}), 0)
+        self.assertEqual(dn.fallback_a({dn.V_SVC_FALLBACK: 99}), 0)
+
+    def test_caps(self):
+        c = dn.caps(CFG)
+        self.assertEqual(c["variant"], "service")
+        self.assertFalse(c["sun_exec"])                                            # no sun mode of its own
+        self.assertEqual((c["current"], c["current_kind"], c["current_min"], c["current_max"]),
+                         ("sensor.wb_set_current", "service", 6, 16))
+        self.assertFalse(c["current_ambiguous"])
+        self.assertEqual(c["service_stop_kind"], dn.STOP_SERVICE)
+        # without the sensor no current to plan (its effect could not be checked); 0 A as the stop: the current is the stop
+        self.assertNotIn("current", dn.caps({dn.V_SVC_CURRENT: "wallbox.set_current", dn.V_SVC_START: "a.b", dn.V_SVC_STOP: "a.c"}))
+        z = dn.caps({dn.V_SVC_CURRENT: "wallbox.set_current", dn.V_SVC_SENSOR: "sensor.x"})
+        self.assertNotIn("current", z)
+        self.assertEqual(z["service_sensor"], "sensor.x")
+        s = dn.caps({dn.V_SVC_CURRENT: "wallbox.set_current"}, switch="switch.wb")
+        self.assertEqual(s["switch"], "switch.wb")
+
+
+class CallTests(unittest.TestCase):
+    def test_current_with_its_parameter_whole_amps_clamped(self):
+        c = dn.caps(CFG)
+        self.assertEqual(dn.call(c, dn.CURRENT, 10.7), ("wallbox", "set_current", {"current": 10}))
+        self.assertEqual(dn.call(c, dn.CURRENT, 40), ("wallbox", "set_current", {"current": 16}))
+        self.assertEqual(dn.call(c, dn.CURRENT, 2), ("wallbox", "set_current", {"current": 6}))
+        self.assertEqual(dn.call({**c, "service_field": "amps"}, dn.CURRENT, 8), ("wallbox", "set_current", {"amps": 8}))
+        self.assertEqual(dn.call({**c, "service_field": ""}, dn.CURRENT, 8), ("wallbox", "set_current", {"current": 8}))
+
+    def test_zero_only_as_the_stop(self):
+        c = dn.caps({dn.V_SVC_CURRENT: "wallbox.set_current"})
+        self.assertEqual(dn.call(c, dn.CURRENT, 0), ("wallbox", "set_current", {"current": 0}))
+        self.assertEqual(dn.call(dn.caps(CFG), dn.CURRENT, 0), ("wallbox", "set_current", {"current": 6}))
+
+    def test_start_stop(self):
+        c = dn.caps(CFG)
+        self.assertEqual(dn.call(c, dn.START), ("wallbox", "enable", {}))
+        self.assertEqual(dn.call(c, dn.STOP), ("wallbox", "disable", {}))
+        self.assertIsNone(dn.call(dn.caps({dn.V_SVC_CURRENT: "wallbox.set_current"}), dn.START))
+
+
+class CheckTests(unittest.TestCase):
+    """The effect is checked at the sensor LAG_S after the command: a refused command is otherwise invisible. Not taken: sent
+    once more, then said once - no lasting fire."""
+
+    def test_shown_is_done(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertEqual(k.verify(10.0, 16.0, None, None), [])                    # not judged before LAG_S
+        self.assertEqual(k.verify(dn.LAG_S, 10.0, None, None), [])
+        self.assertEqual(k.checks, {})
+        self.assertEqual(k.held, 10)
+
+    def test_not_taken_once_more_then_said(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertEqual(k.verify(dn.LAG_S, 16.0, None, None), [("again", dn.CURRENT, 10)])
+        k.sent(dn.CURRENT, 10, dn.LAG_S, sensor=16.0, again=True)
+        self.assertEqual(k.verify(dn.LAG_S + 5, 16.0, None, None), [])
+        self.assertEqual(k.verify(2 * dn.LAG_S, 16.0, None, None), [("not_taken", dn.CURRENT, 10)])
+        self.assertIsNone(k.held)                                                  # nothing repeated any more
+        self.assertEqual(k.verify(3 * dn.LAG_S, 16.0, None, None), [])            # said once
+
+    def test_another_value_is_someone_else(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertEqual(k.verify(dn.LAG_S, 8.0, None, None), [])
+        self.assertEqual(k.checks, {})
+
+    def test_without_sensor_no_check(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=None)
+        self.assertEqual(k.verify(dn.LAG_S, None, None, None), [])
+        self.assertEqual(k.checks, {})
+
+    def test_start_checked_at_charging(self):
+        k = dn.Link()
+        k.sent(dn.START, None, 0.0)
+        self.assertEqual(k.verify(dn.LAG_S, None, False, True), [])                # a car needs a while to start
+        self.assertEqual(k.verify(dn.START_CHECK_S, None, False, True), [("again", dn.START, None)])
+        k.sent(dn.START, None, dn.START_CHECK_S, again=True)
+        self.assertEqual(k.verify(2 * dn.START_CHECK_S, None, False, True), [("not_taken", dn.START, None)])
+        k = dn.Link()
+        k.sent(dn.START, None, 0.0)
+        self.assertEqual(k.verify(5.0, None, True, True), [])                     # charging: done
+        self.assertEqual(k.checks, {})
+        k.sent(dn.START, None, 0.0)
+        self.assertEqual(k.verify(dn.START_CHECK_S, None, False, False), [])      # not plugged in: cannot be judged
+        self.assertEqual(k.checks, {})
+
+    def test_start_with_a_guard_is_only_said(self):
+        # the guard may have paused the box on purpose: Plugwhen never sends the start again (it would undo the guard's pause)
+        k = dn.Link()
+        k.sent(dn.START, None, 0.0)
+        self.assertEqual(k.verify(dn.START_CHECK_S, None, False, True, guard=True), [("not_taken", dn.START, None)])
+
+    def test_stop_checked_at_charging(self):
+        k = dn.Link()
+        k.sent(dn.STOP, None, 0.0)
+        self.assertEqual(k.verify(dn.STOP_CHECK_S, None, True, True), [("again", dn.STOP, None)])
+        k.sent(dn.STOP, None, dn.STOP_CHECK_S, again=True)
+        self.assertEqual(k.verify(2 * dn.STOP_CHECK_S, None, True, True), [("not_taken", dn.STOP, None)])
+        k = dn.Link()
+        k.sent(dn.STOP, None, 0.0)
+        self.assertEqual(k.verify(dn.STOP_CHECK_S, None, False, True), [])
+        self.assertEqual(k.checks, {})
+
+    def test_start_replaces_a_stop_check(self):
+        k = dn.Link()
+        k.sent(dn.STOP, None, 0.0)
+        k.sent(dn.START, None, 1.0)
+        self.assertEqual(set(k.checks), {dn.START})
+
+
+class RepeatTests(unittest.TestCase):
+    """Failsafe: while Plugwhen holds a current it sends it again every `repeat` seconds; a give-back ends it."""
+
+    def test_repeat_while_held(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertFalse(k.repeat_due(10.0, 15.0))
+        self.assertTrue(k.repeat_due(15.0, 15.0))
+        k.repeated(15.0)
+        self.assertFalse(k.repeat_due(20.0, 15.0))
+        self.assertFalse(k.repeat_due(100.0, 0.0))                                # no failsafe: never
+        k.sent(dn.CURRENT, 16, 40.0, sensor=10.0, hold=False)                     # given back
+        self.assertFalse(k.repeat_due(100.0, 15.0))
+
+    def test_zero_is_held_too(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 0, 0.0, sensor=16.0)
+        self.assertEqual(k.held, 0)
+        self.assertTrue(k.repeat_due(15.0, 15.0))
+
+
+class FailsafeTests(unittest.TestCase):
+    """A fall-back of the box to its failsafe current is no foreign change: the held value goes out again - once per
+    intervention (else a lasting fight with an automation that sets the same current)."""
+
+    def held(self) -> dn.Link:
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        k.verify(dn.LAG_S, 10.0, None, None)
+        return k
+
+    def test_fallback_value_once(self):
+        k = self.held()
+        self.assertTrue(k.fell_back(6.0, 100.0, fallback=6, refresh=15.0, guard=False))
+        self.assertFalse(k.foreign(6.0, 100.0))                                   # the check of the resend decides now
+        k.sent(dn.CURRENT, 10, 100.0, sensor=6.0)
+        k.verify(100.0 + dn.LAG_S, 10.0, None, None)
+        self.assertFalse(k.fell_back(6.0, 300.0, fallback=6, refresh=15.0, guard=False))   # the second time: someone else
+        self.assertTrue(k.foreign(6.0, 300.0))
+
+    def test_a_resend_after_the_fallback_that_does_not_show_is_someone_else(self):
+        k = self.held()
+        self.assertTrue(k.fell_back(6.0, 100.0, fallback=6, refresh=15.0, guard=False))
+        k.sent(dn.CURRENT, 10, 100.0, sensor=6.0)
+        self.assertEqual(k.verify(100.0 + dn.LAG_S, 6.0, None, None), [])        # not "again": someone else holds 6 A
+        self.assertTrue(k.foreign(6.0, 100.0 + dn.LAG_S))
+
+    def test_overdue_repetition_counts_as_fallback(self):
+        k = self.held()
+        self.assertTrue(k.fell_back(8.0, 100.0, fallback=0, refresh=15.0, guard=False))    # sent 100 s ago, 2 x 15 s overdue
+
+    def test_not_a_fallback(self):
+        k = self.held()
+        k.repeated(95.0)
+        self.assertFalse(k.fell_back(8.0, 100.0, fallback=6, refresh=15.0, guard=False))   # repeated in time, not its value
+        self.assertTrue(k.foreign(8.0, 100.0))
+
+    def test_with_a_guard_a_lower_value_is_the_guard(self):
+        # the guard throttles the same box: Plugwhen must never lift it, a lower value is always respected
+        k = self.held()
+        self.assertFalse(k.fell_back(6.0, 100.0, fallback=6, refresh=15.0, guard=True))
+        self.assertTrue(k.foreign(6.0, 100.0))
+
+    def test_a_raise_while_zero_is_held_is_lowered_again_also_with_a_guard(self):
+        # Plugwhen stopped with 0 A; the box falls back to its failsafe current and would charge from the grid: a lowering
+        # never lifts a throttle of the guard
+        k = dn.Link()
+        k.sent(dn.CURRENT, 0, 0.0, sensor=16.0)
+        k.verify(dn.LAG_S, 0.0, None, None)
+        self.assertTrue(k.fell_back(6.0, 100.0, fallback=6, refresh=15.0, guard=True))
+
+    def test_in_the_lag_nothing_is_judged(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        self.assertFalse(k.foreign(16.0, 5.0))
+        self.assertFalse(k.fell_back(6.0, 5.0, fallback=6, refresh=15.0, guard=False))
+
+    def test_a_new_intervention_may_fall_back_again(self):
+        k = self.held()
+        self.assertTrue(k.fell_back(6.0, 100.0, fallback=6, refresh=15.0, guard=False))
+        k.sent(dn.CURRENT, 16, 200.0, sensor=6.0, hold=False)                      # given back: the intervention ends
+        k.sent(dn.CURRENT, 10, 500.0, sensor=16.0)
+        k.verify(500.0 + dn.LAG_S, 10.0, None, None)
+        self.assertTrue(k.fell_back(6.0, 600.0, fallback=6, refresh=15.0, guard=False))
+
+
+class PersistTests(unittest.TestCase):
+    def test_round_trip(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        k.fs_used = True
+        j = dn.Link()
+        j.load(k.to_dict())
+        self.assertEqual((j.held, j.last, j.before, j.fs_used, j.sent_at), (10, 10, 16.0, True, 0.0))
+        self.assertIn(dn.CURRENT, j.checks)
+
+    def test_garbage_loads_empty(self):
+        j = dn.Link()
+        j.load({"held": "x", "checks": [["nope"]], "last": None})
+        self.assertIsNone(j.held)
+        self.assertEqual(j.checks, {})
+        j.load(None)
+
+
+if __name__ == "__main__":
+    unittest.main()
