@@ -94,7 +94,7 @@ class WeekdayPlan:
     home_charge_share: float | None  # 0..1, None = not enough days with charging
     departure_early: float | None = None  # the early departure (20th percentile): the plan aims at this, not at the median
     departure_preclim: float | None = None  # 0.11.0: the departure pre-climatising aims at (`preclim_departure`)
-    departure_typical: float | None = None  # 0.11.0: only shown: the median with the hour values refined by measured minutes
+    departure_typical: float | None = None  # 0.11.0: only shown: the same time as departure_preclim (display and pre-climatising agree)
 
 
 def quantile_high(values: list[float], q: float = HIGH_QUANTILE) -> float:
@@ -187,7 +187,6 @@ class MobilityModel:
             return WeekdayPlan(weekday, 0, None, None, None, None, None)
         hours = [h for h, _ in self._departures(recs)]
         own = [(h, e) for _, h, e in self._refined(recs)]
-        typical = minutes_hour(median(h for h, _ in own)) if len(own) >= MIN_DEPARTURE_DAYS else None
         if weekday < 5 and sum(1 for _, e in own if e) < PRECLIM_MIN_OWN:
             # few minute values of its own: the workdays together once they have enough minute values (field 11.12.2026:
             # eight Fridays, two of them with a plug pull, stayed at 07:00), or as before with few departures of its own
@@ -217,8 +216,8 @@ class MobilityModel:
             departure_hour=minutes_hour(median(hours)) if len(hours) >= MIN_DEPARTURE_DAYS else None,
             home_charge_share=round(sum(shares) / len(shares), 2) if len(shares) >= MIN_CHARGE_DAYS else None,
             departure_early=minutes_hour(quantile_low(hours)) if len(hours) >= MIN_DEPARTURE_DAYS else None,
-            departure_preclim=preclim_departure(own),
-            departure_typical=typical,
+            departure_preclim=(pre := preclim_departure(own)),
+            departure_typical=pre,   # the display shows the same time as pre-climatising (field 11.12.2026, Thursday)
         )
 
     @classmethod

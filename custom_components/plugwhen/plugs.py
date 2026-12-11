@@ -138,7 +138,7 @@ class PlugLog:
 # ---------- the minute the plug was pulled (0.11.0: the learned departure to the minute) ----------
 
 PULL_KEEP_DAYS = 130                   # a little more than the history the departures are learned from (HISTORY_DAYS)
-BACKFILL_DAYS = 10                     # read from the recorder after a start (it keeps about ten days)
+BACKFILL_DAYS = 14                     # read from the recorder after a start (it keeps about ten days, asked a little more)
 
 
 def strict_pulls(states: list[tuple[datetime, str | None]]) -> list[datetime]:
@@ -153,6 +153,20 @@ def strict_pulls(states: list[tuple[datetime, str | None]]) -> list[datetime]:
         if prev == "on" and s == "off":
             out.append(t)
         prev = s
+    return out
+
+
+def backfill_pulls(states: list[tuple[datetime, str | None]], window_start: datetime) -> list[datetime]:
+    """The pulls in the recorder history after a start: `strict_pulls`, and the oldest row if it is "off" with nothing known
+    before it (the rows before were purged) as a candidate. Not the state the recorder gives for the start of the window (its
+    time is the window start, no change). A candidate counts only where it fits the first trip of its day
+    (history.departure_minute: from 30 min before the hour of the first odometer rise to the end of it), so an "off" of a car
+    that stood unplugged is dropped there."""
+    out = strict_pulls(states)
+    if states:
+        t, s = states[0]
+        if s == "off" and abs((t - window_start).total_seconds()) > 1 and (not out or out[0] != t):
+            out.insert(0, t)
     return out
 
 

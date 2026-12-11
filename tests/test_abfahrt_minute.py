@@ -24,7 +24,7 @@ sys.path.append(str(Path(__file__).resolve().parents[1] / "custom_components" / 
 
 from history import records_from_hourly  # noqa: E402
 from learning import DayRecord, MobilityModel, minutes_hour  # noqa: E402
-from plugs import Pulls, strict_pulls  # noqa: E402
+from plugs import BACKFILL_DAYS, Pulls, backfill_pulls, strict_pulls  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
 
@@ -336,15 +336,17 @@ FIELD_PLUG = [('12-01 09:55:12', 'off'), ('12-01 20:11:14', 'on'), ('12-02 02:01
               ('12-11 07:48:31', 'unavailable'), ('12-11 07:48:31', 'off')]
 
 
-def field_model(until: date, extra: list | None = None) -> MobilityModel:
+def field_model(until: date, extra: list | None = None, plug: list | None = None, skip: set | None = None) -> MobilityModel:
     days = {D(2026, int(md[:2]), int(md[3:])): (km, h) for md, km, h in FIELD_DAYS}
     trips = {d: [(h, km)] for d, (km, h) in days.items() if h is not None and km > 0 and d <= until}
-    seq = [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in FIELD_PLUG]
+    seq = [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in plug or FIELD_PLUG]
     pulls = Pulls()
-    pulls.merge([t for t in strict_pulls(seq) + (extra or []) if t.date() <= until])
+    found = backfill_pulls(seq, seq[0][0] - timedelta(days=1)) if plug else strict_pulls(seq)
+    pulls.merge([t for t in found + (extra or []) if t.date() <= until])
     m = MobilityModel()
     for r in records_from_hourly(odometer(D(2026, 10, 11), until, trips), plug_pulls=pulls.by_day()):
-        m.add_day(r)
+        if r.day not in (skip or set()):   # days of a special trip from the calendar are left out (as the coordinator does)
+            m.add_day(r)
     return m
 
 
@@ -391,6 +393,70 @@ class FieldDataTest(unittest.TestCase):
     def test_weekend_keeps_its_own(self):
         m = field_model(D(2026, 12, 11))
         self.assertEqual(m.plan(5).departure_preclim, 10.0)       # no minute values on Saturdays: as before
+
+
+
+# the recorder on the car's Home Assistant 11.12.2026 (14 days asked, about ten kept): the oldest row is the pull of
+# Tue 01.12. 06:40:24 with nothing before it (purged), then the rest as above
+FIELD_PLUG_OLDEST = [('12-01 06:40:24', 'off')] + FIELD_PLUG[1:]
+
+
+class BackfillTest(unittest.TestCase):
+    def seq(self, rows):
+        return [(datetime(2026, int(t[:2]), int(t[3:5]), int(t[6:8]), int(t[9:11]), int(t[12:14]), tzinfo=TZ), st) for t, st in rows]
+
+    def test_window_is_two_weeks(self):
+        self.assertEqual(BACKFILL_DAYS, 14)
+
+    def test_oldest_row_off_is_a_candidate(self):
+        seq = self.seq(FIELD_PLUG_OLDEST)
+        got = backfill_pulls(seq, datetime(2026, 11, 27, 9, 41, tzinfo=TZ))
+        self.assertEqual(got[0], datetime(2026, 12, 1, 6, 40, 24, tzinfo=TZ))
+        self.assertEqual(got[1:], strict_pulls(seq))
+
+    def test_start_state_of_the_window_is_no_pull(self):
+        # the recorder gives the state at the start of the window with the start as its time: not a change
+        start = datetime(2026, 12, 1, 9, 55, 12, tzinfo=TZ)
+        self.assertNotIn(start, backfill_pulls(self.seq(FIELD_PLUG), start))
+
+    def test_oldest_row_on_or_unknown_is_nothing(self):
+        for st in ("on", "unavailable"):
+            got = backfill_pulls(self.seq([('12-01 06:40:24', st), ('12-01 07:00:00', 'off')]), datetime(2026, 11, 27, tzinfo=TZ))
+            self.assertEqual(got, [datetime(2026, 12, 1, 7, 0, tzinfo=TZ)] if st == "on" else [])
+
+    def test_tuesday_from_the_oldest_row(self):
+        # the candidate fits the first trip (odometer rose in the hour of 06): Tuesdays of the hour of 06 become 06:40
+        for until in (D(2026, 12, 10), D(2026, 12, 11)):
+            with self.subTest(until=until):
+                p = field_model(until, plug=FIELD_PLUG_OLDEST).plan(1)
+                self.assertAlmostEqual(p.departure_preclim, hm(6, 40))
+                self.assertAlmostEqual(p.departure_typical, hm(6, 40))
+                self.assertEqual(p.departure_early, 6.0)            # the charging plan unchanged
+
+    def test_a_candidate_that_does_not_fit_is_dropped(self):
+        # an "off" long before the first trip (the car stood unplugged): no departure, the hour stays
+        rows = [('12-01 03:10:00', 'off')] + FIELD_PLUG[1:]
+        self.assertEqual(field_model(D(2026, 12, 10), plug=rows).plan(1).departure_preclim, 6.0)
+
+
+class DisplaySameAsPreclimTest(unittest.TestCase):
+    """Field 11.12.2026: Thursday 03.12. was a trip from the calendar (left out of the learning), so Thursday has one minute
+    value of its own (10.12. 11:48): pre-climatising took the workdays (07:45), the display the Thursday median (07:00).
+    Both now show the same time."""
+
+    def test_thursday_display_follows_preclim(self):
+        for until in (D(2026, 12, 10), D(2026, 12, 11)):
+            with self.subTest(until=until):
+                p = field_model(until, plug=FIELD_PLUG_OLDEST, skip={D(2026, 12, 3)}).plan(3)
+                self.assertIsNotNone(p.departure_preclim)
+                self.assertEqual(p.departure_typical, p.departure_preclim)
+                self.assertNotEqual(p.departure_typical, 7.0)
+
+    def test_every_weekday_the_same(self):
+        m = field_model(D(2026, 12, 11), plug=FIELD_PLUG_OLDEST)
+        for wd in range(7):
+            p = m.plan(wd)
+            self.assertEqual(p.departure_typical, p.departure_preclim, wd)
 
 
 if __name__ == "__main__":

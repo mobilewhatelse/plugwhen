@@ -143,6 +143,28 @@ class BackfillTest(unittest.TestCase):
         asyncio.run(p._backfill_pulls(v))
         self.assertEqual(v.pulls.by_day(), {})
 
+    def test_from_the_recorder_with_the_oldest_row(self):
+        # the recorder's oldest row is a pull without anything before it (purged): taken as a candidate
+        from unittest import mock
+
+        rows = [("2026-12-01T06:40:24+01:00", "off"), ("2026-12-01T20:11:14+01:00", "on"), ("2026-12-02T02:01:20+01:00", "unavailable"),
+                ("2026-12-02T02:01:21+01:00", "on"), ("2026-12-02T07:51:18+01:00", "off")]
+        states = [SimpleNamespace(state=st, last_changed=datetime.fromisoformat(t)) for t, st in rows]
+
+        class Instance:
+            async def async_add_executor_job(self, fn, *a):
+                return fn(*a)
+
+        v = car()
+        p = plugwhen(v)
+        v.history_at = T
+        with mock.patch("homeassistant.components.recorder.get_instance", lambda hass: Instance()), \
+                mock.patch("homeassistant.components.recorder.history.get_significant_states", lambda *a, **k: {PLUG: states}), \
+                mock.patch.object(co.dt_util, "now", lambda: datetime(2026, 12, 11, 9, 41, tzinfo=TZ)):
+            asyncio.run(p._backfill_pulls(v))
+        self.assertEqual(v.pulls.by_day(), {date(2026, 12, 1): [hm(6, 40)], date(2026, 12, 2): [hm(7, 51)]})
+        self.assertIsNone(v.history_at)   # learned again with the minutes
+
 
 def model_with_mondays(values):
     m = MobilityModel()

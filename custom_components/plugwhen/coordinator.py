@@ -50,7 +50,7 @@ from .history import records_from_hourly, to_km, to_kwh
 from .insight import learning_check
 from .links import pick
 from .inputs import availability_from_attributes, departure_from_state, load_from_hours, merge_available, surplus_from_solar
-from .plugs import BACKFILL_DAYS, PlugLog, Pulls, strict_pulls
+from .plugs import BACKFILL_DAYS, PlugLog, Pulls, backfill_pulls
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
 from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, trip_route_text
@@ -3333,14 +3333,15 @@ class Plugwhen:
         nothing, silently."""
         eid = v.cfg.get(V_PLUGGED)
         now = dt_util.now()
+        start = now - timedelta(days=BACKFILL_DAYS)
         try:
             from homeassistant.components.recorder import get_instance, history
 
             states = await get_instance(self.hass).async_add_executor_job(
-                lambda: history.get_significant_states(self.hass, now - timedelta(days=BACKFILL_DAYS), now, [eid],
+                lambda: history.get_significant_states(self.hass, start, now, [eid],
                                                        significant_changes_only=False, no_attributes=True))
             seq = [(dt_util.as_local(s.last_changed), s.state) for s in states.get(eid, [])]
-            if v.pulls.merge(strict_pulls(seq)):
+            if v.pulls.merge(backfill_pulls(seq, dt_util.as_local(start))):
                 v.pulls.trim(now)
                 self._save_plugs()
                 v.history_at = None   # learn again with the minutes
