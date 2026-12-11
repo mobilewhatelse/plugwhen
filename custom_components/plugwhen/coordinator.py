@@ -1374,6 +1374,8 @@ class Plugwhen:
                 ent = reg.async_get(eid)
                 a[f"sensor_{key[:-7]}"] = fb.sensor_state(st, dt_util.utcnow()) + (f" ({ent.platform})" if ent else "")
             caps = self.wallbox_control(v)
+            if caps.get("variant") == dn.VARIANT:   # 0.11.0: set-up and state of the wallbox driven by services, no names
+                a["wallbox_dienst"] = dn.report(caps, self._svc_link(v), self._direct.get(v.sub_id))
             for role in ("mode", "start", "stop", "trip_time", "trip_energy"):
                 eid = caps.get(role)
                 if isinstance(eid, str):

@@ -186,6 +186,15 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("'switch': 'Schalter an/aus in den geplanten Netz-Viertelstunden'", de)
         self.assertIn("'switch': 'switch on/off in the planned grid quarter hours'", en)
 
+    def test_ready_shows_a_wallbox_driven_by_services(self):
+        # 0.11.0 (experimental): the type and its current setting (an action, shown as such)
+        de = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "de"), ensure_ascii=False)
+        en = json.dumps(build_views([{"name": "X", "ids": ids("x")}], "en"), ensure_ascii=False)
+        self.assertIn("'service': 'Dienst-Steuerung (experimentell): Strom, Start und Stopp über Aktionen'", de)
+        self.assertIn("'service': 'service control (experimental): current, start and stop by actions'", en)
+        self.assertIn("we.get('current_kind') == 'service'", de)
+        self.assertIn("Aktion", de)
+
     def test_only_standard_cards(self):
         views = build_views([{"name": "X", "ids": ids("x")}], "en")
         cards = [c for s in views[0]["sections"] for c in s["cards"]]

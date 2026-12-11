@@ -380,3 +380,11 @@ def on_remove(mine: Any) -> list[tuple[str, str, dict[str, Any]]]:
         c = service_call(mine.get("svc_current"), mine.get("svc_orig"))
         return [c] if c else []
     return []
+
+
+def report(c: dict[str, Any], link: Link, mine: dict[str, Any] | None) -> dict[str, Any]:
+    """For the bug report: the set-up and the state, without a service or entity name (those are free text of the user)."""
+    return {"stopp": c.get("service_stop_kind"), "sensor": bool(c.get("service_sensor")),
+            "bereich_a": [c.get("current_min"), c.get("current_max")], "wiederholen_s": c.get("service_repeat_s"),
+            "rueckfall_a": c.get("service_fallback_a"), "haelt_a": link.held, "gestartet": (mine or {}).get("svc_on"),
+            "offen": sorted(link.checks), "failsafe_genutzt": link.fs_used}

@@ -277,6 +277,18 @@ class RemoveTests(unittest.TestCase):
         self.assertIsNone(dn.service_call(None, 16))
 
 
+class ReportTests(unittest.TestCase):
+    """The bug report: how the box is set up and what is held or open - never a service name (free text of the user)."""
+
+    def test_report(self):
+        k = dn.Link()
+        k.sent(dn.CURRENT, 10, 0.0, sensor=16.0)
+        r = dn.report(dn.caps({**CFG, dn.V_SVC_REPEAT: 15, dn.V_SVC_FALLBACK: 6}), k, {"svc_on": True})
+        self.assertEqual(r, {"stopp": "service", "sensor": True, "bereich_a": [6, 16], "wiederholen_s": 15.0, "rueckfall_a": 6,
+                             "haelt_a": 10, "gestartet": True, "offen": ["current"], "failsafe_genutzt": False})
+        self.assertNotIn("wallbox", str(r))
+
+
 class PersistTests(unittest.TestCase):
     def test_round_trip(self):
         k = dn.Link()
