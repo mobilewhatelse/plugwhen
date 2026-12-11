@@ -353,3 +353,30 @@ class Link:
     def foreign(self, sensor: float | None, now: float) -> bool:
         """Someone else changed the held current (by hand, an automation, the guard): Plugwhen lets go and sets nothing back."""
         return self._judgeable(sensor, now) and not _near(sensor, self.held)
+
+
+def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
+    """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
+    if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not valid_service(_s(svc[0])):
+        return None
+    a = _amp(value)
+    if a is None:
+        return None
+    field = _s(svc[1])
+    domain, name = _s(svc[0]).split(".", 1)
+    return domain, name, {field if valid_field(field) else DEFAULT_FIELD: a}
+
+
+def on_remove(mine: Any) -> list[tuple[str, str, dict[str, Any]]]:
+    """Plugwhen is removed (never on a reload or restart): a stop of its own is taken back once - the start service, or with
+    0 A as the stop the value from before (only when it is known). The current to plan goes back by ladestrom.on_remove."""
+    if not isinstance(mine, dict) or mine.get("svc_on") is not False:
+        return []
+    start = _s(mine.get("svc_start"))
+    if valid_service(start):
+        domain, name = start.split(".", 1)
+        return [(domain, name, {})]
+    if mine.get("svc_orig") is not None:
+        c = service_call(mine.get("svc_current"), mine.get("svc_orig"))
+        return [c] if c else []
+    return []

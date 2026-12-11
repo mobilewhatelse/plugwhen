@@ -161,6 +161,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     from homeassistant.helpers.storage import Store
 
+    from . import dienst as dn
     from . import ladestrom as la
 
     log = logging.getLogger(__name__)
@@ -173,6 +174,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if not isinstance(direct, dict):
         return
     for mine in direct.values():
+        for domain, name, data in dn.on_remove(mine):   # 0.11.0: a stop of Plugwhen's at a wallbox driven by services goes back
+            try:
+                await hass.services.async_call(domain, name, data, blocking=True)
+                log.info("Plugwhen removed: wallbox driven by services given back (%s.%s)", domain, name)
+            except Exception as err:  # noqa: BLE001
+                log.warning("Plugwhen removed: wallbox driven by services not given back: %s", err)
         rec = mine.get(la.KEY) if isinstance(mine, dict) else None
         eid = rec.get("entity") if isinstance(rec, dict) else None
         if not isinstance(eid, str) or "." not in eid:
@@ -184,8 +191,11 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             log.info("Plugwhen removed: charging current of %s left as it is (not sure it is Plugwhen's own value)", eid)
             continue
         domain = eid.split(".", 1)[0]
+        svc = dn.service_call(rec.get("service"), value)   # a wallbox driven by services: its service, the sensor only shows it
         try:
-            if domain in ("select", "input_select"):
+            if svc is not None:
+                await hass.services.async_call(svc[0], svc[1], svc[2], blocking=True)
+            elif domain in ("select", "input_select"):
                 option = la.option_for(value, (st.attributes or {}).get("options"))
                 if option is None:
                     log.warning("Plugwhen removed: %s has no entry with %s A, left as it is", eid, value)

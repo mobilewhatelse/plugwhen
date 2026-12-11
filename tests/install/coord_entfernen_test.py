@@ -99,6 +99,30 @@ class RemoveTests(unittest.TestCase):
         self.assertEqual(hass.calls, [("number", "set_value", {"entity_id": NUM, "value": 16})])
 
 
+class ServiceWallboxTests(unittest.TestCase):
+    """0.11.0: a wallbox driven by services - the current through its service (the sensor only shows it), a stop of
+    Plugwhen's taken back with the start service."""
+
+    SENSOR = "sensor.wb_set_current"
+
+    def test_current_through_the_service(self):
+        hass = FakeHass({self.SENSOR: ("10", {})})
+        remove(hass, {"direct": {"car1": {"amps": {"entity": self.SENSOR, "set": 10, "orig": 16, "seen": True,
+                                                   "service": ["wallbox.set_current", "current"]}}}})
+        self.assertEqual(hass.calls, [("wallbox", "set_current", {"current": 16})])
+
+    def test_not_sure_nothing(self):
+        hass = FakeHass({self.SENSOR: ("8", {})})                                   # changed outside
+        remove(hass, {"direct": {"car1": {"amps": {"entity": self.SENSOR, "set": 10, "orig": 16,
+                                                   "service": ["wallbox.set_current", "current"]}}}})
+        self.assertEqual(hass.calls, [])
+
+    def test_a_stop_goes_back(self):
+        hass = FakeHass({})
+        remove(hass, {"direct": {"car1": {"svc_on": False, "svc_start": "wallbox.enable"}}})
+        self.assertEqual(hass.calls, [("wallbox", "enable", {})])
+
+
 class UnloadWritesNothingTests(unittest.TestCase):
     def test_reload_or_restart_switches_nothing(self):
         hass = FakeHass({NUM: ("6", {})})

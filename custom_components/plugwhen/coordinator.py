@@ -67,6 +67,7 @@ from . import vollladen as vl
 from . import vorklima as vk
 from . import mischbetrieb as mb
 from . import ladestrom as la
+from . import dienst as dn
 from . import sicherheit
 from . import sonnenplan
 from . import sonnenfrist as sf
@@ -378,6 +379,8 @@ class Plugwhen:
                 self.entry.async_create_background_task(self.hass, self._seed_plugs(v), f"{DOMAIN} plug history")
         self._restore_where(plug_data)
         self._unsub = async_track_time_interval(self.hass, self._tick, UPDATE_INTERVAL)
+        if any(dn.configured(v.cfg) for v in self.vehicles.values()):   # 0.11.0: checks and failsafe of a wallbox driven by services
+            self._unsub_svc = async_track_time_interval(self.hass, self._svc_tick, timedelta(seconds=dn.TICK_S))
         watched = {self._load_entity(), self.entry.options.get(O_AVAIL)}
         for v in self.vehicles.values():
             watched |= {v.cfg.get(k) for k in (V_SOC, V_PLUGGED, V_CHARGING, V_DEPARTURE)}
@@ -409,13 +412,14 @@ class Plugwhen:
             self._evcc_session.detach()   # released with detach() (Home Assistant 2026.10+ warns about close())
         self._evcc_session = None
         for unsub in (self._unsub, self._unsub_states, self._pending, getattr(self, "_unsub_meter", None), self._unsub_partner,
-                      getattr(self, "_unsub_mix", None)):
+                      getattr(self, "_unsub_mix", None), getattr(self, "_unsub_svc", None)):
             if unsub:
                 unsub()
         for cancel in list(self._watches.values()):   # open reply watches must not write after unloading
             cancel()
         self._watches.clear()
         self._unsub = self._unsub_states = self._pending = self._unsub_meter = self._unsub_partner = self._unsub_mix = None
+        self._unsub_svc = None
         self._partner_id = None
         # a reload loads the stores at once: a delayed save still waiting (e.g. the plan just written into evcc, a pause just set)
         # would be missing, and the new run would take Plugwhen's own evcc plan for the user's
@@ -1652,6 +1656,8 @@ class Plugwhen:
     def wallbox_control(self, v: Vehicle) -> dict[str, Any]:
         """What the car's wallbox offers, found on its device (the device of the wallbox it is at, the plug or charging sensor).
         The choice by hand per car (switch, charging current; L5) wins over the device - also for a wallbox without a device."""
+        if dn.configured(v.cfg):   # 0.11.0: the type "service" (set by hand per car) wins over everything found on a device
+            return dn.caps(v.cfg, v.cfg.get(V_WALLBOX_SWITCH) or None)
         from homeassistant.helpers import entity_registry as er
 
         def cand(eid: str, domain: str | None = None) -> dict[str, Any]:
@@ -1961,7 +1967,7 @@ class Plugwhen:
         v.throttle = {"lead_min": 0, "p_eff_kw": None, "reason": "not_used", "source": None}
         try:
             variant = self.wallbox_control(v).get("variant") if v.mode == "direct" else None
-            if variant not in ("trip", "mode", "buttons", "switch") or (variant != "trip" and not self._kernel_applies(v)):
+            if variant not in ("trip", "mode", "buttons", "switch", dn.VARIANT) or (variant != "trip" and not self._kernel_applies(v)):
                 return
             if self.pause.active(now):
                 v.throttle["reason"] = "paused"
@@ -2126,6 +2132,8 @@ class Plugwhen:
         give back what Plugwhen set (ladestrom.py, H). Only what Plugwhen set itself is given back, never guessed; a wallbox that
         is not reachable keeps everything for later. `amps`: this current instead of the planned power (L11, the minimum). `hold`: a
         pause gives it back (only the noted reason)."""
+        if caps.get("current_kind") == "service":   # a failsafe fall-back is no change from outside (dienst.py)
+            await self._svc_failsafe(v, caps, now)
         rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
         if not isinstance(rec, dict):
             rec = None
@@ -2156,7 +2164,7 @@ class Plugwhen:
                                   window_until=mb.kind_until(plan, now) if active else None)
         if action in ("restore", "drop") or (action is None and value == "nothing"):
             if action == "restore":
-                await self._write_amps(v, eid, caps, st, value)
+                await self._write_amps(v, eid, caps, st, value, now, hold=False)
                 reason = self._amps_release_reason(v, caps, hold)
                 mine["amps_last"] = {"entity": eid, "a": value, "at": now.isoformat(), "reason": reason}
                 self._diag_action(v, now, f"Ladestrom {value} A zurückgegeben, Grund: {reason}")
@@ -2169,10 +2177,12 @@ class Plugwhen:
                 mine[la.KEY] = work
             v.amps = la.view(work if rec is not None else None, value, eid)
             return None
-        if not await self._write_amps(v, eid, caps, st, value):
+        if not await self._write_amps(v, eid, caps, st, value, now):
             v.amps = la.view(rec, "no_entry", eid)
             return None
         work.update({"entity": eid, "set": value, "at": now.isoformat(), "seen": False})
+        if caps.get("current_kind") == "service":   # for the give-back when Plugwhen is removed (__init__.async_remove_entry)
+            work["service"] = [caps.get("service_current"), caps.get("service_field")]
         work.setdefault("orig", la.amps_of(current))
         mine[la.KEY] = work
         v.amps = la.view(work, "set", eid)
@@ -2315,9 +2325,220 @@ class Plugwhen:
             return [caps["stop"]]
         return []
 
-    async def _write_amps(self, v: Vehicle, eid: str, caps: dict[str, Any], st: Any, amps: Any) -> bool:
+    # ---------- wallbox driven by services (0.11.0, experimental; dienst.py) ----------
+
+    def _svc_link(self, v: Vehicle) -> dn.Link:
+        """What was sent to the car's box and what is still to check (kept with the values of the mode direct)."""
+        links = self.__dict__.setdefault("_svc_links", {})
+        link = links.get(v.sub_id)
+        if link is None:
+            link = dn.Link()
+            link.load((self._direct.get(v.sub_id) or {}).get("svc"))
+            links[v.sub_id] = link
+        return link
+
+    def _svc_keep(self, v: Vehicle, link: dn.Link) -> None:
+        self._direct.setdefault(v.sub_id, {})["svc"] = link.to_dict()
+        self._evcc_store.async_delay_save(self._evcc_data, 5)
+
+    def _svc_amps(self, caps: dict[str, Any]) -> float | None:
+        eid = caps.get("service_sensor")
+        st = self.hass.states.get(eid) if eid else None
+        return dn.as_amps(st.state) if st is not None else None
+
+    def _svc_reachable(self, caps: dict[str, Any]) -> bool:
+        """A box with a sensor is there while the sensor has a value; the switch as the stop: while the switch has one."""
+        if caps.get("service_stop_kind") == dn.STOP_SWITCH:
+            return self._reachable(caps.get("switch"))
+        return not caps.get("service_sensor") or self._svc_amps(caps) is not None
+
+    def _svc_guard(self) -> bool:
+        """The guard is linked: it may throttle or pause the same box, a lower value is always its (Plugwhen never lifts it)."""
+        return bool(self.entry.options.get(O_WAECHTER))
+
+    async def _svc_send(self, v: Vehicle, caps: dict[str, Any], cmd: str, value: Any, now: datetime, hold: bool = True,
+                        again: bool = False) -> str | None:
+        """Call the service of `cmd`; checked later at the sensor or the charging state (`_svc_tick_car`), not by its answer."""
+        c = dn.call(caps, cmd, value)
+        if c is None:
+            return None
+        domain, name, data = c
+        link = self._svc_link(v)
+        sensor = self._svc_amps(caps)
+        await self.hass.services.async_call(domain, name, data, blocking=True)
+        amps = next(iter(data.values())) if data else None
+        link.sent(cmd, amps, now.timestamp(), sensor, hold=hold, again=again)
+        self._svc_keep(v, link)
+        return f"{domain}.{name}" + (f"={amps}" if amps is not None else "")
+
+    async def _svc_onoff(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
+                         force: bool = False) -> str | None:
+        """Start or stop by the plan: the two services (sent only on a change), the wallbox switch of the car, or the current
+        itself (0 A = stop)."""
+        kind = caps.get("service_stop_kind")
+        if kind == dn.STOP_SWITCH and caps.get("switch"):
+            return await self._own(v, caps["switch"], "on" if on else "off", now, force=force)
+        if kind == dn.STOP_SERVICE:
+            if mine.get("svc_on") is on:
+                return None
+            r = await self._svc_send(v, caps, dn.START if on else dn.STOP, None, now)
+            mine["svc_on"] = on
+            if not on:
+                mine["svc_start"] = caps.get("service_start")   # for the give-back when Plugwhen is removed
+            return r
+        return await self._svc_zero(v, caps, mine, now, on)
+
+    async def _svc_zero(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool) -> str | None:
+        """0 A as the stop: stopped with 0 A (held, repeated for the failsafe), started with the planned current (switch
+        "charging current to plan") or the maximum. A current set by someone else meanwhile is theirs: never raised again,
+        a stop (a lowering) is still sent. The value from before is kept for the give-back."""
+        link = self._svc_link(v)
+        if mine.get("svc_on") is None and "svc_orig" not in mine:
+            sensor = self._svc_amps(caps)
+            mine["svc_orig"] = int(sensor) if sensor is not None and sensor >= caps["current_min"] else None
+            mine["svc_current"] = [caps.get("service_current"), caps.get("service_field")]
+        if not on:
+            if mine.get("svc_on") is False:
+                return None
+            r = await self._svc_send(v, caps, dn.CURRENT, 0, now)
+            mine["svc_on"] = False
+            mine.pop("svc_foreign", None)
+            return r
+        if mine.get("svc_foreign"):
+            return None
+        a = caps["current_max"]
+        if v.current_plan:
+            q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+            p_kw = ((v.charge_plan or {}).get("quarters") or {}).get(q)
+            a = la.amps_for(p_kw, self._amps_phases(v, caps, now), caps["current_min"], caps["current_max"])
+        if mine.get("svc_on") is True:
+            at = dt_util.parse_datetime(str(mine.get("svc_at") or ""))
+            if link.held is None or la.same(link.held, a) or (at is not None and now - at < la.MIN_GAP):
+                return None
+        r = await self._svc_send(v, caps, dn.CURRENT, a, now)
+        mine["svc_on"], mine["svc_at"] = True, now.isoformat()
+        return r
+
+    async def _svc_release(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime) -> list[str]:
+        """Learn, off, a pause: a stop of Plugwhen's is taken back (the start service, or the value from before 0 A - only while
+        the box still shows Plugwhen's own value). The current to plan goes back through `_amps_step`."""
+        if mine.get("svc_on") is None:
+            return []
+        out: list[str | None] = []
+        if caps.get("variant") == dn.VARIANT:
+            kind = caps.get("service_stop_kind")
+            link = self._svc_link(v)
+            if kind == dn.STOP_SERVICE and mine.get("svc_on") is False:
+                out.append(await self._svc_send(v, caps, dn.START, None, now))
+            elif kind == dn.STOP_ZERO:
+                sensor = self._svc_amps(caps)
+                back = mine.get("svc_orig") or caps["current_max"]
+                own = sensor is None or (link.last is not None and abs(sensor - link.last) <= 0.5)
+                if own and not mine.get("svc_foreign") and not (sensor is not None and abs(sensor - back) <= 0.5):
+                    out.append(await self._svc_send(v, caps, dn.CURRENT, back, now, hold=False))
+                    self._diag_action(v, now, f"Ladestrom {back} A zurückgegeben (Wallbox mit Dienst-Steuerung)")
+                link.release()
+                self._svc_keep(v, link)
+        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current"):
+            mine.pop(key, None)
+        return [x for x in out if x]
+
+    async def _svc_failsafe(self, v: Vehicle, caps: dict[str, Any], now: datetime) -> str | None:
+        """The box fell back to its failsafe current while Plugwhen holds a value: sent again, once per intervention; the rules
+        of ladestrom.py wait for it to show (no change from outside)."""
+        link = self._svc_link(v)
+        sensor = self._svc_amps(caps)
+        held = link.held
+        if held is None or not link.fell_back(sensor, now.timestamp(), caps.get("service_fallback_a") or 0,
+                                              caps.get("service_repeat_s") or 0.0, self._svc_guard()):
+            return None
+        rec = (self._direct.get(v.sub_id) or {}).get(la.KEY)
+        if isinstance(rec, dict) and rec.get("set") is not None:
+            rec["at"], rec["seen"] = now.isoformat(), False
+        self._diag_action(v, now, f"Wallbox fiel auf {sensor:g} A zurück (Failsafe), {held} A erneut gesendet")
+        return await self._svc_send(v, caps, dn.CURRENT, held, now)
+
+    async def _svc_tick(self, _now: Any = None) -> None:
+        """Every TICK_S: the checks, the failsafe and its repetition of each wallbox driven by services."""
+        now = dt_util.now()
+        for v in list(self.vehicles.values()):
+            if not dn.configured(v.cfg):
+                continue
+            try:
+                await self._svc_tick_car(v, self.wallbox_control(v), now)
+            except Exception as err:  # noqa: BLE001 - a box that does not answer must never stop Plugwhen
+                _LOGGER.debug("Plugwhen: wallbox driven by services of %s: %s", v.name, err)
+
+    async def _svc_tick_car(self, v: Vehicle, caps: dict[str, Any], now: datetime) -> None:
+        link = self._svc_link(v)
+        ts, sensor = now.timestamp(), self._svc_amps(caps)
+        for kind, cmd, value in link.verify(ts, sensor, v.charging, v.plugged, guard=self._svc_guard()):
+            if kind == "again":
+                try:
+                    await self._svc_send(v, caps, cmd, value, now, hold=cmd == dn.CURRENT and link.held == value, again=True)
+                except Exception as err:  # noqa: BLE001
+                    self._svc_failed(v, link, now, err)
+            else:
+                await self._svc_not_taken(v, cmd, value, now)
+        if link.held is None:
+            self._svc_keep(v, link)
+            return
+        if await self._svc_failsafe(v, caps, now):
+            return
+        if link.foreign(sensor, ts):   # by hand, an automation or the guard: its value stays, nothing is repeated over it
+            link.release()
+            mine = self._direct.setdefault(v.sub_id, {})
+            rec = mine.get(la.KEY)
+            if isinstance(rec, dict) and rec.get("set") is not None:
+                rec["foreign"] = True
+            if caps.get("service_stop_kind") == dn.STOP_ZERO:
+                mine["svc_foreign"] = True
+            self._diag_action(v, now, f"Ladestrom auf {sensor:g} A von außen geändert, Plugwhen lässt ihn so")
+        elif link.repeat_due(ts, caps.get("service_repeat_s") or 0.0):
+            c = dn.call(caps, dn.CURRENT, link.held)
+            try:
+                if c is not None:
+                    await self.hass.services.async_call(c[0], c[1], c[2], blocking=True)
+                link.repeated(ts)
+            except Exception as err:  # noqa: BLE001 - waits for the next interval like a sent one
+                link.repeated(ts)
+                self._svc_failed(v, link, now, err)
+        self._svc_keep(v, link)
+
+    def _svc_failed(self, v: Vehicle, link: dn.Link, now: datetime, err: Exception) -> None:
+        if not link.fail_noted:
+            link.fail_noted = True
+            self._diag_action(v, now, f"Wallbox-Dienst fehlgeschlagen: {err_text(err)}")
+            _LOGGER.warning("Plugwhen: service of the wallbox of %s failed: %s", v.name, err)
+
+    async def _svc_not_taken(self, v: Vehicle, cmd: str, value: Any, now: datetime) -> None:
+        """Sent twice and not shown: said once (logbook, log, a notification), then left alone - no lasting fire."""
+        what = {dn.CURRENT: f"Ladestrom {value} A", dn.START: "Start", dn.STOP: "Stopp"}[cmd]
+        self._diag_action(v, now, f"Wallbox-Dienst: {what} nicht angenommen (zweimal gesendet, die Wallbox zeigt es nicht)")
+        _LOGGER.warning("Plugwhen: the wallbox of %s did not take %s (sent twice)", v.name, cmd)
+        de = (self.hass.config.language or "").lower().startswith("de")
+        hint = {dn.CURRENT: ("den Ladestrom", "the charging current"), dn.START: ("den Start", "the start"),
+                dn.STOP: ("den Stopp", "the stop")}[cmd]
+        text = (f"Die Wallbox von {v.name} hat {hint[0]} nicht angenommen (zweimal gesendet). Bitte die Wallbox und die "
+                "Einstellungen der Dienst-Steuerung prüfen (experimentell)." if de else
+                f"The wallbox of {v.name} did not take {hint[1]} (sent twice). Please check the wallbox and the settings of the "
+                "service control (experimental).")
+        if cmd == dn.START and self._svc_guard():
+            text += (" Möglich auch: das Auto ist voll oder der Wächter hält die Wallbox an." if de else
+                     " Also possible: the car is full or the guard holds the wallbox.")
+        try:
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": "Plugwhen", "notification_id": f"{DOMAIN}_service_{v.sub_id}", "message": text})
+        except Exception as err:  # noqa: BLE001 - only a note
+            _LOGGER.debug("Plugwhen: notification not shown: %s", err)
+
+    async def _write_amps(self, v: Vehicle, eid: str, caps: dict[str, Any], st: Any, amps: Any, now: datetime | None = None,
+                          hold: bool = True) -> bool:
         """Write `amps` to the current setting: a number as it is, a list as its entry ("10 A"). A list without that entry is an
-        error in the log, nothing is written (as the guard does: "no entry with 12 A")."""
+        error in the log, nothing is written (as the guard does: "no entry with 12 A"). A wallbox driven by services: its service
+        (`hold` False = a give-back, nothing is held or repeated after it)."""
+        if caps.get("current_kind") == "service":
+            return await self._svc_send(v, caps, dn.CURRENT, amps, now or dt_util.now(), hold=hold) is not None
         if eid.split(".", 1)[0] in ("select", "input_select"):
             opts = caps.get("current_options") or (st.attributes.get("options") if st is not None else None) or []
             option = la.option_for(amps, opts)
@@ -2361,6 +2582,9 @@ class Plugwhen:
                     r = await self._own(v, caps["switch"], "on", now, force=True)
                     st = self.hass.states.get(caps["switch"])
                     switched = bool(r) or bool(st is not None and st.state == "on")
+                elif variant == dn.VARIANT:
+                    r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True)
+                    switched = True
                 elif variant == "buttons" and caps.get("start"):
                     mine = self._direct.setdefault(v.sub_id, {})
                     r = None
@@ -2439,7 +2663,7 @@ class Plugwhen:
                         reachable=self._reachable(caps.get("mode")), amps=caps.get("current_min") if sun_min else None)
                     if r and mixing:
                         self._kernel_switched(v, mine_trip, now)
-                elif variant in ("mode", "buttons", "switch"):
+                elif variant in ("mode", "buttons", "switch", dn.VARIANT):
                     # L3 + L4 (KONZEPT_ALLE_WALLBOXEN): the execution core of the mixed mode - the kind of the quarter hour now
                     # (V1), a minimum time between switches, a window ends at its end, the safety net at the latest start
                     kernel = self._kernel_applies(v)
@@ -2478,6 +2702,10 @@ class Plugwhen:
                         r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
                                                     lambda: self._own(v, caps["switch"], "on" if pick() else "off", now), done,
                                                     reachable=self._reachable(caps.get("switch")), amps=low)
+                    elif variant == dn.VARIANT:   # 0.11.0: services (or the switch, or 0 A) start and stop; the current as for start/stop
+                        r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_mode_ok(v, caps, mine_trip)),
+                                                    lambda: self._svc_onoff(v, caps, mine_trip, now, bool(pick())), done,
+                                                    reachable=self._svc_reachable(caps), amps=low)
                     else:
                         r = await self._amps_around(v, caps, now, sun_min or (grid and self._amps_allowed(v, caps)),
                                                     lambda: self._buttons(v, caps, mine_trip, now, bool(pick())), done, amps=low)
@@ -2509,6 +2737,7 @@ class Plugwhen:
                         await self._set_entity(caps["stop"], None)
                         done.append(caps["stop"])
                     mine.pop("started", None)
+                done += await self._svc_release(v, caps, mine, now)   # 0.11.0: a stop of Plugwhen's is taken back
                 r = await self._amps_step(v, caps, now, False, hold=hold)   # after the mode or stop: no jump to full power before it
                 done += [r] if r else []
                 r = await self._evcc_loadpoint_mode(v, None)
@@ -2534,7 +2763,7 @@ class Plugwhen:
         caps = self.wallbox_control(v)
         variant = caps.get("variant")
         return bool((variant in ("trip", "mode") and caps.get("mode_grid")) or (variant == "buttons" and caps.get("start"))
-                    or (variant == "switch" and caps.get("switch")))
+                    or (variant == "switch" and caps.get("switch")) or variant == dn.VARIANT)
 
     def _speed_up_possible(self, v: Vehicle) -> bool:
         """Would "charge now" change anything? Not if the wallbox is in its grid or next-trip mode already (it then charges as
@@ -2550,9 +2779,11 @@ class Plugwhen:
             return not (st is not None and st.state in {x for x in (caps.get("mode_grid"), caps.get("mode_trip")) if x})
         if variant == "buttons":
             return not self._direct.get(v.sub_id, {}).get("started")
-        if variant == "switch" and caps.get("switch"):
+        if variant in ("switch", dn.VARIANT) and caps.get("switch"):
             st = self.hass.states.get(caps["switch"])
             return not (st is not None and st.state == "on")
+        if variant == dn.VARIANT:
+            return self._direct.get(v.sub_id, {}).get("svc_on") is not True
         return True
 
     def _wallbox_decides_now(self, v: Vehicle) -> bool:

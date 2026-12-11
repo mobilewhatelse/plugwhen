@@ -256,6 +256,27 @@ class FailsafeTests(unittest.TestCase):
         self.assertTrue(k.fell_back(6.0, 600.0, fallback=6, refresh=15.0, guard=False))
 
 
+class RemoveTests(unittest.TestCase):
+    """Plugwhen is removed: a stop of its own is taken back once (the start service, or the value from before 0 A)."""
+
+    def test_start_after_a_stop(self):
+        self.assertEqual(dn.on_remove({"svc_on": False, "svc_start": "wallbox.enable"}), [("wallbox", "enable", {})])
+        self.assertEqual(dn.on_remove({"svc_on": True, "svc_start": "wallbox.enable"}), [])
+        self.assertEqual(dn.on_remove({}), [])
+        self.assertEqual(dn.on_remove(None), [])
+
+    def test_the_value_before_zero(self):
+        mine = {"svc_on": False, "svc_orig": 16, "svc_current": ["wallbox.set_current", "current"]}
+        self.assertEqual(dn.on_remove(mine), [("wallbox", "set_current", {"current": 16})])
+        self.assertEqual(dn.on_remove({**mine, "svc_orig": None}), [])             # not known: left as it is
+        self.assertEqual(dn.on_remove({**mine, "svc_current": ["bad", "x y"]}), [])
+
+    def test_the_current_to_plan(self):
+        self.assertEqual(dn.service_call(["wallbox.set_current", "amps"], 16), ("wallbox", "set_current", {"amps": 16}))
+        self.assertEqual(dn.service_call(["wallbox.set_current", ""], 16), ("wallbox", "set_current", {"current": 16}))
+        self.assertIsNone(dn.service_call(None, 16))
+
+
 class PersistTests(unittest.TestCase):
     def test_round_trip(self):
         k = dn.Link()
