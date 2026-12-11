@@ -319,7 +319,7 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   *Dienst zum Stoppen* (nur beide zusammen; ohne sie stoppt der *Wallbox-Schalter* oder, ohne ihn, 0 A), den *Sensor eingestellter
   Strom*, den Bereich (Standard 6 bis 16 A) und bei einer Box mit Failsafe *erneut senden alle* (kürzer als die Failsafe-Zeit) und
   den *Rückfallstrom*. Damit gewinnt der Typ *Dienst* vor allem, was Plugwhen am Gerät findet. In *Direkt*: außerhalb der geplanten
-  Netz-Viertelstunden gestoppt, darin gestartet, mit *Ladestrom nach Plan* vorher der Strom zur geplanten Leistung (abgerundet,
+  Netz-Viertelstunden gestoppt, darin gestartet, mit *Ladestrom zur Planung* vorher der Strom zur geplanten Leistung (abgerundet,
   im Bereich), am Ende erst Stopp, dann der Strom zurück; Sicherheitsnetz vor der Abfahrt wie bei Start/Stopp, nur Netz im Plan.
   **Geprüft wird am Sensor, nicht an der Antwort der Aktion:** Zeigt die Box einen Befehl nach 30 Sekunden nicht (Start und Stopp:
   am Laden, nach 90 bzw. 60 Sekunden), sendet Plugwhen ihn einmal erneut, danach eine Meldung (Logbuch, Protokoll, Benachrichtigung)
