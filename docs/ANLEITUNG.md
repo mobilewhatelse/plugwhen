@@ -89,6 +89,13 @@ z. B. 11 oder 22 kW und 1,4 kW für einphasig 6 A). Eine bestimmte Marke wird ni
    bis zu dieser Abfahrt zieht Plugwhen davon nicht mehr ab: Der Plan zu dieser Abfahrt lädt sie ohnehin zuerst (vorher zählte sie
    doppelt, und das Auto kam um die Sonne zu kurz an). Die nächste Fahrt bleibt Pflicht; ohne Fahrt wird nichts
    aufgefüllt; das Auffüllen endet kurz vor der Grenze oder beim Abstecken, wie bei mehreren Fahrten. Keine neue Einstellung.
+   **Komfort zuerst mit Sonne (0.11.0):** Nur was die nächste Fahrt braucht (Pflicht), hat die Frist der nächsten Abfahrt und darf
+   aus dem Netz kommen. Der Teil darüber (Komfort, für die Tage danach) gehört zu der Fahrt, die ihn wirklich braucht: Sein
+   Netzanteil kommt so spät wie sinnvoll vor dieser Fahrt (zurückgerechnet in der Zeit, in der das Auto zu Hause ist, mit der
+   bevorzugten Leistung, plus 1 Stunde), davor wird für ihn nur Sonne eingeplant. Mit nur einer Fahrt in diesen Tagen braucht ihn keine
+   Fahrt: nur Sonne. Reicht die Sonne nicht, bleibt der Komfort zum Teil ungeladen, nie unter der Pflicht. Die Next-Trip-Energie der
+   Wallbox und evcc bekommen die Pflicht (plus einen Komfort-Netzanteil, sobald er fällig ist). Ohne Solarprognose oder an einer
+   Start/Stopp-Wallbox ändert sich nichts. Attribute in `ahead`: `deadline`, `grid_from`, `sun_first`, `wish_soc`.
    **Sonnenladeplan (0.11.0):** Die Ansicht *Woche* zeigt eine Grafik für die nächsten 3 bis 7 Tage (so viele wie *Tage auf einmal*,
    mindestens 3): je Tag die nutzbare Sonne (eingeplant und ungenutzt), den Rest aus dem Netz und den Akkustand zur Abfahrt; ein
    oranges „!“ markiert einen Tag mit viel Sonne, die das Auto nicht erreicht, darunter der Grund (Auto meist weg, zu Hause aber dann

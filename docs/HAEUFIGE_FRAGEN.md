@@ -152,6 +152,12 @@ An einem Tag, an dem das Auto tagsüber weg ist, wird mehr Netz geplant. Eine fe
 Mit *Für so viele Tage auf einmal laden* über 1 und nur einer Fahrt in diesen Tagen füllt eine Ladung, die ohnehin beginnt (Akku unter dem Bedarf der Fahrt), jetzt bis zur *Grenze für mehrere Tage* auf (vorher erst ab zwei Fahrten). Die Sonne bis zur Abfahrt wird vom Ziel nicht mehr abgezogen (der Plan
 lädt sie ohnehin zuerst; vorher zählte sie doppelt und das Auto kam um die Sonne zu kurz an). Die nächste Fahrt bleibt Pflicht, ohne Fahrt kein Auffüllen, das Auffüllen endet kurz vor der Grenze oder beim Abstecken. Keine neue Einstellung.
 
+**Warum lädt Plugwhen die nächsten Tage nicht mehr bis zur nächsten Abfahrt aus dem Netz?**
+Mit Solarprognose wird bis zur nächsten Abfahrt nur geladen, was die nächste Fahrt braucht, wenn nötig aus dem Netz. Der Teil für die
+Tage danach kommt zuerst von der Sonne; sein Netzanteil kommt erst so spät wie sinnvoll vor der Fahrt, die ihn wirklich braucht (0.11.0,
+Fall eines Freitags: vorher kamen bis Samstagmittag etwa 30 kWh aus dem Netz, obwohl 4 kWh nötig waren und das Wochenende sonnig war).
+Reicht die Sonne nicht, bleibt dieser Teil zum Teil ungeladen; die nächste Fahrt wird immer geladen.
+
 ## Sonnenladen
 
 **Was ist der Unterschied zwischen *Nur Sonne* und *Sonne plus Mindeststrom*?**

@@ -172,6 +172,12 @@ fills up to the *limit for several days* (before, only with two trips or more). 
 plan charges it first anyway; before, it counted twice and the car came short by about the sun). The next trip stays a must, no trip means no
 fill, the fill ends near the limit or when unplugged. No new setting.
 
+**Why does Plugwhen not charge the days ahead from the grid by the next departure any more?**
+With a solar forecast only what the next trip needs is charged by its departure, from the grid if need be. The part for the days
+after it comes from the sun first; its grid comes only at the latest sensible time before the trip that really needs it (0.11.0,
+case of a Friday: before, about 30 kWh came from the grid by Saturday noon although 4 kWh were needed and the weekend was sunny).
+If the sun is not enough, that part stays partly uncharged; the next trip is always charged.
+
 ## Sun charging
 
 **What is the difference between *Only sun* and *Sun plus minimum current*?**

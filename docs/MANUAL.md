@@ -80,6 +80,13 @@ and lowest, for example 11 or 22 kW and 1.4 kW for one phase at 6 A). Nothing as
    departure is no longer taken off: the plan to that departure charges it first anyway (before, it counted twice and the car came
    short by about the sun). The next trip stays a must; without any trip nothing is filled; the fill ends near the
    limit or when the car is unplugged, as with several trips. No new setting.
+   **Comfort sun first (0.11.0):** only what the next trip needs (must) has the deadline of the next departure and may come from
+   the grid. The part above it (comfort, for the days after) belongs to the trip that really needs it: its grid comes at the
+   latest sensible time before that trip (counted back in the time the car is at home, at the preferred power, plus 1 hour), before
+   that only the sun is planned for it. With only one trip in those days no trip needs it: sun only. If the sun is not enough,
+   comfort stays partly uncharged, never below must. The wallbox's next-trip energy and evcc get must (plus a comfort grid part once
+   it is due). Without a solar forecast or at a start/stop wallbox nothing changes. Attributes in `ahead`: `deadline`, `grid_from`,
+   `sun_first`, `wish_soc`.
    **Sun charging plan (0.11.0):** the view *Week* shows a graphic for the next 3 to 7 days (as many as *days at once*, at least 3):
    per day the usable sun (planned and not used), the rest from the grid and the state of charge at the departure; an orange "!"
    marks a day with much sun that does not reach the car, with the reason below (car mostly away, at home but usually not plugged
