@@ -180,13 +180,17 @@ def horizon_plan(
     days: int | None = None,
     cap_soc: float | None = None,
     plug_share: dict[tuple[int, int], float] | None = None,
+    sun_first: bool = False,
 ) -> dict[str, Any]:
     """The look-ahead over `trips` (see the module text). `soc_kwh`: energy in the battery now (None = unknown).
 
     `days` / `cap_soc` (the settings "charge for several days at once" and its everyday limit): when given, every window charges
     by the rule of the real plan (`voraus.look_ahead`): only below the need of its trip, and then up to the trips of the next
     `days` days, at most `cap_soc` %. In a window without such a charge the sun the real plan leaves to the sun charges
-    (up to the limit; `plug_share` as in the real plan). None = every departure on its own (as before)."""
+    (up to the limit; `plug_share` as in the real plan). None = every departure on its own (as before).
+
+    `sun_first` (0.11.0, as the real plan with a forecast the wallbox can use, voraus.sun_first): a window charges the part above
+    its own trip's need only with its own sun; the grid of a window is only for its own trip."""
     iso = lambda t: t.isoformat() if t else None  # noqa: E731
     result: dict[str, Any] = {"status": "ok", "days": [], "precharge": [], "grid_without_precharge_kwh": 0.0,
                               "grid_with_precharge_kwh": 0.0, "saved_grid_kwh": 0.0, "sun_used": bool(sun_kw)}
@@ -215,10 +219,15 @@ def horizon_plan(
         if days is not None:
             target, limit = _ahead_target(home_from, trips, trip, soc, target, days, cap_soc, capacity_kwh, consumption, eff, sun_kw,
                                           max_kw, plug_share)
+        sun, first, last = _sun_in(home_from, trip.departure, sun_kw, max_kw)
+        if sun_first and limit is not None:
+            own = min(capacity_kwh, max(0.0, trip.km_target * consumption))
+            if target > own:   # the comfort part only with the sun of this window, after the trip's own need
+                spare = max(0.0, sun - max(0.0, own - soc) / eff)
+                target = max(own, min(target, max(soc, own) + spare * eff))
         deficit = max(0.0, target - soc)
         soc_end = max(soc, target)                       # at the end of the window, before the trip
         need = deficit / eff                             # from the wallbox
-        sun, first, last = _sun_in(home_from, trip.departure, sun_kw, max_kw)
         segments = _sun_segments(home_from, trip.departure, sun_kw, max_kw)
         optional = False
         if limit is not None and need < TINY_KWH:

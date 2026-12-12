@@ -22,13 +22,21 @@ comfort part is taken from the grid. Only what can be planned is counted: withou
 plug-in times, plugs.SHARE_MIN_DAYS) no sun is counted at all (0.11.0, `sun_basis` "none") - careful until enough is learned.
 Must is always charged in time. Without a forecast nothing is left out. Sun that comes while the car is plugged in is always used, plan or not: the wallbox's sun mode stays in
 charge and Plugwhen never limits it.
+
+**Comfort sun first (0.11.0, field case 11./12.12.2026):** only must has the deadline of the next departure and may come from the
+grid. The comfort part belongs to the trip that really needs it (`Ahead.deadline`: the trip whose point decides the comfort target;
+none with only one trip - nothing needs it then). Its grid comes only as late as possible before that trip (`Ahead.grid_from`:
+counted back from it in the time the car is at home, at the preferred power, plus `COMFORT_RESERVE`); before it only the sun
+(`sun_first`, the "plan twice" of sonnenfrist.two_stage). Where the sun is not enough comfort stays partly uncharged; never below
+must. Without a forecast (nothing to wait for) the coordinator keeps the rule as before.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
     from .horizon import MIN_SUN_KW, QUARTER, QUARTER_H, Trip, away_hours
@@ -44,6 +52,17 @@ HOLD_BAND = 5.0           # a running fill keeps its target while a newly comput
                           # forecast, the weather and the learning move it a little all the time, and every new value makes a
                           # wallbox with a "next trip" mode stop and plan again
 SUN_TRUST = 0.7           # share of the forecast sun that is counted on (a forecast is no promise, and the car may come home later)
+COMFORT_RESERVE = timedelta(hours=1)   # the comfort grid starts this much earlier than it would need (sonnenfrist.RESERVE)
+MIN_COMFORT_KWH = 0.05    # less comfort than this: nothing to plan
+CUT_MARGIN_KWH = 0.5      # a cut comfort plan is used only when it brings this much more than must (coordinator._fit_ahead)
+
+
+def _utc(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc) if t.tzinfo is not None else t
+
+
+def _in_zone(t_utc: datetime, like: datetime) -> datetime:
+    return t_utc.astimezone(like.tzinfo) if like.tzinfo is not None else t_utc
 
 
 @dataclass(frozen=True)
@@ -57,10 +76,14 @@ class Ahead:
                                    # counted, 0.11.0; before it was "home") or None (no forecast)
     trips: int               # trips counted for comfort
     days: int
+    deadline: datetime | None = None    # 0.11.0: the departure that needs the comfort part (None: no trip needs it, sun only)
+    grid_from: datetime | None = None   # 0.11.0: the comfort part's grid not before this (None: no grid for it)
 
     def as_dict(self) -> dict[str, Any]:
         return {"target_soc": self.target_soc, "filling": self.filling, "must_soc": self.must_soc, "comfort_soc": self.comfort_soc,
-                "sun_kwh": self.sun_kwh, "sun_basis": self.sun_basis, "trips": self.trips, "days": self.days}
+                "sun_kwh": self.sun_kwh, "sun_basis": self.sun_basis, "trips": self.trips, "days": self.days,
+                "deadline": self.deadline.isoformat() if self.deadline else None,
+                "grid_from": self.grid_from.isoformat() if self.grid_from else None}
 
 
 def trips_ahead(trips: list[Trip], first: datetime, days: int) -> list[Trip]:
@@ -151,6 +174,61 @@ def sun_later_kwh(now: datetime, ahead: list[Trip], sun_kw: dict[datetime, float
     return sum(sun_windows_kwh(now, ahead, sun_kw, max_kw, plug_share))
 
 
+def comfort_grid_from(now: datetime, ahead: list[Trip], deadline: datetime | None, kwh: float, pref_kw: float | None) -> datetime | None:
+    """The latest sensible start of the comfort part's grid: counted back from `deadline` (a departure in `ahead`) in the time the
+    car is at home (before the first departure, and between a trip's return and the next departure), `kwh` at the preferred power
+    plus `COMFORT_RESERVE`. `now` when the time at home is not enough (the grid is due). None without a deadline or energy."""
+    if deadline is None or kwh is None or kwh < MIN_COMFORT_KWH or not pref_kw or pref_kw <= 0:
+        return None
+    left = timedelta(hours=float(kwh) / float(pref_kw)) + COMFORT_RESERVE
+    homes: list[tuple[datetime, datetime]] = []
+    prev: Trip | None = None
+    for nxt in sorted(ahead, key=lambda t: _utc(t.departure)):
+        if _utc(nxt.departure) > _utc(deadline):
+            break
+        start = now if prev is None else max(now, prev.departure + timedelta(hours=away_hours(float(prev.km_typical or 0.0))), key=_utc)
+        if _utc(nxt.departure) > _utc(start):
+            homes.append((start, nxt.departure))
+        prev = nxt
+    for start, end in reversed(homes):
+        span = _utc(end) - _utc(start)
+        if span >= left:
+            return _in_zone(_utc(end) - left, end)
+        left -= span
+    return now
+
+
+def sun_first(plan_for: Callable[..., dict[str, Any]], must_kwh: float, wish_kwh: float, now: datetime, departure: datetime,
+              grid_from: datetime | None) -> tuple[dict[str, Any] | None, float, str]:
+    """(plan, energy, why) for a charge with a comfort part: must (`must_kwh`) by `departure` as always, the comfort part above it
+    (up to `wish_kwh`) sun first - its grid not before `grid_from` (None: no grid for it at all). `plan_for(kwh, grid_from=None)`
+    makes a plan to `departure` (plan.make_plan). why:
+
+    * "none" - no comfort part: (None, must, "none"), the plan as always;
+    * "grid_now" - `grid_from` is reached: (None, wish, "grid_now"), the plan as always for the whole wish (the trip that needs it
+      is close);
+    * "sun" / "late_grid" - a plan in which the comfort part takes only the sun and, with "late_grid", the grid from `grid_from` on.
+      Planned in two steps (sonnenfrist.two_stage): the whole wish with the grid held back; if that does not fit, what fits of it
+      (at least must plus `CUT_MARGIN_KWH`); else the plan for must alone as always. The energy is never below must."""
+    must_kwh, wish_kwh = max(0.0, float(must_kwh or 0.0)), max(0.0, float(wish_kwh or 0.0))
+    if wish_kwh - must_kwh < MIN_COMFORT_KWH:
+        return None, must_kwh, "none"
+    if grid_from is not None and _utc(grid_from) <= _utc(now):
+        return None, wish_kwh, "grid_now"
+    late = grid_from if grid_from is not None and _utc(grid_from) < _utc(departure) else departure
+    why = "late_grid" if late is not departure else "sun"
+    plan = plan_for(wish_kwh, grid_from=late)
+    if plan.get("status") == "planned":
+        return plan, wish_kwh, why
+    fit = math.floor(float(plan.get("planned_kwh") or 0.0) * 10.0) / 10.0
+    fit = min(wish_kwh, fit)
+    if fit > must_kwh + CUT_MARGIN_KWH:
+        cut = plan_for(fit, grid_from=late)
+        if cut.get("status") == "planned":
+            return cut, fit, why
+    return plan_for(must_kwh), must_kwh, why
+
+
 def decide(soc: float | None, must_soc: float, comfort_soc: float, filling: bool, plugged: bool | None) -> tuple[float, bool]:
     """(target now, fill running). Starts below must, fills to comfort, ends there or when the car is unplugged."""
     if soc is None or comfort_soc <= must_soc + START_MARGIN:
@@ -165,15 +243,17 @@ def decide(soc: float | None, must_soc: float, comfort_soc: float, filling: bool
 def look_ahead(now: datetime, trips: list[Trip], first: datetime | None, soc: float | None, must_soc: float, *, days: int,
                cap_soc: float, capacity_kwh: float, consumption: float, efficiency: float, filling: bool, plugged: bool | None,
                sun_kw: dict[datetime, float] | None = None, max_kw: float = 11.0, held_soc: float | None = None,
-               plug_share: dict[tuple[int, int], float] | None = None) -> Ahead:
+               plug_share: dict[tuple[int, int], float] | None = None, pref_kw: float | None = None) -> Ahead:
     """The target for now. `must_soc` = the target of the next departure as planned so far (with the weekly full charge, if any).
-    `held_soc` = the target of the fill that is running (None = none). The result is never below `must_soc`."""
+    `held_soc` = the target of the fill that is running (None = none). The result is never below `must_soc`. `pref_kw` (the
+    preferred power of the plan): with it the comfort part's latest grid start is computed (`Ahead.grid_from`)."""
     days = max(1, min(MAX_DAYS, int(days)))
     ahead = trips_ahead(trips, first, days) if first is not None else []
     if days <= 1 or not ahead or capacity_kwh <= 0 or consumption <= 0:
         return Ahead(round(must_soc, 1), False, round(must_soc, 1), round(must_soc, 1), 0.0, None, len(ahead), days)
     limit = max(cap_soc, must_soc)
     per_kwh = max(0.1, efficiency) / capacity_kwh * 100.0
+    deciding = None   # the trip whose point decides the comfort target (0.11.0: its deadline); None with one trip only
     if len(ahead) == 1:
         # one trip only (0.11.0): a charge from the grid that starts anyway goes up to the limit for several days. The sun until
         # that departure is not taken off: the plan to this very departure fills with it itself (review 01.12.2026, fund 6 - taken
@@ -187,11 +267,19 @@ def look_ahead(now: datetime, trips: list[Trip], first: datetime | None, soc: fl
         # the sun helps a trip only if it comes before that trip: for every trip its own need minus the sun of the home windows
         # before it, and the largest of these counts (sun after the long trip in the middle does not make that trip shorter)
         windows = [w * SUN_TRUST for w in sun_windows_kwh(now, ahead, sun_kw, max_kw, plug_share)]
-        with_sun = max(must_soc, min(limit, max(pt - sum(windows[:k]) * per_kwh for k, pt in enumerate(points))))
+        values = [pt - sum(windows[:k]) * per_kwh for k, pt in enumerate(points)]
+        with_sun = max(must_soc, min(limit, max(values)))
         sun = sum(windows)
+        k = max(range(len(values)), key=values.__getitem__)
+        deciding = ahead[k] if k > 0 else None   # the first trip's own point is must
     if filling and held_soc is not None and abs(with_sun - held_soc) < HOLD_BAND:
         with_sun = max(must_soc, held_soc)   # the running fill keeps its target
     target, filling = decide(soc, must_soc, with_sun, filling, plugged)
     target = max(target, must_soc)
+    deadline = deciding.departure if deciding is not None and target > must_soc + 0.05 else None
+    grid_from = None
+    if deadline is not None and pref_kw:
+        kwh = max(0.0, target - max(must_soc, soc if soc is not None else must_soc)) / per_kwh
+        grid_from = comfort_grid_from(now, ahead, deadline, kwh, pref_kw)
     return Ahead(round(target, 1), filling, round(must_soc, 1), round(comfort, 1), round(sun, 1),
-                 ("plug_times" if plug_share is not None else "none") if sun_kw else None, len(ahead), days)
+                 ("plug_times" if plug_share is not None else "none") if sun_kw else None, len(ahead), days, deadline, grid_from)

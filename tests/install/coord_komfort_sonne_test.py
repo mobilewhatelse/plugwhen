@@ -117,7 +117,8 @@ class FieldCaseTests(unittest.TestCase):
         p._trip_at = lambda v, dep: None
         v.model = SimpleNamespace(plan=lambda wd: co.WeekdayPlan(wd, 0, None, None, None, None, None))
         target, _week, reason, _lasts = p.evcc_plan_inputs(v, NOW)
-        self.assertTrue(target is None or target["target_soc"] <= MUST_SOC + 0.5, target)
+        self.assertIsNone(target)                                        # before: 97.6 % by Saturday 12:00 into evcc
+        self.assertEqual(reason, "covered")
 
     def test_without_a_forecast_as_before(self):
         p, v, must, plan = self.run_case(sun=False)
@@ -167,6 +168,30 @@ class NearDeadlineTests(unittest.TestCase):
             self.assertFalse(any(q < gf and k == "grid" for q, k in plan["quarter_kinds"].items()))
         want, _by = co.Plugwhen._trip_target(v)
         self.assertAlmostEqual(want, v.need.charge_kwh)                  # the late grid part goes to the wallbox too
+
+    def test_the_grid_for_comfort_comes_as_late_as_possible(self):
+        # Monday 18:00, the same trips, everyday limit 60 %: the comfort part needs about 5.6 hours, 1.2 of them after the return
+        now = datetime(2026, 12, 14, 18, 0, tzinfo=TZ)
+        dep = datetime(2026, 12, 15, 6, 0, tzinfo=TZ)
+        p, v = bare(), car(30.0)
+        v.cfg[V_DAILY_CAP] = 60
+        p._trips = lambda v, now, capacity: [Trip(dep, 10.0, 110.0, 12.0), Trip(dep.replace(hour=11), 250.0, 350.0, 250.0)]
+        v.departure = dep
+        v.need = v.need_must = Need(110.0, 110 * CONS, round(110 * CONS / CAP * 100, 1),
+                                    round((110 * CONS / CAP * 100 - 30.0) / 100 * CAP / EFF, 1), True, "plus")
+        p._look_ahead(v, now, {}, 11.0)
+        gf = datetime.fromisoformat(v.ahead["grid_from"])
+        self.assertTrue(now < gf < dep, gf)
+
+        def plan_for(kwh, grid_from=None):
+            return make_plan(now, dep, kwh, 11.0, 1.4, available_kw={}, pref_kw=4.0, grid_from=grid_from)
+        wish = v.need.charge_kwh
+        plan = p._fit_ahead(v, plan_for, sun_first=(now, dep))
+        self.assertEqual(v.ahead["sun_first"], "late_grid")
+        self.assertEqual(plan["status"], "planned")
+        self.assertAlmostEqual(v.need.charge_kwh, wish)
+        self.assertFalse(any(q < gf for q in plan["quarters"]))         # nothing before the late start
+        self.assertAlmostEqual(co.Plugwhen._trip_target(v)[0], wish)
 
 
 if __name__ == "__main__":

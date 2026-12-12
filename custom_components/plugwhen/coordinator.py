@@ -1898,7 +1898,11 @@ class Plugwhen:
     def _trip_target(v: Vehicle) -> tuple[float | None, datetime | None]:
         """(energy, departure) for a next-trip wallbox. A charge ahead cut to what fits: the wallbox gets the whole wish and
         charges as much as it can; charged the evening before: by that departure."""
-        want = (v.ahead or {}).get("wanted_kwh") or (v.need.charge_kwh if v.need else None)
+        a = v.ahead or {}
+        if a.get("sun_first") in ("sun", "late_grid") and a.get("trip_kwh") is not None:
+            want = float(a["trip_kwh"])   # 0.11.0: must and the allowed comfort grid only, the sun comes through the sun mode
+        else:
+            want = a.get("wanted_kwh") or (v.need.charge_kwh if v.need else None)
         by = dt_util.parse_datetime(str((v.pre_evening or {}).get("by") or "")) or v.departure
         return want, by
 
@@ -2998,7 +3002,8 @@ class Plugwhen:
             t = compute_need(self._plan_for(v, dep, weekday), v.reserve_km, None, capacity, v.consumption,
                              learn_km=v.learn_km or cal, long_days=self._long_days(v, dep), min_soc=self._min_soc(v), mode=self._need_mode(v)).target_soc
             if dep is not None and dep == v.departure and v.need is not None and v.need.source in ("ahead", "evening_before"):
-                t = max(t, (v.ahead or {}).get("wanted_soc") or v.need.target_soc)   # a fill for several days: evcc charges to it too
+                a = v.ahead or {}
+                t = max(t, a.get("grid_soc") or a.get("wanted_soc") or v.need.target_soc)   # a fill for several days: evcc charges to it too
             if dep is not None and v.weekly_full and self._weekly_applies(v, now, dep):   # once a week full also into evcc
                 t = max(t, v.weekly_target)
             return t
@@ -3021,7 +3026,7 @@ class Plugwhen:
         if a.get("filling") and v.departure is not None and v.need_must is not None:
             # a fill for several days runs: evcc charges to it by the next departure - also once the next trip alone is
             # covered (the look-ahead below only knows the next trips' own targets and would say "covered")
-            want = a.get("wanted_soc") or a.get("target_soc")
+            want = a.get("grid_soc") or a.get("wanted_soc") or a.get("target_soc")   # 0.11.0: comfort sun first - evcc only the grid part
             if want and float(want) > v.need_must.target_soc + 0.5:
                 return {"departure": v.departure, "target_soc": float(want)}, week, "planned", None
         if h.get("status") != "ok":
@@ -3877,7 +3882,8 @@ class Plugwhen:
                 pref_kw=pref, others_kw=others, blocked=blocked, pref_kw2=own_pref if own_pref < pref else None, early=early,
                 grid_from=grid_from)
 
-        v.charge_plan = self._fit_ahead(v, plan_for)
+        # 0.11.0: the comfort part sun first - only with a forecast the wallbox can carry out (without one: as before)
+        v.charge_plan = self._fit_ahead(v, plan_for, (now, plan_departure) if avail is not None and plan_avail is not None else None)
         # the deadline (F) only needs a forecast to exist; its late plan comes from plan_for, so a start/stop wallbox stays grid only
         v.charge_plan = self._deadline_plan(v, now, v.charge_plan, plan_for, plan_departure, avail, min(pref, own_pref))
         v.weekly_bonus = self._weekly_bonus(v, now, avail, max_kw)
@@ -3960,10 +3966,19 @@ class Plugwhen:
             v.plug_share_cache = (key, v.plug_log.share_by_hour(now))
         return v.plug_share_cache[1]
 
-    def _fit_ahead(self, v: Vehicle, plan_for) -> dict[str, Any]:
-        """The plan for the need. A charge for several days (or for tomorrow's later trip) that does not fit before the departure (little time, or the peak
+    def _fit_ahead(self, v: Vehicle, plan_for, sun_first: tuple[datetime, datetime | None] | None = None) -> dict[str, Any]:
+        """The plan for the need. `sun_first` (now, plan departure; 0.11.0, only with a forecast the wallbox can use): the comfort
+        part of a charge for several days sun first (`_comfort_sun_first`). A charge for several days (or for tomorrow's later trip) that does not fit before the departure (little time, or the peak
         limit) is cut to what fits: the plan must never say "cannot be reached" because of the days after the next trip. If
         not even the next trip fits, the plan is the one for the next trip alone and says so, as before."""
+        if sun_first is not None and v.need.source == "ahead":
+            try:
+                plan = self._comfort_sun_first(v, plan_for, *sun_first)
+            except Exception as err:  # noqa: BLE001 - as before: the plan for the whole wish
+                _LOGGER.debug("Plugwhen: comfort sun first of %s not computed: %s", v.name, err)
+                plan = None
+            if plan is not None:
+                return plan
         plan = plan_for(v.need.charge_kwh)
         if v.need.source not in ("ahead", "evening_before") or plan.get("status") != "infeasible" or v.need_must is None:
             return plan
@@ -4067,7 +4082,7 @@ class Plugwhen:
                 days=int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1), cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)),
                 capacity_kwh=capacity, consumption=v.consumption, efficiency=eff, filling=filling, plugged=v.plugged,
                 sun_kw=avail, max_kw=max_kw, held_soc=float(held) if isinstance(held, (int, float)) else None,
-                plug_share=self._plug_share(v, now))
+                plug_share=self._plug_share(v, now), pref_kw=self._ahead_pref(v, max_kw))
         except Exception as err:  # noqa: BLE001 - the look-ahead must never disturb the plan for the next trip
             _LOGGER.debug("Plugwhen: charging ahead of %s failed: %s", v.name, err)
             return
@@ -4083,6 +4098,43 @@ class Plugwhen:
         if a.target_soc > v.need.target_soc + 0.05:
             charge = max(0.0, (a.target_soc - v.soc) / 100.0 * capacity) / max(0.1, eff)
             v.need = replace(v.need, target_soc=a.target_soc, charge_kwh=round(charge, 1), source="ahead")
+
+    def _ahead_pref(self, v: Vehicle, max_kw: float) -> float:
+        """The preferred power the comfort part's latest grid start is counted with (as the plan spreads, `_pref_kw`); the car's own
+        preferred power when that cannot be read."""
+        try:
+            return float(self._pref_kw(v, max_kw))
+        except Exception:  # noqa: BLE001 - only moves the comfort grid's start
+            return float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF))
+
+    def _comfort_sun_first(self, v: Vehicle, plan_for, now: datetime, plan_departure: datetime | None) -> dict[str, Any] | None:
+        """0.11.0 (field case 11./12.12.2026): only must has the deadline of the next departure; the comfort part of a charge for
+        several days is planned sun first - its grid not before `ahead.grid_from` (late before the trip that needs it, `deadline`),
+        none at all when no trip needs it (voraus.sun_first). The need becomes must plus what the plan brings for comfort; the
+        wallbox (next trip) and evcc get must plus only the comfort grid that is allowed (`trip_kwh`, `grid_soc`), the sun comes
+        through the sun mode. None: the plan as before (no comfort part, or its grid is due)."""
+        a, wish, must = v.ahead or {}, v.need, v.need_must
+        if plan_departure is None or must is None or v.soc is None:
+            return None
+        gf = dt_util.parse_datetime(str(a.get("grid_from") or "")) if a.get("deadline") else None
+        if a.get("deadline") and gf is None:   # a trip needs it but its start is not known: as before
+            return None
+        plan, kwh, why = voraus.sun_first(plan_for, must.charge_kwh, wish.charge_kwh, now, plan_departure, gf)
+        if plan is None:
+            if why == "grid_now":
+                v.ahead = {**a, "sun_first": why}
+            return None
+        capacity = float(v.cfg.get(V_CAPACITY) or 60.0)
+        if kwh > must.charge_kwh + 0.05:
+            reach = v.soc + kwh * max(0.1, self.efficiency_of(v)) / capacity * 100.0
+            v.need = replace(wish, charge_kwh=round(kwh, 1), target_soc=round(max(must.target_soc, min(wish.target_soc, reach)), 1))
+        else:
+            v.need = must
+        late = why == "late_grid"
+        v.ahead = {**a, "sun_first": why, "target_soc": v.need.target_soc, "wish_soc": wish.target_soc, "wish_kwh": wish.charge_kwh,
+                   "trip_kwh": v.need.charge_kwh if late else must.charge_kwh,
+                   "grid_soc": v.need.target_soc if late else must.target_soc}
+        return plan
 
     def _evening_before(self, v: Vehicle, now: datetime) -> None:
         """Tomorrow's later trip (after the car came back) is charged now, in the standing time before the first trip (vorabend.py).
@@ -4279,7 +4331,8 @@ class Plugwhen:
                 efficiency=self.efficiency_of(v), pref_kw=float(v.cfg.get(V_CHARGE_PREF, DEFAULT_CHARGE_PREF)),
                 # the same rule as the real plan (_look_ahead): several days at once, up to the everyday limit
                 days=None if getattr(self, "_ahead_off", False) else int(v.cfg.get(V_DAYS_AHEAD, voraus.DEFAULT_DAYS) or 1),
-                cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)), plug_share=self._plug_share(v, now))
+                cap_soc=float(v.cfg.get(V_DAILY_CAP, voraus.DEFAULT_CAP)), plug_share=self._plug_share(v, now),
+                sun_first=avail is not None and self._sun_exec(v))   # 0.11.0: the comfort part sun first, as the real plan
         except Exception as err:  # noqa: BLE001 - a look-ahead that fails must never disturb the plan
             _LOGGER.debug("Plugwhen: look-ahead of %s failed: %s", v.name, err)
             return None

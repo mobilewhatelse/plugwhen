@@ -550,9 +550,13 @@ class WeekendTests(unittest.TestCase):
         w = Weekend(FRI, 30.0, dull(FRI), days_ahead=3, cap=100.0).run()
         self.check_monday(w)
         first = w.plans[0][1]
-        self.assertGreater(first["needed_kwh"], 40.0)   # the fill for three days (to 100 %) is part of the plan to Monday
+        # 0.11.0 (comfort sun first, field case 11./12.12.2026): until then the fill for three days (to 100 %, over 40 kWh) was
+        # part of the plan to Monday and its grid came from Sunday evening. Now only Monday's need has Monday's deadline; the
+        # comfort part for Tuesday and Wednesday takes the weekend sun and its grid comes late before the trip that needs it
+        must_kwh = (w.left[0]["must"] - 30.0) / 100.0 * CAP / EFF
+        self.assertLessEqual(first["needed_kwh"], must_kwh + 0.5)
         gf = datetime.fromisoformat(first["deadline"]["grid_from"])
-        self.assertEqual(gf.weekday(), 6)                # a big need: the grid from Sunday evening, not from Friday
+        self.assertEqual(gf.date(), MON0.date())         # the grid only in the Monday night, not from Friday
         self.assertEqual(w.grid(FRI, gf), 0.0)
 
 
