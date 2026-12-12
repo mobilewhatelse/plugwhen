@@ -73,7 +73,7 @@ T = {
         nx_ready="Bereit für {d}", nx_to="Bis {d} auf {p} %", nx_charge="{w} laden nötig – für {d}", nx_sun="{w} mit Sonne vorladen",
         nx_before="Wird schon vorher geladen", nx_unreach="Voller Akku reicht nicht ganz", nx_soc="Ladestand jetzt",
         nx_target="Ziel {p} %", nx_for_km="für {km} km", nx_plugged="angesteckt", nx_unplugged="nicht angesteckt",
-        nx_dep="Abfahrt {t}", nx_dep_typ="Abfahrt ca. {a} · bereit bis {b}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
+        nx_dep="Abfahrt {t}", nx_dep_typ="Abfahrt ca. {a} · bereit bis {b}", nx_ahead="im Voraus bis {p} % ({n} Tage)", nx_ahead_sun="mit Sonne bis {p} % ({n} Tage)", nx_latest="spätestens ab {t} · {kw} kW",
         nx_full="volle Leistung ab {t}", nx_missing="fehlen {kwh} kWh", nx_sun_win="Sonne {a}–{b}", nx_sun_kwh="{kwh} kWh vorladen",
         nx_by="bis {t} · {kwh} kWh", nx_to_min="Bis {d} mindestens {m} %", nx_goal_head="geladen wird auf {p} %",
         nx_min="mindestens {p} %", nx_goal="Ziel {p} %",
@@ -126,7 +126,7 @@ T = {
         nx_ready="Ready for {d}", nx_to="{p} % by {d}", nx_charge="Charging needed {w} – for {d}", nx_sun="Charge ahead with the sun {w}",
         nx_before="Charged beforehand", nx_unreach="A full battery is not quite enough", nx_soc="state of charge now",
         nx_target="target {p} %", nx_for_km="for {km} km", nx_plugged="plugged in", nx_unplugged="not plugged in",
-        nx_dep="leaves {t}", nx_dep_typ="leaves about {a} · ready by {b}", nx_ahead="ahead up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
+        nx_dep="leaves {t}", nx_dep_typ="leaves about {a} · ready by {b}", nx_ahead="ahead up to {p} % ({n} days)", nx_ahead_sun="with the sun up to {p} % ({n} days)", nx_latest="latest from {t} · {kw} kW",
         nx_full="full power from {t}", nx_missing="{kwh} kWh missing", nx_sun_win="sun {a}-{b}", nx_sun_kwh="charge {kwh} kWh ahead",
         nx_by="by {t} · {kwh} kWh", nx_to_min="At least {m} % by {d}", nx_goal_head="charging to {p} %",
         nx_min="at least {p} %", nx_goal="target {p} %",
@@ -903,7 +903,10 @@ def chart_next(now: datetime, *, soc: float | None, plugged: bool | None, target
     elif dep_s:
         row1.append(("fahne", t["nx_dep"].format(t=dep_s), ui.AKZENT))
     ah = ahead or {}
-    if ah.get("filling") and _f(ah, "target_soc") is not None:
+    if ah.get("filling") and ah.get("sun_first") in ("sun", "late_grid") and _f(ah, "wish_soc") is not None:
+        # 0.11.0: the comfort part sun first - the wish, reached only with the sun (its grid comes late before the trip needing it)
+        row1.append(("uhr", t["nx_ahead_sun"].format(p=_pct(_f(ah, "wish_soc")), n=ah.get("days") or "–"), ui.SONNE))
+    elif ah.get("filling") and _f(ah, "target_soc") is not None:
         row1.append(("uhr", t["nx_ahead"].format(p=_pct(_f(ah, "target_soc")), n=ah.get("days") or "–"), ui.AKZENT))
     for cr in ui.chip_zeilen(4, row1):
         body.append(ui.chips(4, y, cr))

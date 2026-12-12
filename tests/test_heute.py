@@ -506,6 +506,18 @@ class NextDepartureTests(unittest.TestCase):
                                       ahead={"filling": True, "target_soc": 80, "days": 3})
         self.assertIn("im Voraus bis 80 % (3 Tage)", alt)
 
+    def test_comfort_sun_first_chip(self):
+        """0.11.0: the comfort part sun first - the chip names the wish and that it comes with the sun."""
+        for lang, word in (("de", "mit Sonne bis 98 % (3 Tage)"), ("en", "with the sun up to 98 % (3 days)")):
+            svg, alt = heute.chart_next(NOW, soc=46.0, plugged=True, target_soc=50.9, km=None, departure=at(1, 12), lang=lang,
+                                        ahead={"filling": True, "target_soc": 50.9, "wish_soc": 97.6, "days": 3, "sun_first": "sun"})
+            valid(svg)
+            self.assertIn(word, alt)
+            self.assertNotIn("Voraus bis 51", alt)
+        _svg, alt = heute.chart_next(NOW, soc=46.0, plugged=True, target_soc=50.9, km=None, departure=at(1, 12), lang="de",
+                                     ahead={"filling": True, "target_soc": 97.6, "days": 3, "sun_first": "grid_now"})
+        self.assertIn("im Voraus bis 98 % (3 Tage)", alt)                # the grid is due: as before
+
     def test_at_least_and_charged_to(self):
         """Several days at once: the plan charges above the need of the next departure - both values, two marks."""
         for lang, words in (("de", ("Bis morgen 07:30 mindestens 53 % – geladen wird auf 95 %", "mindestens 53 %", "für 108 km",
