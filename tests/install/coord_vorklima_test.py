@@ -154,6 +154,19 @@ class OnceTests(unittest.TestCase):
         self.assertEqual(run(p, v, IN)["state"], "skipped")
         self.assertEqual(starts(p), [])
 
+    def test_a_shared_plug_without_a_location_is_skipped(self):
+        # review 14.12.2026, K3: two cars with the same plug sensor and no location: the absent one is not "plugged in"
+        p, v = plugwhen(), car(**{co.V_PLUGGED: "binary_sensor.wb_plug"})
+        other = co.Vehicle("sub2", "Zweites", {co.V_PLUGGED: "binary_sensor.wb_plug"})
+        p.vehicles = {"sub": v, "sub2": other}
+        out = run(p, v, IN)
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "shared_plug"))
+        self.assertEqual(starts(p), [])
+        p, v = plugwhen({"device_tracker.car": "home"}), car(**{co.V_PLUGGED: "binary_sensor.wb_plug",
+                                                                  co.V_PRESENCE: "device_tracker.car"})
+        p.vehicles = {"sub": v, "sub2": other}
+        self.assertEqual(run(p, v, IN)["state"], "started")                        # with a location: as before
+
     def test_learned_allowed_by_option(self):
         p, v = plugwhen(), car(**{co.V_PRECLIM_LEARNED: True})
         v.departure_source = "learned"

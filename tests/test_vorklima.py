@@ -83,6 +83,15 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(decide(now, driving=True)["reason"], "driving")
         self.assertEqual(decide(now, action_state="unavailable")["reason"], "unavailable")
 
+    def test_a_shared_plug_without_a_location_is_skipped(self):
+        # review 14.12.2026, K3: one plug sensor for two cars says nothing about which of them is plugged in
+        now = DEP - timedelta(minutes=10)
+        out = decide(now, home=None, shared_plug=True)
+        self.assertEqual((out["state"], out["reason"]), ("skipped", "shared_plug"))
+        self.assertIn("shared_plug", vk.REASONS)
+        self.assertIn("shared_plug", vk.SKIP_TOLD)
+        self.assertEqual(decide(now, home=None)["state"], "start")                 # not shared: the plug tells, as before
+
     def test_departure_sources(self):
         now = DEP - timedelta(minutes=10)
         self.assertEqual(decide(now, departure=None)["reason"], "no_departure")
