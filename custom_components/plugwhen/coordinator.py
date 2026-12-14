@@ -2480,6 +2480,19 @@ class Plugwhen:
             return r
         return await self._svc_zero(v, caps, mine, now, on, full=full)
 
+    def _svc_started(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any]) -> bool:
+        """Is the box started by Plugwhen now (review 14.12.2026, K5: "charge now" and the safety check count only that)? The
+        switch: on; the services: the start was sent; 0 A as the stop: the maximum is held, not someone else's value."""
+        kind = caps.get("service_stop_kind")
+        if kind == dn.STOP_SWITCH:
+            st = self.hass.states.get(caps.get("switch") or "-")
+            return st is not None and st.state == "on"
+        if kind == dn.STOP_SERVICE:
+            return mine.get("svc_on") is True
+        held = self._svc_link(v).held
+        return (mine.get("svc_on") is True and not mine.get("svc_foreign") and held is not None
+                and la.same(held, caps["current_max"]))
+
     async def _svc_zero(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
                         full: bool = False) -> str | None:
         """0 A as the stop: stopped with 0 A (held, repeated for the failsafe), started with the planned current (switch
@@ -2710,11 +2723,11 @@ class Plugwhen:
                     switched = bool(r) or bool(st is not None and st.state == "on")
                 elif variant == dn.VARIANT:
                     r, switched = None, False
+                    mine = self._direct.setdefault(v.sub_id, {})
                     if self._svc_reachable(caps):   # review 14.12.2026, K1: nothing blind, one warning per series of errors
                         try:
-                            r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True,
-                                                      full=True)
-                            switched = True
+                            r = await self._svc_onoff(v, caps, mine, now, True, force=True, full=True)
+                            switched = bool(r) or self._svc_started(v, caps, mine)   # K5: checked, as the other variants
                         except Exception as err:  # noqa: BLE001
                             self._svc_failed(v, self._svc_link(v), now, err)
                 elif variant == "buttons" and caps.get("start"):
