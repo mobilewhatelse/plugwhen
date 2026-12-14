@@ -262,19 +262,45 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(drive(p, v, box, at(12, 2), at(12, 3)), [])                        # held, nothing twice
         self.assertTrue(v.safety["switched"])
 
-    def test_m2_no_give_back_when_the_value_before_was_zero(self):
+    def test_m2_w1_value_before_zero_gives_back_the_maximum(self):
+        # review round 3, W1: the box stands at Plugwhen's 0 A - it must never stay there; a value before is unknown (a box
+        # that shows 0 A without a car): the maximum of the range set for the car, as the guard does without a sensor
         p, v, box, _ = setup(ZERO, states={SENSOR: "0"})
         drive(p, v, box, at(11), at(11, 5))                                        # stopped outside the window
         v.mode = "learn"
-        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])             # never a guessed 16 A
-        self.assertTrue(any("nicht zurückgegeben" in x for x in p.diag))
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [("11:10", "set_current", 16)])
+        self.assertTrue(any("Höchststrom" in x for x in p.diag))
 
-    def test_m2_no_give_back_without_a_sensor(self):
+    def test_m2_w1_without_a_sensor_gives_back_the_maximum(self):
         p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: ""})
         self.assertEqual(drive(p, v, box, at(11), at(11, 5)), [("11:00", "set_current", 0)])
         v.mode = "learn"
-        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [("11:10", "set_current", 16)])
         self.assertEqual(p._svc_link(v).held, None)                                # 0 A no longer held either
+
+    def test_w1_without_a_sensor_a_pause_lets_the_box_charge(self):
+        p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: ""})
+        drive(p, v, box, at(11), at(11, 5))                                        # 0 A, stopped by Plugwhen
+        run(p._direct_step(v, at(11, 10), hold=True))                              # a pause for guests
+        self.assertEqual(box.take(), [("set_current", 16)])
+
+    def test_w1_a_failing_give_back_is_told_once_and_tried_again(self):
+        p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: ""})
+        drive(p, v, box, at(11), at(11, 5))
+        inner = ReviewFixTests.broken(p)
+        v.mode = "learn"
+        drive(p, v, box, at(11, 10), at(11, 40))                                   # six runs, the box does not answer
+        notes = [c for c in p.hass.services.calls if c[0] == "persistent_notification"]
+        self.assertEqual(len(notes), 1)                                            # told once: the box may stay at 0 A
+        p.hass.services.async_call = inner
+        self.assertEqual(drive(p, v, box, at(11, 40), at(11, 45)), [("11:40", "set_current", 16)])
+
+    def test_w1_someone_elses_value_stays(self):
+        p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: SENSOR}, states={SENSOR: "0"})
+        drive(p, v, box, at(11), at(11, 5))
+        p.states[SENSOR] = "8"                                                     # set by hand meanwhile
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
 
     def test_m3_the_main_run_waits_for_a_hanging_tick(self):
         p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})

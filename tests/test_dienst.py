@@ -377,9 +377,16 @@ class ZeroGiveBackTests(unittest.TestCase):
         self.assertEqual(dn.zero_give_back(16, 0.0, 0, False), ("send", 16))
         self.assertEqual(dn.zero_give_back(10, None, 0, False), ("send", 10))      # no sensor: the known value
 
-    def test_unknown_is_never_guessed(self):
-        self.assertEqual(dn.zero_give_back(None, 0.0, 0, False), ("unknown", None))
-        self.assertEqual(dn.zero_give_back(None, None, 0, False), ("unknown", None))
+    def test_unknown_gives_back_the_maximum(self):
+        # review round 3, W1: the box stands at Plugwhen's 0 A, the value before is unknown: the maximum of the range
+        self.assertEqual(dn.zero_give_back(None, 0.0, 0, False, 16), ("max", 16))
+        self.assertEqual(dn.zero_give_back(None, None, 0, False, 16), ("max", 16))
+        self.assertEqual(dn.zero_give_back(None, None, 0, False), ("unknown", None))   # no range known (old data)
+
+    def test_on_remove_gives_back_the_maximum_when_the_value_before_is_unknown(self):
+        mine = {"svc_on": False, "svc_orig": None, "svc_max": 16, "svc_current": ["wallbox.set_current", "current"]}
+        self.assertEqual(dn.on_remove(mine), [("wallbox", "set_current", {"current": 16})])
+        self.assertEqual(dn.on_remove({**mine, "svc_max": None}), [])
 
     def test_someone_elses_value_stays(self):
         self.assertEqual(dn.zero_give_back(16, 8.0, 0, False), ("none", None))     # the box shows another value
