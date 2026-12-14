@@ -393,6 +393,55 @@ class ReviewFixTests(unittest.TestCase):
         self.assertTrue(v.safety["switched"])
 
 
+class GuardRound2Tests(unittest.TestCase):
+    """Review round 2 (14.12.2026): with the guard linked Plugwhen never repeats a current over its throttle - C1 (0 A as the
+    stop, no sensor: the start is not held) and C2 (a lower value inside the wait of 30 s is not overwritten)."""
+
+    NOSENSOR = {**ZERO, dn.V_SVC_SENSOR: "", dn.V_SVC_REPEAT: 30}
+
+    def test_c1_no_sensor_the_start_is_not_repeated_over_the_guard(self):
+        p, v, box, caps = setup(self.NOSENSOR, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 90), [])   # the guard throttles meanwhile
+        self.assertEqual(drive(p, v, box, at(12, 5), at(12, 30)), [])             # nor in the next runs
+
+    def test_c1_no_sensor_zero_is_still_held(self):
+        p, v, box, caps = setup(self.NOSENSOR, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(11), at(11, 1))
+        self.assertEqual(ticks(p, v, caps, box, at(11) + timedelta(seconds=5), 30), [(25, "set_current", 0)])
+
+    def test_c1_charge_now_still_raises_to_the_maximum(self):
+        p, v, box, _ = setup(self.NOSENSOR)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        self.assertEqual(drive(p, v, box, at(12), at(12, 1)), [("12:00", "set_current", 10)])
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(12, 1), at(12, 2)), [("12:01", "set_current", 16)])
+        self.assertTrue(v.safety["switched"])
+        self.assertEqual(drive(p, v, box, at(12, 2), at(12, 3)), [])
+
+    def test_c1_without_the_guard_the_start_is_repeated_as_before(self):
+        p, v, box, caps = setup(self.NOSENSOR, on=False)
+        self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 30), [(25, "set_current", 16)])
+
+    def test_c2_a_throttle_inside_the_wait_is_not_overwritten(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(12), at(12, 1))                                        # 10 A held from 12:00:00
+        box.take()
+        p.states[SENSOR] = "8"                                                     # the guard throttles at +12 s
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=12), 15), [])   # no repetition at +15 s
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=27), 60), [])   # and after the wait: its value
+
+    def test_c2_without_the_guard_the_repetition_stays(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(12), at(12, 1))
+        box.take()
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=12), 10), [(5, "set_current", 10)])
+
+
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
         sw = "input_boolean.wb_laden"
