@@ -66,13 +66,18 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def follow(own: Any, partner: Any) -> tuple[datetime | None, datetime, str] | None:
+FUTURE_SKEW = timedelta(minutes=5)   # review 14.12.2026, K4: a partner's set_at further ahead than this is not followed
+
+
+def follow(own: Any, partner: Any, now: datetime | None = None) -> tuple[datetime | None, datetime, str] | None:
     """The rule of the linked pause: the side set last wins, the other follows.
 
     `own` and `partner` are (until, set_at, source), each time a datetime, an ISO text or None (`partner` None = no partner or
     the link is off). Returns the pause to take over as (until, set_at, "partner"), or None to change nothing: the partner's
     set_at is not later than the own one (no echo), or a time is missing or not readable. The partner's set_at is taken over
-    as it is (not a new one), so both are equal afterwards. Ending is followed the same way (until None)."""
+    as it is (not a new one), so both are equal afterwards. Ending is followed the same way (until None).
+    Review 14.12.2026, K4: the end is at most set_at + the longest option (one day), and with `now` a set_at more than
+    FUTURE_SKEW ahead is not followed (else no own end, set at `now`, could ever be later and the pause could not be ended)."""
     try:
         p_until, p_set, _p_source = partner
         o_set = own[1] if own is not None else None
@@ -81,12 +86,16 @@ def follow(own: Any, partner: Any) -> tuple[datetime | None, datetime, str] | No
     p_set = _parse(p_set)
     if p_set is None:
         return None
+    if now is not None and p_set > now + FUTURE_SKEW:
+        return None
     until = _parse(p_until)
     if p_until not in (None, "") and until is None:
         return None   # an end that cannot be read: rather nothing than a pause without an end
     o_set = _parse(o_set)
     if o_set is not None and p_set <= o_set:
         return None
+    if until is not None:
+        until = min(until, p_set + timedelta(hours=max(OPTIONS.values())))
     return until, p_set, "partner"
 
 

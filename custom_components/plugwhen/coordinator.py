@@ -661,7 +661,7 @@ class Plugwhen:
         if st is None or st.state in _BAD:
             return False
         a = st.attributes
-        res = follow(self.pause.state(), (a.get("pause_until"), a.get("pause_set_at"), a.get("pause_source")))
+        res = follow(self.pause.state(), (a.get("pause_until"), a.get("pause_set_at"), a.get("pause_source")), now)
         if res is None:
             return False
         self.pause.adopt(*res)
