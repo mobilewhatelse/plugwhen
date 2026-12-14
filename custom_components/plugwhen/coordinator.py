@@ -353,7 +353,7 @@ class Plugwhen:
         self._usage = ev.get("usage", {}) if isinstance(ev.get("usage"), dict) else {}
         self._release_counts = ev.get("rueckgabe", {}) if isinstance(ev.get("rueckgabe"), dict) else {}
         self._sun_days = ev.get("sonne", {}) if isinstance(ev.get("sonne"), dict) else {}
-        self._fleet =ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
+        self._fleet = ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
         self._news = load_news(ev.get("nachrichten"))
         if not self._usage.get("seit"):   # only for the rough class "running since"; stays here, never sent as a date
             created = getattr(self.entry, "created_at", None)
