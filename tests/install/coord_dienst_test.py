@@ -374,6 +374,24 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(ticks(p, v, caps, box, at(11, 15) + timedelta(seconds=40), 5), [(0, "set_current", 0)])   # repeated
         self.assertEqual(drive(p, v, box, at(11, 20), at(11, 30)), [])            # and not sent in every run
 
+    def test_k5_the_safety_check_does_not_count_a_switch_that_was_not_sent(self):
+        p, v, box, caps = setup(ZERO)
+        drive(p, v, box, at(11), at(12, 5))                                        # 10 A from 12:00
+        v.charging = True
+        p.states[SENSOR] = "8"                                                     # lowered by hand: someone else's value
+        ticks(p, v, caps, box, at(12, 2), 40)
+        self.assertTrue(any("von außen" in x for x in p.diag))
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(12, 10), at(12, 15)), [])            # never raised over it
+        self.assertFalse(v.safety["switched"])
+
+    def test_k5_a_started_box_counts_without_a_new_command(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(12), at(12, 5))                                        # started by the plan (enable)
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(12, 5), at(12, 10)), [("12:05", "set_current", 16)])   # only the full current
+        self.assertTrue(v.safety["switched"])
+
 
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
