@@ -84,6 +84,7 @@ def car(**cfg) -> co.Vehicle:
     base.update(cfg)
     v = co.Vehicle("sub", "Auto", base)
     v.departure, v.departure_source, v.plugged = DEP, "entity", True
+    v.history_at = DEP - timedelta(days=1)   # learned already (field 14.12.2026: before the first learning nothing is told)
     v.preclim_on = True
     return v
 
@@ -501,6 +502,12 @@ class TimelineTests(unittest.TestCase):
         for m in (0, 5, 10, 15):
             run(p, v, IN + timedelta(minutes=m))
         self.assertEqual(p.kept, ["Vorklimatisieren übersprungen (Abfahrt 07:30): Auto nicht angesteckt."])
+        self.assertEqual(p.kinds, ["warn"])   # user 14.12.2026: a skip with a cause is a warning (orange), no phone message
+        self.assertEqual(p.out, [])
+
+    def test_a_normal_skip_stays_info(self):
+        p, v = plugwhen({"sensor.outdoor": "5"}), car(**{co.V_PRECLIM_MODE: "cold"})
+        run(p, v, IN)
         self.assertEqual(p.kinds, ["info"])
 
     def test_warm_skip_names_the_temperature(self):
@@ -560,6 +567,79 @@ class TimelineTests(unittest.TestCase):
         p2._preclim_log = {k: dict(r) for k, r in kept.items()}
         run(p2, v2, DEP - timedelta(minutes=90))
         self.assertEqual(p2.kept, [])
+
+
+class RestartFieldTests(unittest.TestCase):
+    """Field 14.12.2026 (restarts 20:10 and 20:16): after every restart two entries "planned" - first for a departure three days
+    ahead, then for tomorrow's. Before the first learning nothing is told, planned or started (the departure is not known yet);
+    a learned departure more than 36 h ahead is not told yet; the told departure is kept over restarts."""
+
+    MON = datetime(2026, 12, 14, 20, 10, tzinfo=TZ)
+
+    @staticmethod
+    def plan(wd):
+        return SimpleNamespace(departure_early=6.0, departure_hour=7.0, departure_preclim=6 + 40 / 60, samples=5, drive_share=1.0)
+
+    def boot(self, log=None):
+        p, v = plugwhen(), car(**{co.V_PRECLIM_LEARNED: True})
+        p._messages, p._done_sent, p.pause = {}, {}, SimpleNamespace(to_dict=lambda: {})
+        p.vehicles = {"sub": v}
+        p._preclim_log = co.vk.said_from_store(log)
+        v.history_at = None                                                        # not learned yet in this start
+        v.departure, v.departure_source = datetime(2026, 12, 17, 7, 30, tzinfo=TZ), "calendar"
+        return p, v
+
+    def learned(self, v, now):
+        v.history_at = now
+        v.model = SimpleNamespace(plan=self.plan)
+        v.departure, v.departure_source = datetime(2026, 12, 15, 6, 0, tzinfo=TZ), "learned"
+
+    def test_nothing_before_the_learning_then_one_entry(self):
+        p, v = self.boot()
+        self.assertEqual(run(p, v, self.MON)["state"], "off")
+        self.assertEqual(p.kept, [])
+        self.learned(v, self.MON)
+        run(p, v, self.MON + timedelta(minutes=1))
+        self.assertEqual(p.kept, ["Vorklimatisieren geplant: Abfahrt morgen 06:40, Start morgen 06:10."])
+        self.assertEqual(starts(p), [])
+
+    def test_two_restarts_still_one_entry(self):
+        log, told = None, []
+        for k in range(3):
+            p, v = self.boot(log)
+            now = self.MON + timedelta(minutes=6 * k)
+            run(p, v, now)
+            self.learned(v, now)
+            run(p, v, now + timedelta(minutes=1))
+            told += p.kept
+            log = __import__("json").loads(__import__("json").dumps(p._store_data()["preclim_log"]))
+        self.assertEqual(told, ["Vorklimatisieren geplant: Abfahrt morgen 06:40, Start morgen 06:10."])
+
+    def test_a_learned_departure_three_days_ahead_is_not_told(self):
+        p, v = self.boot()
+        v.history_at, v.departure_source = self.MON, "learned"
+        v.model = SimpleNamespace(plan=lambda wd: self.plan(wd) if wd == 3 else SimpleNamespace(
+            departure_early=None, departure_hour=None, departure_preclim=None, samples=0, drive_share=0.0))
+        self.assertEqual(run(p, v, self.MON)["state"], "planned")                 # still planned, only not told yet
+        self.assertEqual(p.kept, [])
+
+    def test_the_start_is_not_held_back_after_the_learning(self):
+        p, v = self.boot()
+        self.learned(v, self.MON)
+        self.assertEqual(run(p, v, datetime(2026, 12, 15, 6, 10, tzinfo=TZ))["state"], "started")
+        self.assertEqual(starts(p), [("button", "press", {"entity_id": "button.car_preheat"})])
+
+    def test_a_started_one_survives_a_restart_before_the_learning(self):
+        store: dict = {}
+        p, v = plugwhen(store=store), car()
+        run(p, v, IN)
+        p2, v2 = plugwhen(store={k: dict(r) for k, r in store.items()}), car()
+        v2.history_at = None
+        v2.departure_source = "calendar"
+        run(p2, v2, IN + timedelta(minutes=2))
+        v2.history_at = IN
+        self.assertEqual(run(p2, v2, IN + timedelta(minutes=3))["state"], "started")
+        self.assertEqual(starts(p2), [])                                           # never a second start
 
 
 if __name__ == "__main__":

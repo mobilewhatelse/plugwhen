@@ -371,6 +371,47 @@ class TimelineTests(unittest.TestCase):
         now = DEP + timedelta(hours=1)
         self.assertIn("geplant", vk.log_step(decide(now, departure=nxt), said, now, True)[0])
 
+    def test_restart_roundtrip_same_departure_says_nothing(self):
+        # field 14.12.2026: said kept in the store (JSON), read again after a restart: the same departure is not told again
+        import json
+        _, said = vk.log_step(decide(self.PLAN_AT), None, self.PLAN_AT, True)
+        stored = json.loads(json.dumps({"preclim_log": {"sub": said}}))
+        back = vk.said_from_store(stored.get("preclim_log"))
+        later = self.PLAN_AT + timedelta(minutes=30)
+        self.assertIsNone(vk.log_step(decide(later), back.get("sub"), later, True)[0])
+
+    def test_said_from_store_drops_what_is_broken(self):
+        self.assertEqual(vk.said_from_store(None), {})
+        self.assertEqual(vk.said_from_store(["x"]), {})
+        good = {"dep": DEP.isoformat(), "said": ["planned"]}
+        self.assertEqual(vk.said_from_store({"a": good, "b": "x", "c": {"said": ["planned"]}, "d": {"dep": 5}}), {"a": good})
+
+    def test_a_broken_said_is_no_error(self):
+        text, said = vk.log_step(decide(self.PLAN_AT), ["planned"], self.PLAN_AT, True)
+        self.assertIn("geplant", text)
+        self.assertEqual(said["said"], ["planned"])
+
+    def test_a_learned_departure_far_ahead_is_not_told_yet(self):
+        # field 14.12.2026: at the start a learned departure three days ahead was told, minutes later tomorrow's
+        far = DEP - timedelta(hours=59)
+        self.assertEqual(vk.log_step(decide(far, source="learned", learned_ok=True), None, far, True, source="learned"),
+                         (None, None))
+        self.assertIn("15.12.", vk.log_step(decide(far, source="calendar"), None, far, True, source="calendar")[0])
+        self.assertIn("15.12.", vk.log_step(decide(far), None, far, True, source="entity")[0])
+        near = DEP - timedelta(hours=11)
+        self.assertIn("morgen", vk.log_step(decide(near, source="learned", learned_ok=True), None, near, True,
+                                            source="learned")[0])
+
+    def test_the_kind_of_the_entry(self):
+        # user 14.12.2026: a skip with a cause to fix or to know is a warning (orange), planned and the normal reasons stay info
+        now = DEP - timedelta(minutes=20)
+        for kw, kind in (({}, "info"), ({"plugged": False}, "warn"), ({"home": False}, "warn"),
+                         ({"mode": "cold", "temp_c": None}, "warn"), ({"shared_plug": True}, "warn"),
+                         ({"driving": True}, "info"), ({"mode": "cold", "temp_c": 5.0}, "info")):
+            with self.subTest(kw=kw):
+                self.assertEqual(vk.log_kind(decide(now, **kw)), kind)
+        self.assertEqual(vk.log_kind(decide(self.PLAN_AT)), "info")
+
     def test_started_text(self):
         now = DEP - timedelta(minutes=29)
         self.assertEqual(vk.started_text(now, DEP, True), "Vorklimatisieren gestartet um 07:01 (Abfahrt 07:30).")
