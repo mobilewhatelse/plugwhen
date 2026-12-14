@@ -2527,8 +2527,14 @@ class Plugwhen:
                     # review W4: the guard holds the same box paused; a start would lift its pause. Plugwhen forgets its own
                     # stop, the guard allows charging again when it releases its pause.
                     self._diag_action(v, now, "Start nicht gesendet: der Wächter hält die Wallbox pausiert")
+                elif not self._svc_reachable(caps):
+                    return []   # review 14.12.2026, K1: never sent blind to a box that is not there; tried again in the next run
                 else:
-                    out.append(await self._svc_send(v, caps, dn.START, None, now))
+                    try:
+                        out.append(await self._svc_send(v, caps, dn.START, None, now))
+                    except Exception as err:  # noqa: BLE001 - K1: one warning per series of errors, tried again next run
+                        self._svc_failed(v, link, now, err)
+                        return []
             elif kind == dn.STOP_ZERO:
                 sensor = self._svc_amps(caps)
                 if sensor is None and caps.get("service_sensor"):
@@ -2700,9 +2706,14 @@ class Plugwhen:
                     st = self.hass.states.get(caps["switch"])
                     switched = bool(r) or bool(st is not None and st.state == "on")
                 elif variant == dn.VARIANT:
-                    r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True,
-                                              full=True)
-                    switched = True
+                    r, switched = None, False
+                    if self._svc_reachable(caps):   # review 14.12.2026, K1: nothing blind, one warning per series of errors
+                        try:
+                            r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True,
+                                                      full=True)
+                            switched = True
+                        except Exception as err:  # noqa: BLE001
+                            self._svc_failed(v, self._svc_link(v), now, err)
                 elif variant == "buttons" and caps.get("start"):
                     mine = self._direct.setdefault(v.sub_id, {})
                     r = None
