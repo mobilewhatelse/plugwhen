@@ -67,6 +67,7 @@ from . import vollladen as vl
 from . import vorklima as vk
 from . import mischbetrieb as mb
 from . import ladestrom as la
+from . import sonnenklasse as sk
 from . import dienst as dn
 from . import sicherheit
 from . import sonnenplan
@@ -261,6 +262,7 @@ class Plugwhen:
         self.feedback_text = ""
         self._usage: dict[str, Any] = {}
         self._release_counts: dict[str, dict] = {}   # 0.11.0: per day and reason the give-backs of the charging current (local)
+        self._sun_days: dict[str, Any] = {}   # 0.11.0: per day and car charged/measured/sun kWh (sonnenklasse.py, local)
         self._usage_busy = False
         self._katalog_asked = False   # the note "confirm once" (share_usage_check) is open under Repairs
         # fleet values (flotte.py): {"autos": {sub_id: {"bis", "gemeldet"}}, "schluessel", "gueltig_bis", "modelle", "at"}
@@ -350,7 +352,8 @@ class Plugwhen:
         self._geo = ev.get("geo", {}) if isinstance(ev.get("geo"), dict) else {}
         self._usage = ev.get("usage", {}) if isinstance(ev.get("usage"), dict) else {}
         self._release_counts = ev.get("rueckgabe", {}) if isinstance(ev.get("rueckgabe"), dict) else {}
-        self._fleet = ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
+        self._sun_days = ev.get("sonne", {}) if isinstance(ev.get("sonne"), dict) else {}
+        self._fleet =ev.get("flotte", {}) if isinstance(ev.get("flotte"), dict) else {}
         self._news = load_news(ev.get("nachrichten"))
         if not self._usage.get("seit"):   # only for the rough class "running since"; stays here, never sent as a date
             created = getattr(self.entry, "created_at", None)
@@ -904,6 +907,8 @@ class Plugwhen:
                 row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
                                    soc=v.soc, shared=self._shares_plug(v))
                 self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
+                if row is not None:
+                    self._count_sun(v, row, now)   # 0.11.0: local daily count for the rough sun class (sonnenklasse.py)
                 if row is not None and v.notify_done:   # 0.11.0: told in the next run ("charge done"), with the battery then
                     v.done_pending.append((row, None if v.soc_stale else v.soc))
                 busy = busy or row is not None or charges.open is not None
@@ -1029,6 +1034,18 @@ class Plugwhen:
             return
         self._proto_due = now + timedelta(minutes=5)
         self._proto_store.async_delay_save(self.protokoll.to_dict, 300)
+
+    def _count_sun(self, v: Vehicle, row: dict[str, Any], now: datetime) -> None:
+        """0.11.0: a finished charge into the local daily count (sonnenklasse.py); runs without sharing too, stays local. Never
+        disturbs the log of the other cars."""
+        try:
+            days = getattr(self, "_sun_days", None)
+            if not isinstance(days, dict):
+                days = self._sun_days = {}
+            if sk.count_charge(days, v.sub_id, row, now):
+                self._evcc_store.async_delay_save(self._evcc_data, 5)
+        except Exception as err:  # noqa: BLE001 - the count must never stop the charge log
+            _LOGGER.debug("Plugwhen: sun class count failed: %s", err)
 
     def sun_share(self, v: Vehicle) -> dict[str, Any]:
         """For the sensor 'Sun share charging': last charge, week, month; status no_measurement without a grid power sensor."""
@@ -1420,7 +1437,7 @@ class Plugwhen:
     def _evcc_data(self) -> dict[str, Any]:
         return {"written": self._written, "routes": self._routes, "direct": self._direct, "geo": self._geo, "usage": self._usage,
                 "flotte": self._fleet, "nachrichten": getattr(self, "_news", {}),
-                "rueckgabe": getattr(self, "_release_counts", {})}
+                "rueckgabe": getattr(self, "_release_counts", {}), "sonne": getattr(self, "_sun_days", {})}
 
     # ---------- fleet values (flotte.py): trip days out, models in; only with sharing, never disturbs ----------
 
@@ -1586,6 +1603,10 @@ class Plugwhen:
             week = la.release_week(getattr(self, "_release_counts", None), now)
             if week:
                 extra["rueckgabe_gruende"] = week
+        if sk.SEND_SUN_CLASS and self.share_usage:   # 0.11.0: one of three strings for 7 days, from 5 kWh measured on
+            cls = sk.week_class(getattr(self, "_sun_days", None), now)
+            if cls in sk.CLASSES:
+                extra["sonnenanteil_klasse"] = cls
         return extra or None
 
     def fleet_info(self, v: Vehicle) -> dict[str, Any]:
