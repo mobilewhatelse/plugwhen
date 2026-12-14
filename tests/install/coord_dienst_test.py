@@ -362,6 +362,18 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
         self.assertFalse(v.safety["switched"])
 
+    def test_k2_zero_is_held_again_after_a_short_loss_of_the_sensor(self):
+        p, v, box, caps = setup({**ZERO, dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(11, 5))                                        # 0 A held
+        p.states[SENSOR] = "unavailable"
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 15)), [])            # W3: nothing blind, 0 A let go
+        v.mode = "direct"                                                          # back before the sensor returns
+        self.assertEqual(drive(p, v, box, at(11, 15), at(11, 20)), [("11:15", "set_current", 0)])
+        self.assertEqual(p._svc_link(v).held, 0)
+        self.assertEqual(ticks(p, v, caps, box, at(11, 15) + timedelta(seconds=40), 5), [(0, "set_current", 0)])   # repeated
+        self.assertEqual(drive(p, v, box, at(11, 20), at(11, 30)), [])            # and not sent in every run
+
 
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
