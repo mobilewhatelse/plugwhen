@@ -398,18 +398,25 @@ class Link:
 
 
 def zero_give_back(orig: Any, sensor: float | None, last: int | None, foreign: bool,
-                   current_max: Any = None) -> tuple[str, int | None]:
+                   current_max: Any = None, guard: bool = False) -> tuple[str, int | None]:
     """0 A as the stop, Plugwhen lets go (learn, off, a pause): what goes back to the box (review 14.12.2026, M2 and round 3,
     W1). ("send", amps) = the value from before; ("max", amps) = the box still stands at Plugwhen's own 0 A and the value
     from before is not known (no sensor, or it showed less than the minimum, e.g. a box that shows 0 A without a car): the
     maximum of the range set for the car, as the guard gives back without a sensor - a box must never stay at 0 A;
     ("unknown", None) = not even the range is known (old data); ("none", None) = nothing to do (someone else's value: never
-    overwritten, or the box shows the value from before already)."""
+    overwritten, or the box shows the value from before already).
+    Round 4 (W1-1): the maximum only from Plugwhen's own 0 A (`last` == 0) - after a start the guard may have throttled
+    unseen; and with the guard linked and no sensor nothing goes back from a started box at all (`guard`)."""
     own = sensor is None or _near(sensor, last)
     if not own or foreign:
         return "none", None
+    stopped = _amp(last) == 0
+    if guard and sensor is None and not stopped:
+        return "none", None
     a = _amp(orig)
     if a is None or a <= 0:
+        if not stopped:
+            return "none", None
         top = _amp(current_max)
         return ("max", top) if top is not None and top > 0 else ("unknown", None)
     if sensor is not None and _near(sensor, a):

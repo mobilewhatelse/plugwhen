@@ -2586,7 +2586,7 @@ class Plugwhen:
                     self._svc_keep(v, link)
                     return []
                 what, back = dn.zero_give_back(mine.get("svc_orig"), sensor, link.last, bool(mine.get("svc_foreign")),
-                                               mine.get("svc_max") or caps["current_max"])
+                                               mine.get("svc_max") or caps["current_max"], self._svc_guard())
                 if what in ("send", "max"):
                     try:
                         out.append(await self._svc_send(v, caps, dn.CURRENT, back, now, hold=False))
