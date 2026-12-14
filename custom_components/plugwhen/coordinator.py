@@ -4651,7 +4651,8 @@ class Plugwhen:
                         temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=dep,
                         source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
                         lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
-                        driving=loc.get("state") == "driving", action_state=action_state, done=rec)
+                        driving=loc.get("state") == "driving", action_state=action_state, done=rec,
+                        shared_plug=seen is None and self._shares_plug(v))   # review 14.12.2026, K3
         # review M2: a missing action is tried again in every run until the departure; one message once it is missing
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
