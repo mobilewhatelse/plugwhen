@@ -85,6 +85,7 @@ def car(**cfg) -> co.Vehicle:
     v = co.Vehicle("sub", "Auto", base)
     v.departure, v.departure_source, v.plugged = DEP, "entity", True
     v.history_at = DEP - timedelta(days=1)   # learned already (field 14.12.2026: before the first learning nothing is told)
+    v.learned_once = True
     v.preclim_on = True
     return v
 
@@ -585,12 +586,13 @@ class RestartFieldTests(unittest.TestCase):
         p._messages, p._done_sent, p.pause = {}, {}, SimpleNamespace(to_dict=lambda: {})
         p.vehicles = {"sub": v}
         p._preclim_log = co.vk.said_from_store(log)
-        v.history_at = None                                                        # not learned yet in this start
+        v.history_at = self.MON                                                    # set when the learning begins (field 2)
+        v.learned_once = False                                                     # not learned yet in this start
         v.departure, v.departure_source = datetime(2026, 12, 17, 7, 30, tzinfo=TZ), "calendar"
         return p, v
 
     def learned(self, v, now):
-        v.history_at = now
+        v.history_at, v.learned_once = now, True
         v.model = SimpleNamespace(plan=self.plan)
         v.departure, v.departure_source = datetime(2026, 12, 15, 6, 0, tzinfo=TZ), "learned"
 
@@ -617,10 +619,26 @@ class RestartFieldTests(unittest.TestCase):
 
     def test_a_learned_departure_three_days_ahead_is_not_told(self):
         p, v = self.boot()
-        v.history_at, v.departure_source = self.MON, "learned"
+        v.learned_once, v.departure_source = True, "learned"
         v.model = SimpleNamespace(plan=lambda wd: self.plan(wd) if wd == 3 else SimpleNamespace(
             departure_early=None, departure_hour=None, departure_preclim=None, samples=0, drive_share=0.0))
         self.assertEqual(run(p, v, self.MON)["state"], "planned")                 # still planned, only not told yet
+        self.assertEqual(p.kept, [])
+
+    def test_a_calendar_trip_soon_runs_before_the_learning(self):
+        # safety: a calendar or entity departure in under 2 h is planned and started even before the learning
+        for src in ("calendar", "entity"):
+            with self.subTest(src=src):
+                p, v = self.boot()
+                v.departure, v.departure_source = self.MON + timedelta(minutes=90), src
+                self.assertEqual(run(p, v, self.MON)["state"], "planned")
+                self.assertEqual(len(p.kept), 1)
+                self.assertEqual(run(p, v, self.MON + timedelta(minutes=61))["state"], "started")
+
+    def test_a_calendar_trip_far_ahead_is_not_told_after_the_learning(self):
+        p, v = self.boot()
+        v.learned_once = True                                                      # learned, but the calendar trip is first
+        self.assertEqual(run(p, v, self.MON)["state"], "planned")
         self.assertEqual(p.kept, [])
 
     def test_the_start_is_not_held_back_after_the_learning(self):
@@ -634,10 +652,10 @@ class RestartFieldTests(unittest.TestCase):
         p, v = plugwhen(store=store), car()
         run(p, v, IN)
         p2, v2 = plugwhen(store={k: dict(r) for k, r in store.items()}), car()
-        v2.history_at = None
-        v2.departure_source = "calendar"
+        v2.learned_once = False
+        v2.departure_source = "learned"
         run(p2, v2, IN + timedelta(minutes=2))
-        v2.history_at = IN
+        v2.learned_once = True
         self.assertEqual(run(p2, v2, IN + timedelta(minutes=3))["state"], "started")
         self.assertEqual(starts(p2), [])                                           # never a second start
 

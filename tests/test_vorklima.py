@@ -335,8 +335,33 @@ class TimelineTests(unittest.TestCase):
                          "Vorklimatisieren geplant: Abfahrt morgen 07:30, Start morgen 07:00.")
         self.assertEqual(vk.log_step(decide(now), None, now, False)[0],
                          "Pre-climatising planned: departure tomorrow 07:30, start tomorrow 07:00.")
-        far = DEP - timedelta(days=3)
+        far = DEP - timedelta(hours=30)   # within 36 h: the date is named
+        self.assertIn("morgen 07:30", vk.log_step(decide(far), None, far, True)[0])
+        far = DEP - timedelta(hours=35, minutes=30)
         self.assertIn("15.12. 07:30", vk.log_step(decide(far), None, far, True)[0])
+
+    def test_two_departures_do_not_reset_each_other(self):
+        # field 14.12.2026: a calendar trip in three days and tomorrow's learned departure alternate: each told once
+        a, b = DEP, DEP + timedelta(days=1, hours=2)
+        now = DEP - timedelta(hours=10)
+        _, said = vk.log_step(decide(now, departure=a), None, now, True)
+        text, said = vk.log_step(decide(now, departure=b), said, now, True)
+        self.assertIn("geplant", text)
+        for dep in (a, b, a, b):
+            self.assertIsNone(vk.log_step(decide(now, departure=dep), said, now, True)[0])
+        for k in range(5):   # only the last four are kept
+            _, said = vk.log_step(decide(now, departure=a + timedelta(hours=2 * (k + 1))), said, now, True)
+        self.assertEqual(len(said["deps"]), 4)
+        self.assertIn("geplant", vk.log_step(decide(now, departure=a), said, now, True)[0])
+
+    def test_an_old_stored_said_is_still_read(self):
+        old = {"dep": DEP.isoformat(), "said": ["planned"]}   # before: one departure per car
+        now = DEP - timedelta(hours=2)
+        self.assertIsNone(vk.log_step(decide(now), vk.said_from_store({"sub": old})["sub"], now, True)[0])
+        both = vk.said_started(DEP + timedelta(days=1), old)
+        self.assertIsNone(vk.log_step(decide(now), both, now, True)[0])
+        mixed = {"deps": [old, "x", {"dep": 5}]}
+        self.assertEqual(vk.said_from_store({"sub": mixed})["sub"]["deps"], [old])
 
     def test_skipped_once_with_the_reason(self):
         now = DEP - timedelta(minutes=20)
@@ -389,15 +414,15 @@ class TimelineTests(unittest.TestCase):
     def test_a_broken_said_is_no_error(self):
         text, said = vk.log_step(decide(self.PLAN_AT), ["planned"], self.PLAN_AT, True)
         self.assertIn("geplant", text)
-        self.assertEqual(said["said"], ["planned"])
+        self.assertEqual(said["deps"][0]["said"], ["planned"])
 
-    def test_a_learned_departure_far_ahead_is_not_told_yet(self):
-        # field 14.12.2026: at the start a learned departure three days ahead was told, minutes later tomorrow's
+    def test_a_departure_far_ahead_is_not_told_yet(self):
+        # field 14.12.2026: at the start a departure three days ahead was told, seconds later tomorrow's; any source (the
+        # second field test: it was a calendar trip)
         far = DEP - timedelta(hours=59)
-        self.assertEqual(vk.log_step(decide(far, source="learned", learned_ok=True), None, far, True, source="learned"),
-                         (None, None))
-        self.assertIn("15.12.", vk.log_step(decide(far, source="calendar"), None, far, True, source="calendar")[0])
-        self.assertIn("15.12.", vk.log_step(decide(far), None, far, True, source="entity")[0])
+        for src in ("learned", "calendar", "entity"):
+            with self.subTest(src=src):
+                self.assertEqual(vk.log_step(decide(far, source=src, learned_ok=True), None, far, True, source=src), (None, None))
         near = DEP - timedelta(hours=11)
         self.assertIn("morgen", vk.log_step(decide(near, source="learned", learned_ok=True), None, near, True,
                                             source="learned")[0])
