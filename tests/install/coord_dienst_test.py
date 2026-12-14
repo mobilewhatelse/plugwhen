@@ -234,6 +234,35 @@ class ZeroTests(unittest.TestCase):
         self.assertEqual(ticks(p, v, caps, box, at(11, 2), 5), [(0, "set_current", 0)])
 
 
+ZERO = {dn.V_SVC_START: "", dn.V_SVC_STOP: ""}
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Review of the end state (14.12.2026): M1 (charge now with 0 A as the stop: the full current), M2 (no guessed
+    give-back), M3 (main run and tick never send at once), K1 (one warning per series of errors), K2 (0 A held again after a
+    short loss of the sensor), K5 (the safety check only counts a real switch)."""
+
+    def test_m1_safety_check_starts_a_stopped_box_with_the_full_current(self):
+        p, v, box, _ = setup(ZERO, plan=grid_plan({at(12): 4.0}))
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(12), at(12, 5)), [("12:00", "set_current", 16)])
+        self.assertTrue(v.safety["switched"])
+
+    def test_m1_charge_now_starts_with_the_full_current(self):
+        p, v, box, _ = setup(ZERO, plan=grid_plan({at(12): 4.0}))
+        v.boost = at(12)
+        self.assertEqual(drive(p, v, box, at(12), at(12, 5)), [("12:00", "set_current", 16)])
+
+    def test_m1_charge_now_raises_the_planned_current_at_once(self):
+        p, v, box, _ = setup(ZERO, plan=grid_plan({at(12): 4.0}))
+        self.assertEqual(drive(p, v, box, at(12), at(12, 1)), [("12:00", "set_current", 6)])   # the plan: 6 A
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(12, 1), at(12, 2)), [("12:01", "set_current", 16)])   # no wait of MIN_GAP
+        self.assertTrue(v.safety["switched"])
+        self.assertEqual(drive(p, v, box, at(12, 2), at(12, 3)), [])                        # held, nothing twice
+        self.assertTrue(v.safety["switched"])
+
+
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
         sw = "input_boolean.wb_laden"
