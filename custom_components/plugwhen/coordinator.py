@@ -2435,19 +2435,32 @@ class Plugwhen:
         """The guard is linked: it may throttle or pause the same box, a lower value is always its (Plugwhen never lifts it)."""
         return bool(self.entry.options.get(O_WAECHTER))
 
-    async def _svc_send(self, v: Vehicle, caps: dict[str, Any], cmd: str, value: Any, now: datetime, hold: bool = True,
+    def _svc_lock(self, v: Vehicle) -> asyncio.Lock:
+        """One lock per box (review 14.12.2026, M3): the main run and the short timer never send to the same box at once."""
+        return self.__dict__.setdefault("_svc_locks", {}).setdefault(v.sub_id, asyncio.Lock())
+
+    async def _svc_send(self, v: Vehicle, caps: dict[str, Any], cmd: str, value: Any, now: datetime, hold: bool | None = True,
                         again: bool = False) -> str | None:
-        """Call the service of `cmd`; checked later at the sensor or the charging state (`_svc_tick_car`), not by its answer."""
+        """Call the service of `cmd`; checked later at the sensor or the charging state (`_svc_tick_car`), not by its answer.
+        `hold` None = a resend of the short timer (review M3): judged under the lock of the box - not sent when a newer current
+        went out meanwhile (the second try: another last value; the failsafe: another held value), held while it is the held one."""
         c = dn.call(caps, cmd, value)
         if c is None:
             return None
         domain, name, data = c
-        link = self._svc_link(v)
-        sensor = self._svc_amps(caps)
-        await self._svc_call(domain, name, data)
         amps = next(iter(data.values())) if data else None
-        link.sent(cmd, amps, now.timestamp(), sensor, hold=hold, again=again)
-        self._svc_keep(v, link)
+        async with self._svc_lock(v):
+            link = self._svc_link(v)
+            if hold is None:
+                if cmd == dn.CURRENT and (link.last if again else link.held) not in (None, amps):
+                    return None
+                if cmd == dn.CURRENT and not again and link.held is None:
+                    return None
+                hold = cmd == dn.CURRENT and link.held == amps
+            sensor = self._svc_amps(caps)
+            await self._svc_call(domain, name, data)
+            link.sent(cmd, amps, now.timestamp(), sensor, hold=hold, again=again)
+            self._svc_keep(v, link)
         return f"{domain}.{name}" + (f"={amps}" if amps is not None else "")
 
     async def _svc_onoff(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
@@ -2551,7 +2564,7 @@ class Plugwhen:
         if isinstance(rec, dict) and rec.get("set") is not None:
             rec["at"], rec["seen"] = now.isoformat(), False
         self._diag_action(v, now, f"Wallbox fiel auf {sensor:g} A zurück (Failsafe), {held} A erneut gesendet")
-        return await self._svc_send(v, caps, dn.CURRENT, held, now)
+        return await self._svc_send(v, caps, dn.CURRENT, held, now, hold=None)
 
     async def _svc_tick(self, _now: Any = None) -> None:
         """Every TICK_S: the checks, the failsafe and its repetition of each wallbox driven by services. Skipped while the
@@ -2578,7 +2591,7 @@ class Plugwhen:
         for kind, cmd, value in link.verify(ts, sensor, v.charging, v.plugged, guard=self._svc_guard()):
             if kind == "again":
                 try:
-                    await self._svc_send(v, caps, cmd, value, now, hold=cmd == dn.CURRENT and link.held == value, again=True)
+                    await self._svc_send(v, caps, cmd, value, now, hold=None, again=True)
                 except Exception as err:  # noqa: BLE001
                     self._svc_failed(v, link, now, err)
             else:
@@ -2598,14 +2611,15 @@ class Plugwhen:
                 mine["svc_foreign"] = True
             self._diag_action(v, now, f"Ladestrom auf {sensor:g} A von außen geändert, Plugwhen lässt ihn so")
         elif link.repeat_due(ts, caps.get("service_repeat_s") or 0.0):
-            c = dn.call(caps, dn.CURRENT, link.held)
-            try:
-                if c is not None:
-                    await self._svc_call(*c)
-                link.repeated(ts)
-            except Exception as err:  # noqa: BLE001 - waits for the next interval like a sent one
-                link.repeated(ts)
-                self._svc_failed(v, link, now, err)
+            async with self._svc_lock(v):   # review M3: the held value as it is after a send of the main run
+                c = dn.call(caps, dn.CURRENT, link.held) if link.held is not None else None
+                try:
+                    if c is not None:
+                        await self._svc_call(*c)
+                    link.repeated(ts)
+                except Exception as err:  # noqa: BLE001 - waits for the next interval like a sent one
+                    link.repeated(ts)
+                    self._svc_failed(v, link, now, err)
         self._svc_keep(v, link)
 
     def _svc_failed(self, v: Vehicle, link: dn.Link, now: datetime, err: Exception) -> None:
