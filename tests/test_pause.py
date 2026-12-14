@@ -185,6 +185,18 @@ class FollowRuleTests(unittest.TestCase):
         self.assertEqual(b2.state(), b.state())
         self.assertIsNone(follow(b2.state(), tuple(a.attributes().values())))
 
+    def test_k4_a_partner_pause_is_at_most_one_day(self):
+        # review 14.12.2026, K4: an end far away (an error on the other side) is cut to set_at + 24 h
+        partner = (iso(T0 + timedelta(days=30)), iso(T0), "hand")
+        self.assertEqual(follow((None, None, None), partner, T0), (T0 + timedelta(hours=24), T0, "partner"))
+
+    def test_k4_a_set_at_in_the_future_is_not_followed(self):
+        # else every own end (set_at = now) is older than the partner's and the pause could never be ended here
+        partner = (iso(T0 + timedelta(hours=2)), iso(T0 + timedelta(hours=1)), "hand")
+        self.assertIsNone(follow((None, None, None), partner, T0))
+        self.assertIsNotNone(follow((None, None, None), (iso(T0 + timedelta(hours=2)), iso(T0 + timedelta(minutes=4)), "hand"),
+                                    T0))                                           # a clock a little ahead: still followed
+
 
 class TextTests(unittest.TestCase):
     """Texts of the pause, of "Charge now" and of "Charge done" (case 14: with and without sun share and battery, DE and EN)."""
