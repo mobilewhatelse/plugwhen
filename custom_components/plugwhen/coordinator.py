@@ -1996,6 +1996,8 @@ class Plugwhen:
             "paused_by_guard": [str(x) for x in st.get("paused_by_guard") or [] if x],
             # the devices it intervenes at now (names); None when its status does not say (review round 3, W2)
             "interventions": st.get("interventions") if isinstance(st.get("interventions"), list) else None,
+            # its status (locked, observing, intervening ...), round 4 (W2-1)
+            "status": status.state if status else None,
         }
 
     def _guard_paused_box(self, caps: dict[str, Any], now: datetime) -> bool:
@@ -2022,7 +2024,8 @@ class Plugwhen:
                 return None
             entry = self.hass.config_entries.async_get_entry(self.entry.options.get(O_WAECHTER))
             datas = [getattr(sub, "data", None) or {} for sub in (getattr(entry, "subentries", None) or {}).values()]
-            return dn.guard_holds(view.get("interventions"), datas, caps.get("service_current"))
+            return dn.guard_holds(view.get("interventions"), datas, caps.get("service_current"), view.get("mode"),
+                                  bool(view.get("paused")), view.get("status"))
         except Exception:  # noqa: BLE001 - only a check before a repetition; never stops anything
             return None
 

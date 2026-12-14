@@ -437,10 +437,18 @@ def repeat_blocked(held: int | None, sensor: float | None, guard: bool) -> bool:
     return guard and held is not None and sensor is not None and float(sensor) < held - 0.5
 
 
-def guard_holds(interventions: Any, devices: Any, service_current: Any) -> bool | None:
+_NOT_ACTING = ("off", "locked", "paused", "observing")
+
+
+def guard_holds(interventions: Any, devices: Any, service_current: Any, mode: Any = None, paused: bool = False,
+                status: Any = None) -> bool | None:
     """Review round 3, W2: does the linked guard intervene at this box now? `interventions` = the names in the guard's status
     attribute (None for an older guard without it: unknown), `devices` = the guard's devices (their data), the box is the one
-    whose current service is `service_current`. A guard without a device for this box never holds it (False)."""
+    whose current service is `service_current`. A guard without a device for this box never holds it (False).
+    Round 4 (W2-1): `interventions` also names what an observing guard only would do - a guard that is not active (its
+    mode, its pause, its status locked/off/paused/observing) never holds a box; a mode not shown (None) is judged as before."""
+    if (mode is not None and str(mode) != "active") or paused or str(status or "") in _NOT_ACTING:
+        return False
     if not isinstance(interventions, list):
         return None
     names = {str(d.get("name") or "") for d in devices or [] if isinstance(d, dict)
