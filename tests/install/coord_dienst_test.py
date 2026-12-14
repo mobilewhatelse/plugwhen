@@ -276,6 +276,43 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
         self.assertEqual(p._svc_link(v).held, None)                                # 0 A no longer held either
 
+    def test_m3_the_main_run_waits_for_a_hanging_tick(self):
+        p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
+        drive(p, v, box, at(11), at(12, 5))                                        # 10 A held since 12:00
+        v.charging = True
+        ticks(p, v, caps, box, at(12, 2), 10)
+        box.take()
+        v.charge_plan = grid_plan({at(12): 11.0})                                  # a new plan: more current
+        inner = p.hass.services.async_call
+
+        async def scenario():
+            gate, hung = asyncio.Event(), []
+
+            async def slow(domain, name, data, blocking=False):
+                if domain == "wallbox" and not hung:                               # the tick's repetition hangs
+                    hung.append(name)
+                    await gate.wait()
+                await inner(domain, name, data, blocking)
+            p.hass.services.async_call = slow
+            with mock.patch.object(co.dt_util, "now", lambda: at(12, 10)):
+                first = asyncio.ensure_future(p._svc_tick())
+                await asyncio.sleep(0)
+                main = asyncio.ensure_future(p._direct_step(v, at(12, 10)))
+                for _ in range(20):
+                    await asyncio.sleep(0)
+                gate.set()
+                await first
+                await main
+            p.hass.services.async_call = inner
+        run(scenario())
+        held = p._svc_link(v).held
+        self.assertNotEqual(held, 10)
+        self.assertEqual(float(p.states[SENSOR]), held)                            # the box ends with the last plan value
+        self.assertEqual([c for c in box.take() if c[0] == "set_current"][-1], ("set_current", held))
+        ticks(p, v, caps, box, at(12, 11), 60)
+        self.assertFalse(any("von außen" in x for x in p.diag))                    # no false change from outside
+        self.assertEqual(p._svc_link(v).held, held)
+
 
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
