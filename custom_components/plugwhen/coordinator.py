@@ -2451,9 +2451,9 @@ class Plugwhen:
         return f"{domain}.{name}" + (f"={amps}" if amps is not None else "")
 
     async def _svc_onoff(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
-                         force: bool = False) -> str | None:
+                         force: bool = False, full: bool = False) -> str | None:
         """Start or stop by the plan: the two services (sent only on a change), the wallbox switch of the car, or the current
-        itself (0 A = stop)."""
+        itself (0 A = stop). `full`: "charge now" or the safety check - with 0 A as the stop started with the maximum."""
         kind = caps.get("service_stop_kind")
         if kind == dn.STOP_SWITCH and caps.get("switch"):
             return await self._own(v, caps["switch"], "on" if on else "off", now, force=force)
@@ -2465,12 +2465,14 @@ class Plugwhen:
             if not on:
                 mine["svc_start"] = caps.get("service_start")   # for the give-back when Plugwhen is removed
             return r
-        return await self._svc_zero(v, caps, mine, now, on)
+        return await self._svc_zero(v, caps, mine, now, on, full=full)
 
-    async def _svc_zero(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool) -> str | None:
+    async def _svc_zero(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
+                        full: bool = False) -> str | None:
         """0 A as the stop: stopped with 0 A (held, repeated for the failsafe), started with the planned current (switch
         "charging current to plan") or the maximum. A current set by someone else meanwhile is theirs: never raised again,
-        a stop (a lowering) is still sent. The value from before is kept for the give-back."""
+        a stop (a lowering) is still sent. The value from before is kept for the give-back. `full` ("charge now", the safety
+        check; review 14.12.2026, M1): the maximum at once, without the minimum time between two currents."""
         link = self._svc_link(v)
         if mine.get("svc_on") is None and "svc_orig" not in mine:
             sensor = self._svc_amps(caps)
@@ -2486,13 +2488,13 @@ class Plugwhen:
         if mine.get("svc_foreign"):
             return None
         a = caps["current_max"]
-        if v.current_plan:
+        if v.current_plan and not full:
             q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
             p_kw = ((v.charge_plan or {}).get("quarters") or {}).get(q)
             a = la.amps_for(p_kw, self._amps_phases(v, caps, now), caps["current_min"], caps["current_max"])
         if mine.get("svc_on") is True:
             at = dt_util.parse_datetime(str(mine.get("svc_at") or ""))
-            if link.held is None or la.same(link.held, a) or (at is not None and now - at < la.MIN_GAP):
+            if link.held is None or la.same(link.held, a) or (not full and at is not None and now - at < la.MIN_GAP):
                 return None
         r = await self._svc_send(v, caps, dn.CURRENT, a, now)
         mine["svc_on"], mine["svc_at"] = True, now.isoformat()
@@ -2682,7 +2684,8 @@ class Plugwhen:
                     st = self.hass.states.get(caps["switch"])
                     switched = bool(r) or bool(st is not None and st.state == "on")
                 elif variant == dn.VARIANT:
-                    r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True)
+                    r = await self._svc_onoff(v, caps, self._direct.setdefault(v.sub_id, {}), now, True, force=True,
+                                              full=True)
                     switched = True
                 elif variant == "buttons" and caps.get("start"):
                     mine = self._direct.setdefault(v.sub_id, {})
