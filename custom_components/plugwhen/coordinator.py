@@ -2511,6 +2511,7 @@ class Plugwhen:
             sensor = self._svc_amps(caps)
             mine["svc_orig"] = int(sensor) if sensor is not None and sensor >= caps["current_min"] else None
             mine["svc_current"] = [caps.get("service_current"), caps.get("service_field")]
+            mine["svc_max"] = caps["current_max"]   # review round 3, W1: the give-back when the value before is unknown
         if not on:
             if not dn.zero_stop_due(mine.get("svc_on"), link.held, bool(mine.get("svc_lost"))):
                 return None
@@ -2569,18 +2570,45 @@ class Plugwhen:
                     mine["svc_lost"] = True   # review K2: back in direct before the sensor, 0 A is sent (and held) again
                     self._svc_keep(v, link)
                     return []
-                what, back = dn.zero_give_back(mine.get("svc_orig"), sensor, link.last, bool(mine.get("svc_foreign")))
-                if what == "send":
-                    out.append(await self._svc_send(v, caps, dn.CURRENT, back, now, hold=False))
-                    self._diag_action(v, now, f"Ladestrom {back} A zurückgegeben (Wallbox mit Dienst-Steuerung)")
-                elif what == "unknown":   # review 14.12.2026, M2: never guessed (no maximum)
+                what, back = dn.zero_give_back(mine.get("svc_orig"), sensor, link.last, bool(mine.get("svc_foreign")),
+                                               mine.get("svc_max") or caps["current_max"])
+                if what in ("send", "max"):
+                    try:
+                        out.append(await self._svc_send(v, caps, dn.CURRENT, back, now, hold=False))
+                    except Exception as err:  # noqa: BLE001 - review round 3, W1: told once, tried again in the next run
+                        self._svc_failed(v, link, now, err)
+                        await self._svc_zero_stuck(v, mine, err_text(err))
+                        return []
+                    self._diag_action(v, now, f"Ladestrom {back} A zurückgegeben (Wallbox mit Dienst-Steuerung)" if what == "send"
+                                      else f"Höchststrom {back} A zurückgegeben, Wert von vorher unbekannt "
+                                           "(Wallbox mit Dienst-Steuerung, 0 A als Stopp)")
+                elif what == "unknown":   # not even the range is known (old data): the box may stay at 0 A - told
                     self._diag_action(v, now, "Ladestrom nicht zurückgegeben: Wert von vorher unbekannt "
                                               "(Wallbox mit Dienst-Steuerung, 0 A als Stopp)")
+                    await self._svc_zero_stuck(v, mine, None)
                 link.release()
                 self._svc_keep(v, link)
-        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current", "svc_lost"):
+        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current", "svc_lost", "svc_max", "svc_told"):
             mine.pop(key, None)
         return [x for x in out if x]
+
+    async def _svc_zero_stuck(self, v: Vehicle, mine: dict[str, Any], error: str | None) -> None:
+        """Review round 3, W1: the box may stay at Plugwhen's 0 A (the give-back failed or is not possible) - one notification
+        per series (kept until the give-back works), never in every run."""
+        if mine.get("svc_told"):
+            return
+        mine["svc_told"] = True
+        de = (self.hass.config.language or "").lower().startswith("de")
+        why = f" ({error})" if error else ""
+        text = (f"Die Wallbox von {v.name} steht vielleicht noch auf 0 A: Plugwhen konnte den Ladestrom nicht zurückgeben{why}. "
+                "Plugwhen versucht es weiter; bitte die Wallbox prüfen (Dienst-Steuerung, experimentell)." if de else
+                f"The wallbox of {v.name} may still stand at 0 A: Plugwhen could not give the charging current back{why}. "
+                "Plugwhen keeps trying; please check the wallbox (service control, experimental).")
+        try:
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": "Plugwhen", "notification_id": f"{DOMAIN}_service_back_{v.sub_id}", "message": text})
+        except Exception as err:  # noqa: BLE001 - only a note
+            _LOGGER.debug("Plugwhen: notification not shown: %s", err)
 
     async def _svc_failsafe(self, v: Vehicle, caps: dict[str, Any], now: datetime) -> str | None:
         """The box fell back to its failsafe current while Plugwhen holds a value: sent again, once per intervention; the rules

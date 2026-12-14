@@ -397,17 +397,21 @@ class Link:
         return self._judgeable(sensor, now) and not _near(sensor, self.held)
 
 
-def zero_give_back(orig: Any, sensor: float | None, last: int | None, foreign: bool) -> tuple[str, int | None]:
-    """0 A as the stop, Plugwhen lets go (learn, off, a pause): what goes back to the box (review 14.12.2026, M2).
-    ("send", amps) = the value from before; ("unknown", None) = it would be Plugwhen's turn, but the value from before is not
-    known (no sensor, or it showed less than the minimum): nothing is guessed, as ladestrom.decide and on_remove; ("none", None)
-    = nothing to do (someone else's value, or the box shows the value from before already)."""
+def zero_give_back(orig: Any, sensor: float | None, last: int | None, foreign: bool,
+                   current_max: Any = None) -> tuple[str, int | None]:
+    """0 A as the stop, Plugwhen lets go (learn, off, a pause): what goes back to the box (review 14.12.2026, M2 and round 3,
+    W1). ("send", amps) = the value from before; ("max", amps) = the box still stands at Plugwhen's own 0 A and the value
+    from before is not known (no sensor, or it showed less than the minimum, e.g. a box that shows 0 A without a car): the
+    maximum of the range set for the car, as the guard gives back without a sensor - a box must never stay at 0 A;
+    ("unknown", None) = not even the range is known (old data); ("none", None) = nothing to do (someone else's value: never
+    overwritten, or the box shows the value from before already)."""
     own = sensor is None or _near(sensor, last)
     if not own or foreign:
         return "none", None
     a = _amp(orig)
     if a is None or a <= 0:
-        return "unknown", None
+        top = _amp(current_max)
+        return ("max", top) if top is not None and top > 0 else ("unknown", None)
     if sensor is not None and _near(sensor, a):
         return "none", None
     return "send", a
@@ -440,15 +444,17 @@ def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None
 
 def on_remove(mine: Any) -> list[tuple[str, str, dict[str, Any]]]:
     """Plugwhen is removed (never on a reload or restart): a stop of its own is taken back once - the start service, or with
-    0 A as the stop the value from before (only when it is known). The current to plan goes back by ladestrom.on_remove."""
+    0 A as the stop the value from before, or (review round 3, W1) the maximum of the range when it is not known - a box must
+    never stay at Plugwhen's 0 A. The current to plan goes back by ladestrom.on_remove."""
     if not isinstance(mine, dict) or mine.get("svc_on") is not False:
         return []
     start = _s(mine.get("svc_start"))
     if usable_service(start):
         domain, name = start.split(".", 1)
         return [(domain, name, {})]
-    if mine.get("svc_orig") is not None:
-        c = service_call(mine.get("svc_current"), mine.get("svc_orig"))
+    back = mine.get("svc_orig") if mine.get("svc_orig") is not None else mine.get("svc_max")
+    if back is not None:
+        c = service_call(mine.get("svc_current"), back)
         return [c] if c else []
     return []
 
