@@ -237,5 +237,58 @@ class SwitchAndCardTests(unittest.TestCase):
             self.assertNotIn("'recent'", card["content"])      # the text list is only the alternative (messages_alt)
 
 
+class TidyTests(unittest.TestCase):
+    """User 15.12.2026: the stored latest messages are tidied when loaded - the same text and kind again within 24 h: only the
+    newest stays; an old pre-climatising skip with a cause shows as a warning. Pure, idempotent."""
+
+    PLAN = "Vorklimatisieren geplant: Abfahrt morgen 06:40, Start morgen 06:10."
+    FAR = "Vorklimatisieren geplant: Abfahrt 17.12. 07:30, Start 17.12. 07:00."
+
+    def test_duplicates_within_a_day_keep_the_newest(self):
+        from messages import tidy_messages
+        car = [entry(0, self.PLAN, "info"), entry(5, self.FAR, "info"), entry(10, self.PLAN, "info"), entry(40, self.FAR, "info"),
+               entry(41, self.PLAN, "info"), entry(60, "Ladung fertig.", "done"), entry(0, self.PLAN, "info", days_ago=2)]
+        other = [entry(0, self.PLAN, "info"), entry(1, self.PLAN, "info")]
+        out, changed = tidy_messages({"a": car, "b": other})
+        self.assertTrue(changed)
+        self.assertEqual(out["a"], [car[0], car[1], car[5], car[6]])               # order and age kept; 2 days ago stays
+        self.assertEqual(out["b"], [other[0]])
+        self.assertEqual(tidy_messages(out), (out, False))                         # idempotent
+
+    def test_the_same_text_of_another_kind_stays(self):
+        from messages import tidy_messages
+        car = [entry(0, "x", "info"), entry(1, "x", "warn")]
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+
+    def test_old_skips_with_a_cause_become_warnings(self):
+        from messages import tidy_messages
+        texts = ["Vorklimatisieren übersprungen (Abfahrt 07:30): Auto nicht angesteckt.",
+                 "Vorklimatisieren übersprungen (Abfahrt 07:30): Auto nicht zu Hause.",
+                 "Vorklimatisieren übersprungen (Abfahrt 07:30): Stecker-Sensor mit einem anderen Auto geteilt, kein Standort gesetzt.",
+                 "Vorklimatisieren übersprungen (Abfahrt 07:30): Außentemperatur unbekannt.",
+                 "Pre-climatising skipped (departure 07:30): car not plugged in.",
+                 "Pre-climatising skipped (departure 07:30): plug sensor shared with another car, no location set."]
+        car = [entry(i, t, "info" if i % 2 else None) for i, t in enumerate(texts)]
+        out, changed = tidy_messages({"a": car})
+        self.assertTrue(changed)
+        self.assertEqual([e["k"] for e in out["a"]], ["warn"] * len(texts))
+        self.assertEqual([e["text"] for e in out["a"]], texts)
+
+    def test_normal_skips_and_others_stay(self):
+        from messages import tidy_messages
+        car = [entry(0, "Vorklimatisieren übersprungen (Abfahrt 07:30): zu warm (5 °C, Schwelle 0 °C).", "info"),
+               entry(1, "Vorklimatisieren übersprungen (Abfahrt 07:30): Auto fährt.", "info"),
+               entry(2, "Bitte anstecken: Auto nicht angesteckt.", "remind")]
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+
+    def test_broken_entries_are_no_error(self):
+        from messages import tidy_messages
+        car = ["x", {"text": self.PLAN}, {"t": "kaputt", "text": self.PLAN, "k": "info"}, entry(0, self.PLAN, "info")]
+        out, _ = tidy_messages({"a": car, "b": "nichts"})
+        self.assertIn(car[3], out["a"])
+        self.assertEqual(out["b"], "nichts")
+        self.assertEqual(tidy_messages(None), ({}, False))
+
+
 if __name__ == "__main__":
     unittest.main()
