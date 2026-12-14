@@ -1994,6 +1994,8 @@ class Plugwhen:
             "reserve_plan_computed_at": st.get("reserve_plan_computed_at"),
             # guard 0.16.0 and later: the wallboxes it holds paused as its last measure (names of its devices)
             "paused_by_guard": [str(x) for x in st.get("paused_by_guard") or [] if x],
+            # the devices it intervenes at now (names); None when its status does not say (review round 3, W2)
+            "interventions": st.get("interventions") if isinstance(st.get("interventions"), list) else None,
         }
 
     def _guard_paused_box(self, caps: dict[str, Any], now: datetime) -> bool:
@@ -2010,6 +2012,19 @@ class Plugwhen:
             return any(d.get("service_pause") == stop and str(d.get("name") or "") in names for d in datas)
         except Exception:  # noqa: BLE001 - only a check before the give-back; never stops anything
             return False
+
+    def _guard_holds_box(self, caps: dict[str, Any], now: datetime) -> bool | None:
+        """Review round 3, W2: the linked guard intervenes at this box driven by services now (its status attribute
+        `interventions` and its devices; only read). None on any doubt (no guard view, an older guard, an error)."""
+        try:
+            view = self._guard_view(now)
+            if view is None:
+                return None
+            entry = self.hass.config_entries.async_get_entry(self.entry.options.get(O_WAECHTER))
+            datas = [getattr(sub, "data", None) or {} for sub in (getattr(entry, "subentries", None) or {}).values()]
+            return dn.guard_holds(view.get("interventions"), datas, caps.get("service_current"))
+        except Exception:  # noqa: BLE001 - only a check before a repetition; never stops anything
+            return None
 
     def _throttle_step(self, v: Vehicle, now: datetime, load: list[dict[str, Any]] | None, target_kw: float | None,
                        others: dict[datetime, float] | None) -> None:
@@ -2655,6 +2670,8 @@ class Plugwhen:
                     self._svc_failed(v, link, now, err)
             else:
                 await self._svc_not_taken(v, cmd, value, now)
+        if link.held is None and self._svc_unheld(caps):
+            await self._svc_unheld_repeat(v, caps, link, now)
         if link.held is None:
             self._svc_keep(v, link)
             return
@@ -2682,6 +2699,47 @@ class Plugwhen:
                     link.repeated(ts)
                     self._svc_failed(v, link, now, err)
         self._svc_keep(v, link)
+
+    async def _svc_unheld_repeat(self, v: Vehicle, caps: dict[str, Any], link: dn.Link, now: datetime) -> None:
+        """Review round 3, W2: 0 A as the stop, the guard linked, no sensor (C1: the start current is not held). The box's
+        failsafe still needs the repetition: Plugwhen repeats its start current only while the guard says it does not intervene
+        at this box (then it feeds the failsafe itself, nothing is sent over its throttle). Unknown (an older guard): nothing
+        is repeated (C1) and it is told once - a sensor or start and stop services avoid it."""
+        mine = self._direct.get(v.sub_id) or {}
+        repeat, a, ts = caps.get("service_repeat_s") or 0.0, link.last, now.timestamp()
+        if (not repeat or mine.get("svc_on") is not True or mine.get("svc_foreign") or not a or link.sent_at is None
+                or ts - link.sent_at < repeat):
+            return
+        holds = self._guard_holds_box(caps, now)
+        if holds is None:
+            if not mine.get("svc_hint"):
+                mine["svc_hint"] = True
+                self._diag_action(v, now, "Startstrom nicht wiederholt: Zustand des Wächters unbekannt (Dienst-Steuerung ohne "
+                                          "Sensor, 0 A als Stopp)")
+                de = (self.hass.config.language or "").lower().startswith("de")
+                text = (f"Die Wallbox von {v.name} (Dienst-Steuerung, 0 A als Stopp, ohne Sensor) bekommt den Ladestrom nicht "
+                        "wiederholt, weil der Zustand des Wächters nicht zu lesen ist; ihr Failsafe kann auf den Rückfallstrom "
+                        "fallen. Bitte den Sensor eingestellter Strom eintragen oder Start- und Stopp-Dienste nutzen." if de else
+                        f"The wallbox of {v.name} (service control, 0 A as the stop, no sensor) does not get its charging current "
+                        "repeated because the guard's state cannot be read; its failsafe may fall back to the fallback current. "
+                        "Please set the sensor for the set current or use start and stop services.")
+                try:
+                    await self.hass.services.async_call("persistent_notification", "create", {
+                        "title": "Plugwhen", "notification_id": f"{DOMAIN}_service_hint_{v.sub_id}", "message": text})
+                except Exception as err:  # noqa: BLE001 - only a note
+                    _LOGGER.debug("Plugwhen: notification not shown: %s", err)
+            return
+        if holds:
+            return
+        async with self._svc_lock(v):   # M3: never at the same time as the main run; the start current as it is now
+            c = dn.call(caps, dn.CURRENT, link.last) if link.held is None and link.last else None
+            try:
+                if c is not None:
+                    await self._svc_call(*c)
+                link.repeated(ts)
+            except Exception as err:  # noqa: BLE001 - waits for the next interval like a sent one
+                link.repeated(ts)
+                self._svc_failed(v, link, now, err)
 
     def _svc_failed(self, v: Vehicle, link: dn.Link, now: datetime, err: Exception) -> None:
         if not link.fail_noted:

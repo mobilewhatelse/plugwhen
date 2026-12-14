@@ -430,6 +430,17 @@ def repeat_blocked(held: int | None, sensor: float | None, guard: bool) -> bool:
     return guard and held is not None and sensor is not None and float(sensor) < held - 0.5
 
 
+def guard_holds(interventions: Any, devices: Any, service_current: Any) -> bool | None:
+    """Review round 3, W2: does the linked guard intervene at this box now? `interventions` = the names in the guard's status
+    attribute (None for an older guard without it: unknown), `devices` = the guard's devices (their data), the box is the one
+    whose current service is `service_current`. A guard without a device for this box never holds it (False)."""
+    if not isinstance(interventions, list):
+        return None
+    names = {str(d.get("name") or "") for d in devices or [] if isinstance(d, dict)
+             and _s(d.get("service_current")) == _s(service_current)}
+    return bool(names & {str(x) for x in interventions})
+
+
 def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
     if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not usable_service(_s(svc[0])):
