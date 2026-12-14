@@ -390,6 +390,18 @@ class ZeroGiveBackTests(unittest.TestCase):
         self.assertEqual(dn.zero_give_back(16, 16.0, 16, False), ("none", None))
 
 
+class RepeatBlockedTests(unittest.TestCase):
+    """Review round 2 (14.12.2026), C2: with the guard linked a lower value on the box is never repeated over."""
+
+    def test_blocked_only_with_the_guard_and_a_lower_value(self):
+        self.assertTrue(dn.repeat_blocked(10, 8.0, True))
+        self.assertFalse(dn.repeat_blocked(10, 8.0, False))     # without the guard: the failsafe repetition as before
+        self.assertFalse(dn.repeat_blocked(10, 10.0, True))
+        self.assertFalse(dn.repeat_blocked(8, 10.0, True))      # a raise: the guard never raises, judged as before
+        self.assertFalse(dn.repeat_blocked(10, None, True))     # no sensor: nothing to see
+        self.assertFalse(dn.repeat_blocked(None, 8.0, True))
+
+
 class ZeroStopTests(unittest.TestCase):
     """Review 14.12.2026, K2: 0 A once per stop, again only after it was let go while the sensor was gone."""
 

@@ -420,6 +420,12 @@ def zero_stop_due(started: bool | None, held: int | None, lost: bool) -> bool:
     return started is not False or (lost and held is None)
 
 
+def repeat_blocked(held: int | None, sensor: float | None, guard: bool) -> bool:
+    """Review round 2 (14.12.2026), C2: with the guard linked the box shows less than the held value - also inside the wait
+    of LAG_S, where `Link.foreign` does not judge yet: the guard throttled, the repetition must not lift it."""
+    return guard and held is not None and sensor is not None and float(sensor) < held - 0.5
+
+
 def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
     if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not usable_service(_s(svc[0])):

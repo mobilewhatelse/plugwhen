@@ -2641,9 +2641,11 @@ class Plugwhen:
             if caps.get("service_stop_kind") == dn.STOP_ZERO:
                 mine["svc_foreign"] = True
             self._diag_action(v, now, f"Ladestrom auf {sensor:g} A von außen geändert, Plugwhen lässt ihn so")
-        elif link.repeat_due(ts, caps.get("service_repeat_s") or 0.0):
+        elif link.repeat_due(ts, caps.get("service_repeat_s") or 0.0) and not dn.repeat_blocked(link.held, sensor,
+                                                                                                  self._svc_guard()):
             async with self._svc_lock(v):   # review M3: the held value as it is after a send of the main run
-                c = dn.call(caps, dn.CURRENT, link.held) if link.held is not None else None
+                c = (dn.call(caps, dn.CURRENT, link.held) if link.held is not None
+                     and not dn.repeat_blocked(link.held, self._svc_amps(caps), self._svc_guard()) else None)
                 try:
                     if c is not None:
                         await self._svc_call(*c)
