@@ -294,6 +294,16 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(len(notes), 1)                                            # told once: the box may stay at 0 A
         p.hass.services.async_call = inner
         self.assertEqual(drive(p, v, box, at(11, 40), at(11, 45)), [("11:40", "set_current", 16)])
+        # review round 4, K1: given back after all - the notification is closed
+        closed = [c for c in p.hass.services.calls if c[:2] == ("persistent_notification", "dismiss")]
+        self.assertEqual([c[2]["notification_id"] for c in closed], [f"plugwhen_service_back_{v.sub_id}"])
+
+    def test_k1_a_give_back_at_once_closes_nothing(self):
+        p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: ""})
+        drive(p, v, box, at(11), at(11, 5))
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 15)), [("11:10", "set_current", 16)])
+        self.assertEqual([c for c in p.hass.services.calls if c[0] == "persistent_notification"], [])
 
     def test_w1_someone_elses_value_stays(self):
         p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: SENSOR}, states={SENSOR: "0"})
@@ -486,10 +496,66 @@ class GuardRound2Tests(unittest.TestCase):
         self.assertEqual(seq, [])
 
     def test_w2_guard_state_unknown_no_repetition_but_told_once(self):
-        p, seq = self.w2(None)
-        self.assertEqual(seq, [])
-        notes = [c for c in p.hass.services.calls if c[0] == "persistent_notification"]
-        self.assertEqual(len(notes), 1)
+        p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        p._guard_holds_box = lambda caps, now: None
+        drive(p, v, box, at(11), at(12, 1))
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 420), [])
+        notes = [c for c in p.hass.services.calls if c[0] == "persistent_notification" and c[1] == "create"]
+        self.assertEqual(len(notes), 1)                                            # round 4, W2-2: only after about 5 min
+
+    def note_calls(self, p, kind):
+        return [c for c in p.hass.services.calls if c[0] == "persistent_notification" and c[1] == kind]
+
+    def test_w2_2_no_false_hint_at_the_start_of_home_assistant(self):
+        # review round 4, W2-2: the guard's status entity is not there yet at the start, a minute later it is
+        p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        state = {"holds": None}
+        p._guard_holds_box = lambda caps, now: state["holds"]
+        drive(p, v, box, at(11), at(12, 1))
+        self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 60), [])
+        state["holds"] = False
+        seq = ticks(p, v, caps, box, at(12) + timedelta(seconds=65), 60)
+        self.assertTrue(seq and all(c[1:] == ("set_current", 16) for c in seq))
+        self.assertEqual(self.note_calls(p, "create"), [])
+
+    def test_w2_2_the_hint_is_closed_when_the_guard_is_readable_again(self):
+        p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        state = {"holds": None}
+        p._guard_holds_box = lambda caps, now: state["holds"]
+        drive(p, v, box, at(11), at(12, 1))
+        ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 420)
+        self.assertEqual(len(self.note_calls(p, "create")), 1)
+        state["holds"] = True
+        ticks(p, v, caps, box, at(12) + timedelta(seconds=425), 60)
+        closed = self.note_calls(p, "dismiss")
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed[0][2]["notification_id"], f"plugwhen_service_hint_{v.sub_id}")
+
+    def w2_view(self, view):
+        p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        p._guard_view = lambda now: {"linked": True, "paused": False, **view}
+        guard = SimpleNamespace(subentries={"d": SimpleNamespace(data={"name": "Box", "service_current": "wallbox.set_current"})})
+        p.hass.config_entries = SimpleNamespace(async_get_entry=lambda eid: guard if eid == "guard" else None)
+        self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
+        return ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 60)
+
+    def test_w2_1_an_observing_guard_does_not_hold_the_box(self):
+        # review round 4, W2-1: interventions also lists what it only would do; it never throttles in observe
+        seq = self.w2_view({"mode": "observe", "status": "would_intervene", "interventions": ["Box"]})
+        self.assertTrue(seq and all(c[1:] == ("set_current", 16) for c in seq))
+
+    def test_w2_1_a_paused_or_locked_guard_does_not_hold_the_box(self):
+        for view in ({"mode": "active", "paused": True, "interventions": ["Box"]},
+                     {"mode": "locked", "status": "locked", "interventions": ["Box"]}):
+            seq = self.w2_view(view)
+            self.assertTrue(seq and all(c[1:] == ("set_current", 16) for c in seq), view)
+
+    def test_w2_1_an_active_guard_still_holds_the_box(self):
+        self.assertEqual(self.w2_view({"mode": "active", "status": "intervening", "interventions": ["Box"]}), [])
 
     def test_c2_a_throttle_inside_the_wait_is_not_overwritten(self):
         p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
