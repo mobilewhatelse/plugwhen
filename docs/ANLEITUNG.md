@@ -334,11 +334,23 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   sendet es ihn im eingestellten Takt erneut; fällt die Box trotzdem auf ihren Rückfallstrom, geht der eigene Wert einmal je Eingriff
   erneut hinaus. Ein Wert von Hand oder vom Wächter bleibt: Plugwhen lässt ihn bis zum Ende des Fensters stehen und gibt nur
   Eigenes zurück. Mit verbundenem Viertelstunden-Wächter gilt ein kleinerer Wert immer als Drosselung des Wächters, und ein Start,
-  der nicht sichtbar wird, wird nur gemeldet, nie erneut gesendet (der Wächter kann die Box angehalten haben). *Lernen*, *Aus*,
-  *Pause* und Entfernen geben zurück: den Strom von vor dem Eingriff, einen Stopp von Plugwhen mit dem Start-Dienst (bei 0 A den
-  Strom von vorher). Ein Neuladen oder Neustart gibt nichts zurück; solange Home Assistant nicht läuft, wiederholt niemand, eine Box
-  mit Failsafe fällt dann auf ihren Rückfallstrom (nach dem Start sendet Plugwhen seinen Wert einmal erneut). An keiner echten Wallbox getestet; offen sind die Reaktionszeit der Box und
-  ob `enable` ohne Freigabe (RFID) lädt.
+  der nicht sichtbar wird, wird nur gemeldet, nie erneut gesendet (der Wächter kann die Box angehalten haben). Mit verbundenem
+  Wächter wiederholt Plugwhen nie einen Strom über seine Drosselung: keine Wiederholung, solange die Box weniger als Plugwhens Wert
+  zeigt, auch in den ersten 30 Sekunden nach einer Änderung; bei 0 A als Stopp ohne Sensor sieht Plugwhen keine Drosselung, deshalb
+  wird sein Startstrom nur wiederholt, solange der Status des Wächters sagt, dass er an dieser Box nicht eingreift (ein älterer
+  Wächter ohne diesen Status: keine Wiederholung, eine Benachrichtigung). *Lernen*, *Aus*, *Pause* und Entfernen geben zurück: den
+  Strom von vor dem Eingriff, einen Stopp von Plugwhen mit dem Start-Dienst (bei 0 A den Strom von vorher; ist er nicht bekannt -
+  ohne Sensor oder er zeigte 0 A -, den Höchststrom des Bereichs, damit die Box nie auf Plugwhens 0 A stehen bleibt; ein inzwischen
+  von jemand anderem gesetzter Wert bleibt). Schlägt die Rückgabe fehl, sagt es eine Benachrichtigung einmal, und Plugwhen versucht
+  es weiter. Ein Neuladen oder Neustart gibt nichts zurück; solange Home Assistant nicht läuft, wiederholt niemand, eine Box
+  mit Failsafe fällt dann auf ihren Rückfallstrom (nach dem Start sendet Plugwhen seinen Wert einmal erneut).
+  **KEBA (nicht geprüft):** Ob der Sensor *eingestellter Strom* der keba-Integration den gesendeten Strom zeigt (die Bibliothek sendet
+  ihn als `currtime`), ist nicht bestätigt; meldet Plugwhen Befehle als *nicht angenommen*, obwohl die Box lädt, den Sensor leer
+  lassen (dann setzt Plugwhen keinen Strom zur Planung, nur Start und Stopp). Mit dem Wächter an derselben KEBA in Plugwhen die
+  Dienste zum Starten und Stoppen (`keba.enable`/`keba.disable`) eintragen statt 0 A als Stopp, sonst wechselt der Strom der Box
+  zwischen Plugwhens 0 A und dem Wert des Wächters (z. B. 8 A); die Anleitung des Wächters empfiehlt außerdem, sein Feld
+  *Eingestellter Ladestrom* bei KEBA vorerst leer zu lassen.
+  An keiner echten Wallbox getestet; offen sind die Reaktionszeit der Box und ob `enable` ohne Freigabe (RFID) lädt.
 - **Ruhig und sicher auch bei *Moduswechsel* und *nur Start/Stopp* (0.11.0):** derselbe Kern wie beim Mischbetrieb, ohne Schalter. Ein
   Wechsel wartet mindestens 10 Minuten nach dem letzten (von Netz zurück auf Sonne 30 Minuten), ein laufendes Netz-Fenster endet an
   seinem Ende oder sobald die dafür geplante Energie geladen ist (Zähler der Wallbox, sonst Ladestand), und gleich nach jeder

@@ -503,10 +503,21 @@ what it can do (the card *Ready to switch?* shows it):
   interval; when the box falls back to its fallback current anyway, its own value goes out again once per intervention. A value set
   by hand or by the guard stays: Plugwhen leaves it until the window ends and gives back only its own. With the quarter-hour peak
   guard linked a lower value always counts as the guard's throttle, and a start that does not show is only reported, never sent
-  again (the guard may have paused the box). *Learn*, *Off*, *Pause* and removing give back: the current from before the
-  intervention, a stop of Plugwhen's with the start service (with 0 A the current from before). A reload or restart gives nothing
-  back; while Home Assistant is not running nothing is repeated, a box with a failsafe falls back to its fallback current then (after
-  the start Plugwhen sends its value once more).
+  again (the guard may have paused the box). With the guard linked Plugwhen never repeats a current over its throttle: no
+  repetition while the box shows less than Plugwhen's value, also in the first 30 seconds after a change; with 0 A as the stop and
+  no sensor Plugwhen cannot see a throttle, so its start current is repeated only while the guard's status says it does not
+  intervene at this box (an older guard without that status: not repeated, one notification). *Learn*, *Off*, *Pause* and removing
+  give back: the current from before the intervention, a stop of Plugwhen's with the start service (with 0 A the current from
+  before; when it is not known - no sensor, or it showed 0 A - the maximum of the range, so a box never stays at Plugwhen's 0 A; a
+  value set by someone else meanwhile stays). If the give-back fails, a notification says so once and Plugwhen keeps trying. A
+  reload or restart gives nothing back; while Home Assistant is not running nothing is repeated, a box with a failsafe falls back to
+  its fallback current then (after the start Plugwhen sends its value once more).
+  **KEBA (not tested):** whether the sensor *set current* of the keba integration shows the current sent (the library sends it as
+  `currtime`) is not confirmed; if the box reports commands as *not taken* although it charges, leave the sensor empty (then
+  Plugwhen sets no current to plan, only start and stop). With the guard at the same KEBA, enter the start and stop services
+  (`keba.enable`/`keba.disable`) in Plugwhen instead of 0 A as the stop, otherwise the box's current changes between Plugwhen's
+  0 A and the guard's value (e.g. 8 A); the guard's documentation also says to leave its field *Set charging current* empty for
+  KEBA for now.
   Not tested on a real wallbox; open are the reaction time of the box and whether `enable` charges without an authorisation (RFID).
 - **Calm and safe for *Mode change* and *Start/stop only* too (0.11.0):** the same core as the mixed mode, without a switch. A change
   waits at least 10 minutes after the last one (from grid back to solar 30 minutes), a running grid window ends at its end or as soon
