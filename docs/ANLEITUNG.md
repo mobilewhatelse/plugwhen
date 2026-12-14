@@ -337,12 +337,15 @@ heraus, was sie kann (die Karte „Bereit zum Schalten?“ zeigt es):
   der nicht sichtbar wird, wird nur gemeldet, nie erneut gesendet (der Wächter kann die Box angehalten haben). Mit verbundenem
   Wächter wiederholt Plugwhen nie einen Strom über seine Drosselung: keine Wiederholung, solange die Box weniger als Plugwhens Wert
   zeigt, auch in den ersten 30 Sekunden nach einer Änderung; bei 0 A als Stopp ohne Sensor sieht Plugwhen keine Drosselung, deshalb
-  wird sein Startstrom nur wiederholt, solange der Status des Wächters sagt, dass er an dieser Box nicht eingreift (ein älterer
-  Wächter ohne diesen Status: keine Wiederholung, eine Benachrichtigung). *Lernen*, *Aus*, *Pause* und Entfernen geben zurück: den
-  Strom von vor dem Eingriff, einen Stopp von Plugwhen mit dem Start-Dienst (bei 0 A den Strom von vorher; ist er nicht bekannt -
-  ohne Sensor oder er zeigte 0 A -, den Höchststrom des Bereichs, damit die Box nie auf Plugwhens 0 A stehen bleibt; ein inzwischen
-  von jemand anderem gesetzter Wert bleibt). Schlägt die Rückgabe fehl, sagt es eine Benachrichtigung einmal, und Plugwhen versucht
-  es weiter. Ein Neuladen oder Neustart gibt nichts zurück; solange Home Assistant nicht läuft, wiederholt niemand, eine Box
+  wird sein Startstrom nur wiederholt, solange der Status des Wächters sagt, dass er an dieser Box nicht eingreift (ein
+  beobachtender, pausierter oder gesperrter Wächter greift nie ein; ein älterer Wächter ohne diesen Status: keine Wiederholung, eine
+  Benachrichtigung nach etwa 5 Minuten, die sich schließt, sobald der Status lesbar ist). *Lernen*, *Aus*, *Pause* und Entfernen
+  geben zurück: den Strom von vor dem Eingriff, einen Stopp von Plugwhen mit dem Start-Dienst (bei 0 A den Strom von vorher; ist er
+  nicht bekannt - ohne Sensor oder er zeigte 0 A - und steht die Box auf Plugwhens 0 A, den Höchststrom des Bereichs, damit die Box
+  nie auf Plugwhens 0 A stehen bleibt; eine von Plugwhen gestartete Box bekommt ohne Wert von vorher nichts, mit verbundenem Wächter
+  ohne Sensor gar nichts, weil der Wächter sie gedrosselt haben kann; ein inzwischen von jemand anderem gesetzter Wert bleibt).
+  Schlägt die Rückgabe fehl, sagt es eine Benachrichtigung einmal (sie schließt sich, wenn es klappt), und Plugwhen versucht es
+  weiter. Die Box wird dem Gerät des Wächters nur über ihren Strom-Dienst zugeordnet. Ein Neuladen oder Neustart gibt nichts zurück; solange Home Assistant nicht läuft, wiederholt niemand, eine Box
   mit Failsafe fällt dann auf ihren Rückfallstrom (nach dem Start sendet Plugwhen seinen Wert einmal erneut).
   **KEBA (nicht geprüft):** Ob der Sensor *eingestellter Strom* der keba-Integration den gesendeten Strom zeigt (die Bibliothek sendet
   ihn als `currtime`), ist nicht bestätigt; meldet Plugwhen Befehle als *nicht angenommen*, obwohl die Box lädt, den Sensor leer

@@ -506,10 +506,14 @@ what it can do (the card *Ready to switch?* shows it):
   again (the guard may have paused the box). With the guard linked Plugwhen never repeats a current over its throttle: no
   repetition while the box shows less than Plugwhen's value, also in the first 30 seconds after a change; with 0 A as the stop and
   no sensor Plugwhen cannot see a throttle, so its start current is repeated only while the guard's status says it does not
-  intervene at this box (an older guard without that status: not repeated, one notification). *Learn*, *Off*, *Pause* and removing
+  intervene at this box (an observing, paused or locked guard never does; an older guard without that status: not repeated, one
+  notification after about 5 minutes, closed when the status can be read again). *Learn*, *Off*, *Pause* and removing
   give back: the current from before the intervention, a stop of Plugwhen's with the start service (with 0 A the current from
-  before; when it is not known - no sensor, or it showed 0 A - the maximum of the range, so a box never stays at Plugwhen's 0 A; a
-  value set by someone else meanwhile stays). If the give-back fails, a notification says so once and Plugwhen keeps trying. A
+  before; when it is not known - no sensor, or it showed 0 A - and the box stands at Plugwhen's 0 A, the maximum of the range, so
+  a box never stays at Plugwhen's 0 A; a box Plugwhen had started gets nothing without a value from before, and with the guard
+  linked and no sensor nothing at all, as the guard may have throttled it; a value set by someone else meanwhile stays). If the
+  give-back fails, a notification says so once (closed when it works) and Plugwhen keeps trying. The box is matched to the
+  guard's device by its current service only. A
   reload or restart gives nothing back; while Home Assistant is not running nothing is repeated, a box with a failsafe falls back to
   its fallback current then (after the start Plugwhen sends its value once more).
   **KEBA (not tested):** whether the sensor *set current* of the keba integration shows the current sent (the library sends it as
