@@ -313,6 +313,55 @@ class ReviewFixTests(unittest.TestCase):
         self.assertFalse(any("von außen" in x for x in p.diag))                    # no false change from outside
         self.assertEqual(p._svc_link(v).held, held)
 
+    @staticmethod
+    def broken(p):
+        inner = p.hass.services.async_call
+
+        async def call(domain, name, data, blocking=False):
+            if domain == "wallbox":
+                raise RuntimeError("box offline")
+            await inner(domain, name, data, blocking)
+        p.hass.services.async_call = call
+        return inner
+
+    def test_k1_a_failing_start_in_learn_warns_once(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(11, 5))                                        # stopped by Plugwhen
+        inner = self.broken(p)
+        v.mode = "learn"
+        with mock.patch.object(co._LOGGER, "warning") as warn:
+            drive(p, v, box, at(11, 10), at(11, 40))                               # six runs, the start fails every time
+        self.assertLessEqual(warn.call_count, 1)
+        p.hass.services.async_call = inner
+        self.assertEqual(drive(p, v, box, at(11, 40), at(11, 45)), [("11:40", "enable", None)])   # tried again, quietly
+
+    def test_k1_an_offline_box_gets_no_start_in_learn(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(11, 5))
+        p.states[SENSOR] = "unavailable"
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 40)), [])            # not sent blind
+        p.states[SENSOR] = "16"
+        self.assertEqual(drive(p, v, box, at(11, 40), at(11, 45)), [("11:40", "enable", None)])
+
+    def test_k1_charge_now_with_a_failing_service_warns_once(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(11, 5))
+        self.broken(p)
+        v.safety = {"switched": None}
+        with mock.patch.object(co._LOGGER, "warning") as warn:
+            drive(p, v, box, at(11, 10), at(11, 40))
+        self.assertLessEqual(warn.call_count, 1)
+        self.assertFalse(v.safety["switched"])
+
+    def test_k1_charge_now_with_an_offline_box_sends_nothing(self):
+        p, v, box, _ = setup()
+        drive(p, v, box, at(11), at(11, 5))
+        p.states[SENSOR] = "unavailable"
+        v.safety = {"switched": None}
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
+        self.assertFalse(v.safety["switched"])
+
 
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
