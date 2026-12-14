@@ -383,6 +383,14 @@ class ZeroGiveBackTests(unittest.TestCase):
         self.assertEqual(dn.zero_give_back(None, None, 0, False, 16), ("max", 16))
         self.assertEqual(dn.zero_give_back(None, None, 0, False), ("unknown", None))   # no range known (old data)
 
+    def test_round4_the_maximum_only_from_plugwhens_own_zero(self):
+        # review round 4, W1-1: started (last = the start current) - the guard may have throttled unseen: nothing goes back
+        self.assertEqual(dn.zero_give_back(None, None, 10, False, 16), ("none", None))
+        self.assertEqual(dn.zero_give_back(None, 10.0, 10, False, 16), ("none", None))
+        self.assertEqual(dn.zero_give_back(16, None, 10, False, 16, guard=True), ("none", None))   # no sensor, guard: unseen
+        self.assertEqual(dn.zero_give_back(16, None, 10, False, 16), ("send", 16))     # without the guard as before
+        self.assertEqual(dn.zero_give_back(16, None, 0, False, 16, guard=True), ("send", 16))   # from Plugwhen's own 0 A
+
     def test_on_remove_gives_back_the_maximum_when_the_value_before_is_unknown(self):
         mine = {"svc_on": False, "svc_orig": None, "svc_max": 16, "svc_current": ["wallbox.set_current", "current"]}
         self.assertEqual(dn.on_remove(mine), [("wallbox", "set_current", {"current": 16})])

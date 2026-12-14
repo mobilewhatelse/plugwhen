@@ -452,6 +452,22 @@ class GuardRound2Tests(unittest.TestCase):
         self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
         self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 30), [(25, "set_current", 16)])
 
+    def test_w1_1_letting_go_after_a_start_never_raises_over_the_guard(self):
+        # review round 4, W1-1: started with 10 A, the guard may throttle to 6 A unseen (no sensor): learn sends nothing
+        p, v, box, _ = setup(self.NOSENSOR)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        p._guard_holds_box = lambda caps, now: True
+        self.assertIn(("12:00", "set_current", 10), drive(p, v, box, at(11), at(12, 1)))
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(12, 10), at(12, 20)), [])
+
+    def test_w1_1_letting_go_from_plugwhens_zero_still_gives_back(self):
+        p, v, box, _ = setup(self.NOSENSOR)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        drive(p, v, box, at(11), at(11, 1))                                        # 0 A, Plugwhen's stop
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [("11:10", "set_current", 16)])   # W1 stays solved
+
     def w2(self, holds):
         p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
         p.entry.options[co.O_WAECHTER] = "guard"
