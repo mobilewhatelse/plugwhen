@@ -390,5 +390,19 @@ class ZeroGiveBackTests(unittest.TestCase):
         self.assertEqual(dn.zero_give_back(16, 16.0, 16, False), ("none", None))
 
 
+class ZeroStopTests(unittest.TestCase):
+    """Review 14.12.2026, K2: 0 A once per stop, again only after it was let go while the sensor was gone."""
+
+    def test_once_per_stop(self):
+        self.assertTrue(dn.zero_stop_due(None, None, False))       # the first stop
+        self.assertTrue(dn.zero_stop_due(True, 10, False))         # from charging
+        self.assertFalse(dn.zero_stop_due(False, 0, False))        # held already
+
+    def test_again_after_the_sensor_was_gone(self):
+        self.assertTrue(dn.zero_stop_due(False, None, True))
+        self.assertFalse(dn.zero_stop_due(False, 0, True))         # held again already
+        self.assertFalse(dn.zero_stop_due(False, None, False))     # let go for another reason (someone else, not taken)
+
+
 if __name__ == "__main__":
     unittest.main()

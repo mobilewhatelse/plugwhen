@@ -2492,11 +2492,12 @@ class Plugwhen:
             mine["svc_orig"] = int(sensor) if sensor is not None and sensor >= caps["current_min"] else None
             mine["svc_current"] = [caps.get("service_current"), caps.get("service_field")]
         if not on:
-            if mine.get("svc_on") is False:
+            if not dn.zero_stop_due(mine.get("svc_on"), link.held, bool(mine.get("svc_lost"))):
                 return None
             r = await self._svc_send(v, caps, dn.CURRENT, 0, now)
             mine["svc_on"] = False
             mine.pop("svc_foreign", None)
+            mine.pop("svc_lost", None)
             return r
         if mine.get("svc_foreign"):
             return None
@@ -2511,6 +2512,7 @@ class Plugwhen:
                 return None
         r = await self._svc_send(v, caps, dn.CURRENT, a, now)
         mine["svc_on"], mine["svc_at"] = True, now.isoformat()
+        mine.pop("svc_lost", None)
         return r
 
     async def _svc_release(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime) -> list[str]:
@@ -2542,6 +2544,7 @@ class Plugwhen:
                     # blind - the guard may have throttled the box meanwhile. 0 A is no longer held; the give-back waits
                     # for the next run with a value (as ladestrom.py keeps a give-back for a box that cannot be reached).
                     link.release()
+                    mine["svc_lost"] = True   # review K2: back in direct before the sensor, 0 A is sent (and held) again
                     self._svc_keep(v, link)
                     return []
                 what, back = dn.zero_give_back(mine.get("svc_orig"), sensor, link.last, bool(mine.get("svc_foreign")))
@@ -2553,7 +2556,7 @@ class Plugwhen:
                                               "(Wallbox mit Dienst-Steuerung, 0 A als Stopp)")
                 link.release()
                 self._svc_keep(v, link)
-        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current"):
+        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current", "svc_lost"):
             mine.pop(key, None)
         return [x for x in out if x]
 

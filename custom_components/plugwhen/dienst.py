@@ -413,6 +413,13 @@ def zero_give_back(orig: Any, sensor: float | None, last: int | None, foreign: b
     return "send", a
 
 
+def zero_stop_due(started: bool | None, held: int | None, lost: bool) -> bool:
+    """0 A as the stop, the plan says stop: send 0 A now? Once per stop (`started` not already False); again only when the stop
+    was let go while the sensor was gone (`lost`, review W3) and nothing is held any more (review 14.12.2026, K2: else 0 A
+    would be neither repeated nor watched for the failsafe after a change back to direct)."""
+    return started is not False or (lost and held is None)
+
+
 def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
     if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not usable_service(_s(svc[0])):
