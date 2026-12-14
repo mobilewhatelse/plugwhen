@@ -2489,9 +2489,16 @@ class Plugwhen:
             return st is not None and st.state == "on"
         if kind == dn.STOP_SERVICE:
             return mine.get("svc_on") is True
-        held = self._svc_link(v).held
+        link = self._svc_link(v)
+        held = link.last if self._svc_unheld(caps) else link.held
         return (mine.get("svc_on") is True and not mine.get("svc_foreign") and held is not None
                 and la.same(held, caps["current_max"]))
+
+    def _svc_unheld(self, caps: dict[str, Any]) -> bool:
+        """Review round 2 (14.12.2026), C1: 0 A as the stop, the guard linked and no sensor - a change of the guard cannot be
+        seen, so the start current is sent once and never held or repeated (the guard's throttle is never lifted); 0 A, the
+        stop, is still held."""
+        return caps.get("service_stop_kind") == dn.STOP_ZERO and self._svc_guard() and not caps.get("service_sensor")
 
     async def _svc_zero(self, v: Vehicle, caps: dict[str, Any], mine: dict[str, Any], now: datetime, on: bool,
                         full: bool = False) -> str | None:
@@ -2519,11 +2526,13 @@ class Plugwhen:
             q = now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
             p_kw = ((v.charge_plan or {}).get("quarters") or {}).get(q)
             a = la.amps_for(p_kw, self._amps_phases(v, caps, now), caps["current_min"], caps["current_max"])
+        unheld = self._svc_unheld(caps)
         if mine.get("svc_on") is True:
             at = dt_util.parse_datetime(str(mine.get("svc_at") or ""))
-            if link.held is None or la.same(link.held, a) or (not full and at is not None and now - at < la.MIN_GAP):
+            ref = link.last if unheld else link.held
+            if ref is None or la.same(ref, a) or (not full and at is not None and now - at < la.MIN_GAP):
                 return None
-        r = await self._svc_send(v, caps, dn.CURRENT, a, now)
+        r = await self._svc_send(v, caps, dn.CURRENT, a, now, hold=not unheld)
         mine["svc_on"], mine["svc_at"] = True, now.isoformat()
         mine.pop("svc_lost", None)
         return r
