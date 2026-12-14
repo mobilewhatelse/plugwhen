@@ -262,6 +262,20 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(drive(p, v, box, at(12, 2), at(12, 3)), [])                        # held, nothing twice
         self.assertTrue(v.safety["switched"])
 
+    def test_m2_no_give_back_when_the_value_before_was_zero(self):
+        p, v, box, _ = setup(ZERO, states={SENSOR: "0"})
+        drive(p, v, box, at(11), at(11, 5))                                        # stopped outside the window
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])             # never a guessed 16 A
+        self.assertTrue(any("nicht zurückgegeben" in x for x in p.diag))
+
+    def test_m2_no_give_back_without_a_sensor(self):
+        p, v, box, _ = setup({**ZERO, dn.V_SVC_SENSOR: ""})
+        self.assertEqual(drive(p, v, box, at(11), at(11, 5)), [("11:00", "set_current", 0)])
+        v.mode = "learn"
+        self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
+        self.assertEqual(p._svc_link(v).held, None)                                # 0 A no longer held either
+
 
 class SwitchStopTests(unittest.TestCase):
     def test_the_wallbox_switch_starts_and_stops(self):
