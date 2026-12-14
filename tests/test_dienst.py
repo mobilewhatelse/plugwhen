@@ -370,5 +370,25 @@ class KeepTests(unittest.TestCase):
         self.assertFalse(dn.Link().changed())               # a new, empty link: nothing to save either
 
 
+class ZeroGiveBackTests(unittest.TestCase):
+    """Review 14.12.2026, M2: with 0 A as the stop only the known value from before goes back, never the maximum."""
+
+    def test_the_value_from_before(self):
+        self.assertEqual(dn.zero_give_back(16, 0.0, 0, False), ("send", 16))
+        self.assertEqual(dn.zero_give_back(10, None, 0, False), ("send", 10))      # no sensor: the known value
+
+    def test_unknown_is_never_guessed(self):
+        self.assertEqual(dn.zero_give_back(None, 0.0, 0, False), ("unknown", None))
+        self.assertEqual(dn.zero_give_back(None, None, 0, False), ("unknown", None))
+
+    def test_someone_elses_value_stays(self):
+        self.assertEqual(dn.zero_give_back(16, 8.0, 0, False), ("none", None))     # the box shows another value
+        self.assertEqual(dn.zero_give_back(16, 0.0, 0, True), ("none", None))      # changed from outside before
+        self.assertEqual(dn.zero_give_back(None, 8.0, 0, False), ("none", None))   # not Plugwhen's turn: nothing to say
+
+    def test_already_there(self):
+        self.assertEqual(dn.zero_give_back(16, 16.0, 16, False), ("none", None))
+
+
 if __name__ == "__main__":
     unittest.main()

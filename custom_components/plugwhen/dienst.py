@@ -397,6 +397,22 @@ class Link:
         return self._judgeable(sensor, now) and not _near(sensor, self.held)
 
 
+def zero_give_back(orig: Any, sensor: float | None, last: int | None, foreign: bool) -> tuple[str, int | None]:
+    """0 A as the stop, Plugwhen lets go (learn, off, a pause): what goes back to the box (review 14.12.2026, M2).
+    ("send", amps) = the value from before; ("unknown", None) = it would be Plugwhen's turn, but the value from before is not
+    known (no sensor, or it showed less than the minimum): nothing is guessed, as ladestrom.decide and on_remove; ("none", None)
+    = nothing to do (someone else's value, or the box shows the value from before already)."""
+    own = sensor is None or _near(sensor, last)
+    if not own or foreign:
+        return "none", None
+    a = _amp(orig)
+    if a is None or a <= 0:
+        return "unknown", None
+    if sensor is not None and _near(sensor, a):
+        return "none", None
+    return "send", a
+
+
 def service_call(svc: Any, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """(domain, service, {field: amps}) from a noted [service, field] (the memory of the current to plan), None if unreadable."""
     if not isinstance(svc, (list, tuple)) or len(svc) != 2 or not usable_service(_s(svc[0])):

@@ -2525,11 +2525,13 @@ class Plugwhen:
                     link.release()
                     self._svc_keep(v, link)
                     return []
-                back = mine.get("svc_orig") or caps["current_max"]
-                own = sensor is None or (link.last is not None and abs(sensor - link.last) <= 0.5)
-                if own and not mine.get("svc_foreign") and not (sensor is not None and abs(sensor - back) <= 0.5):
+                what, back = dn.zero_give_back(mine.get("svc_orig"), sensor, link.last, bool(mine.get("svc_foreign")))
+                if what == "send":
                     out.append(await self._svc_send(v, caps, dn.CURRENT, back, now, hold=False))
                     self._diag_action(v, now, f"Ladestrom {back} A zurückgegeben (Wallbox mit Dienst-Steuerung)")
+                elif what == "unknown":   # review 14.12.2026, M2: never guessed (no maximum)
+                    self._diag_action(v, now, "Ladestrom nicht zurückgegeben: Wert von vorher unbekannt "
+                                              "(Wallbox mit Dienst-Steuerung, 0 A als Stopp)")
                 link.release()
                 self._svc_keep(v, link)
         for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current"):
