@@ -2597,6 +2597,8 @@ class Plugwhen:
                         self._svc_failed(v, link, now, err)
                         await self._svc_zero_stuck(v, mine, err_text(err))
                         return []
+                    if mine.get("svc_told"):   # round 4 (K1): given back after all - the notification is closed
+                        await self._note_close(f"{DOMAIN}_service_back_{v.sub_id}")
                     self._diag_action(v, now, f"Ladestrom {back} A zurückgegeben (Wallbox mit Dienst-Steuerung)" if what == "send"
                                       else f"Höchststrom {back} A zurückgegeben, Wert von vorher unbekannt "
                                            "(Wallbox mit Dienst-Steuerung, 0 A als Stopp)")
@@ -2606,7 +2608,10 @@ class Plugwhen:
                     await self._svc_zero_stuck(v, mine, None)
                 link.release()
                 self._svc_keep(v, link)
-        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current", "svc_lost", "svc_max", "svc_told"):
+        if mine.get("svc_hint"):   # round 4 (W2-2): the hint about the repetition is moot once Plugwhen lets go
+            await self._note_close(f"{DOMAIN}_service_hint_{v.sub_id}")
+        for key in ("svc_on", "svc_orig", "svc_foreign", "svc_at", "svc_start", "svc_current", "svc_lost", "svc_max", "svc_told",
+                    "svc_hint", "svc_unknown_since"):
             mine.pop(key, None)
         return [x for x in out if x]
 
@@ -2703,6 +2708,13 @@ class Plugwhen:
                     self._svc_failed(v, link, now, err)
         self._svc_keep(v, link)
 
+    async def _note_close(self, notification_id: str) -> None:
+        """Close a notification of Plugwhen (review round 4, W2-2 and K1); only a note, never stops anything."""
+        try:
+            await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": notification_id})
+        except Exception as err:  # noqa: BLE001 - only a note
+            _LOGGER.debug("Plugwhen: notification not closed: %s", err)
+
     async def _svc_unheld_repeat(self, v: Vehicle, caps: dict[str, Any], link: dn.Link, now: datetime) -> None:
         """Review round 3, W2: 0 A as the stop, the guard linked, no sensor (C1: the start current is not held). The box's
         failsafe still needs the repetition: Plugwhen repeats its start current only while the guard says it does not intervene
@@ -2714,8 +2726,15 @@ class Plugwhen:
                 or ts - link.sent_at < repeat):
             return
         holds = self._guard_holds_box(caps, now)
+        if holds is not None:
+            # round 4 (W2-2): readable (again) - a hint from before is closed
+            mine.pop("svc_unknown_since", None)
+            if mine.pop("svc_hint", None):
+                await self._note_close(f"{DOMAIN}_service_hint_{v.sub_id}")
         if holds is None:
-            if not mine.get("svc_hint"):
+            # round 4 (W2-2): told only when unknown for a while (at the start of Home Assistant the guard comes later)
+            since = mine.setdefault("svc_unknown_since", ts)
+            if not mine.get("svc_hint") and ts - since >= max(300.0, 2 * repeat):
                 mine["svc_hint"] = True
                 self._diag_action(v, now, "Startstrom nicht wiederholt: Zustand des Wächters unbekannt (Dienst-Steuerung ohne "
                                           "Sensor, 0 A als Stopp)")
