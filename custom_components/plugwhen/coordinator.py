@@ -53,7 +53,7 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import BACKFILL_DAYS, PlugLog, Pulls, backfill_pulls
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, trip_route_text
+from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, tidy_messages, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
@@ -335,11 +335,14 @@ class Plugwhen:
         logging.getLogger(__package__).addHandler(self._diag_lines)
         stored = await self._store.async_load() or {}
         self._sent = stored.get("sent", {})
-        self._messages = stored.get("messages", {}) if isinstance(stored.get("messages"), dict) else {}
+        # user 15.12.2026: duplicates merged, old pre-climatising skips with a cause shown as a warning (saved below if changed)
+        self._messages, tidied = tidy_messages(stored.get("messages"))
         self._done_sent = stored.get("done", {}) if isinstance(stored.get("done"), dict) else {}
         self._preclim = stored.get("preclim", {}) if isinstance(stored.get("preclim"), dict) else {}   # no second start after a restart
         self._preclim_log = vk.said_from_store(stored.get("preclim_log"))   # no second entry (broken ones dropped)
         self.pause = Pause.from_dict(stored.get("pause"))   # a restart in the middle of a pause goes on with the rest of it
+        if tidied:
+            self._store.async_delay_save(self._store_data, 10)
         boosts = stored.get("boost") if isinstance(stored.get("boost"), dict) else {}
         for v in self.vehicles.values():
             v.boost = dt_util.parse_datetime(str(boosts.get(v.sub_id) or ""))

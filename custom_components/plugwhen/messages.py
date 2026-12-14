@@ -279,3 +279,53 @@ def kind_from_text(text: str | None) -> str:
         elif any(n in low for n in needles):
             return kind
     return "info"
+
+
+# User 15.12.2026: the stored latest messages are tidied when loaded (tidy_messages).
+TIDY_SAME = 24 * 3600   # the same text and kind again within this many seconds: only the newest stays
+_SKIP_HEADS = ("vorklimatisieren übersprungen", "pre-climatising skipped")
+_SKIP_WARN = ("nicht angesteckt", "nicht zu hause", "stecker-sensor mit einem anderen auto geteilt", "außentemperatur unbekannt",
+              "not plugged in", "not at home", "plug sensor shared", "outdoor temperature unknown")
+
+
+def _skip_warn(text: Any) -> bool:
+    low = " ".join(str(text or "").split()).lower()
+    return low.startswith(_SKIP_HEADS) and any(n in low for n in _SKIP_WARN)
+
+
+def tidy_messages(stored: Any) -> tuple[dict[str, Any], bool]:
+    """The latest messages per car as loaded, tidied (user 15.12.2026): an older entry with the same text and kind as a newer
+    one kept within TIDY_SAME is dropped (the newest stays); a pre-climatising skip with a cause to fix or to know, stored as a
+    note (no kind or info), becomes a warning (as written since 0.11.0). Order and age stay, other cars and texts are not
+    touched, a broken entry stays as it is. Returns (messages, changed); a second call changes nothing."""
+    if not isinstance(stored, dict):
+        return {}, False
+    out: dict[str, Any] = {}
+    changed = False
+    for car, entries in stored.items():
+        if not isinstance(entries, list):
+            out[car] = entries
+            continue
+        kept: list[Any] = []
+        seen: dict[tuple[str, str], list[datetime]] = {}
+        for e in entries:   # newest first
+            if not isinstance(e, dict) or not isinstance(e.get("text"), str):
+                kept.append(e)
+                continue
+            if e.get("k") in (None, "info") and _skip_warn(e["text"]):
+                e = {**e, "k": "warn"}
+                changed = True
+            try:
+                t = datetime.fromisoformat(str(e.get("t")))
+            except (TypeError, ValueError):
+                kept.append(e)
+                continue
+            key = (e["text"], str(e.get("k") or kind_from_text(e["text"])))
+            newer = seen.setdefault(key, [])
+            if any(abs((n - t).total_seconds()) < TIDY_SAME for n in newer if (n.tzinfo is None) == (t.tzinfo is None)):
+                changed = True
+                continue
+            newer.append(t)
+            kept.append(e)
+        out[car] = kept
+    return out, changed
