@@ -134,6 +134,7 @@ class Vehicle:
     plugged: bool | None = None
     charging: bool = False
     history_days: int = 0
+    learned_once: bool = False                # field 14.12.2026: the statistics were read once since the start (or failed)
     trip_days_skipped: int = 0   # days of the trip calendar left out of the learning (special trips)
     history_at: datetime | None = None
     history_error: str | None = None
@@ -764,7 +765,10 @@ class Plugwhen:
                 await self._refresh_trips(v, now)
         for v in self.vehicles.values():
             if v.history_at is None or now - v.history_at >= HISTORY_INTERVAL:
-                await self._load_history(v, now)
+                try:
+                    await self._load_history(v, now)
+                finally:   # history_at is set when the reading begins; this only when it is over
+                    v.learned_once = True
         self._compute(None, now)
         self._protokoll_step(now)
         for v in self.vehicles.values():
@@ -4747,9 +4751,12 @@ class Plugwhen:
             self._store.async_delay_save(self._store_data, 1)
             if rec.get("state") == "started" and not rec.get("stopped"):
                 self._remember_message(v, vk.ended_text(de))
-        if v.history_at is None and v.departure_source != "entity":
-            # field 14.12.2026: right after a start, before the first learning, the departure is not known yet (a calendar trip
-            # days ahead, or none): nothing is told, planned, moved or started; the next run after the learning decides
+        running = bool(rec and rec.get("state") == "started" and not rec.get("stopped"))
+        soon = (dep is not None and v.departure_source in ("entity", "calendar") and dep - now < vk.SOON_BEFORE_LEARNING)
+        if not v.learned_once and not running and not soon:
+            # field 14.12.2026: right after a start, before the first learning, the departure is not known yet (the learning
+            # can replace a calendar trip days ahead): nothing is told, planned, moved or started; the next run after the
+            # learning decides. A calendar or entity departure due soon still runs (never miss the start).
             v.preclim = {"state": "off", "reason": None, "start_at": None, "departure": None, "temp_c": None}
             return
         if rec and rec.get("state") == "started" and not rec.get("stopped"):
@@ -4811,7 +4818,7 @@ class Plugwhen:
                 rec["state"], rec["error"] = "failed", error
             self._store.async_delay_save(self._store_data, 1)
             if error is None:
-                said[v.sub_id] = vk.said_started(dep)
+                said[v.sub_id] = vk.said_started(dep, said.get(v.sub_id))
                 self._remember_message(v, vk.started_text(now, dep, de))
             else:
                 await self._preclim_tell(v, (

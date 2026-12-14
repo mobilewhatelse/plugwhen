@@ -276,20 +276,47 @@ def switch_text(on: bool, de: bool) -> str:
     return f"Pre-climatising (experimental) switched {'on' if on else 'off'}."
 
 
-def said_started(departure: datetime) -> dict[str, Any]:
-    return {"dep": departure.isoformat(), "said": ["started"]}
+SAID_KEEP = 4   # field 14.12.2026: the last departures told per car (two departures must not reset each other)
+
+
+def _said_ok(e: Any) -> bool:
+    return isinstance(e, dict) and isinstance(e.get("dep"), str) and _when(e.get("dep")) is not None
+
+
+def _said_entries(said: Any) -> list[dict[str, Any]]:
+    """The told departures of a car: {"deps": [{"dep", "said"}, ...]}, or one entry {"dep", "said"} as stored before."""
+    if not isinstance(said, dict):
+        return []
+    if isinstance(said.get("deps"), list):
+        return [dict(e) for e in said["deps"] if _said_ok(e)]
+    return [dict(said)] if _said_ok(said) else []
+
+
+def _said_pack(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"deps": entries[-SAID_KEEP:]}
+
+
+def said_started(departure: datetime, said: Any = None) -> dict[str, Any]:
+    entries = [e for e in _said_entries(said) if not same_departure(departure, e.get("dep"))]
+    return _said_pack([*entries, {"dep": departure.isoformat(), "said": ["started"]}])
 
 
 def said_from_store(raw: Any) -> dict[str, dict[str, Any]]:
-    """What was told per car, read back from the store after a restart (field 14.12.2026): only readable entries (a dict with
-    a departure that is a time); a broken or old one is dropped, never an error."""
+    """What was told per car, read back from the store after a restart (field 14.12.2026): only readable entries (a departure
+    that is a time); a broken one is dropped, never an error; one entry as stored before stays readable."""
     if not isinstance(raw, dict):
         return {}
-    return {str(k): r for k, r in raw.items()
-            if isinstance(r, dict) and isinstance(r.get("dep"), str) and _when(r.get("dep")) is not None}
+    out: dict[str, dict[str, Any]] = {}
+    for k, r in raw.items():
+        if isinstance(r, dict) and "deps" not in r and _said_ok(r):
+            out[str(k)] = r
+        elif _said_entries(r):
+            out[str(k)] = _said_pack(_said_entries(r))
+    return out
 
 
-PLAN_TELL_AHEAD = timedelta(hours=36)   # field 14.12.2026: a learned departure further ahead is not told yet
+PLAN_TELL_AHEAD = timedelta(hours=36)   # field 14.12.2026: a departure further ahead is not told yet (any source)
+SOON_BEFORE_LEARNING = timedelta(hours=2)   # a calendar or entity departure this close runs even before the first learning
 WARN_SKIP = ("not_plugged", "shared_plug", "temp_unknown", "not_home")   # user 14.12.2026: a cause to fix or to know: orange
 
 
@@ -304,24 +331,29 @@ def log_step(out: dict[str, Any], said: dict[str, Any] | None, now: datetime, de
     """The entry to write for `out` (vorklima.decide) and the new `said`: "planned" once per departure (with the departure and
     the start time), "skipped" once per departure with the reason (only SKIP_TOLD). (None, said) when nothing is new.
     The start, the stop and the end have their own texts (started_text, stopped_text, ended_text).
-    A learned departure (`source`) more than PLAN_TELL_AHEAD ahead is not told as planned yet (field 14.12.2026)."""
+    A departure more than PLAN_TELL_AHEAD ahead is not told as planned yet, whatever its `source` (field 14.12.2026); the last
+    SAID_KEEP departures are kept per car, so two departures never reset each other."""
     if not isinstance(said, dict):
         said = None
     state, reason, dep = out.get("state"), out.get("reason"), _when(out.get("departure"))
     if state == "planned":
-        if source == "learned" and dep is not None and dep - now > PLAN_TELL_AHEAD:
+        if dep is not None and dep - now > PLAN_TELL_AHEAD:
             return None, said
         what = "planned"
     elif state == "skipped" and reason in SKIP_TOLD:
         what = "skipped"
     else:
         return None, said
-    if said and same_departure(dep, said.get("dep")):
-        if what in (said.get("said") or []) or "started" in (said.get("said") or []):
+    entries = _said_entries(said)
+    hit = next((i for i, e in enumerate(entries) if same_departure(dep, e.get("dep"))), None)
+    if hit is not None:
+        told = entries[hit].get("said") or []
+        if what in told or "started" in told:
             return None, said
-        said = {"dep": said["dep"], "said": [*said.get("said", []), what]}
+        entries[hit] = {"dep": entries[hit]["dep"], "said": [*told, what]}
     else:
-        said = {"dep": dep.isoformat(), "said": [what]}
+        entries.append({"dep": dep.isoformat(), "said": [what]})
+    said = _said_pack(entries)
     if what == "planned":
         start = _clock(out.get("start_at"), now, de)
         if de:
