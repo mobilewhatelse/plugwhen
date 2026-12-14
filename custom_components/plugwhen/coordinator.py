@@ -337,7 +337,7 @@ class Plugwhen:
         self._messages = stored.get("messages", {}) if isinstance(stored.get("messages"), dict) else {}
         self._done_sent = stored.get("done", {}) if isinstance(stored.get("done"), dict) else {}
         self._preclim = stored.get("preclim", {}) if isinstance(stored.get("preclim"), dict) else {}   # no second start after a restart
-        self._preclim_log = stored.get("preclim_log", {}) if isinstance(stored.get("preclim_log"), dict) else {}   # no second entry
+        self._preclim_log = vk.said_from_store(stored.get("preclim_log"))   # no second entry (broken ones dropped)
         self.pause = Pause.from_dict(stored.get("pause"))   # a restart in the middle of a pause goes on with the rest of it
         boosts = stored.get("boost") if isinstance(stored.get("boost"), dict) else {}
         for v in self.vehicles.values():
@@ -4747,6 +4747,11 @@ class Plugwhen:
             self._store.async_delay_save(self._store_data, 1)
             if rec.get("state") == "started" and not rec.get("stopped"):
                 self._remember_message(v, vk.ended_text(de))
+        if v.history_at is None and v.departure_source != "entity":
+            # field 14.12.2026: right after a start, before the first learning, the departure is not known yet (a calendar trip
+            # days ahead, or none): nothing is told, planned, moved or started; the next run after the learning decides
+            v.preclim = {"state": "off", "reason": None, "start_at": None, "departure": None, "temp_c": None}
+            return
         if rec and rec.get("state") == "started" and not rec.get("stopped"):
             if vk.moved(dep, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
                 rec["moved"] = int(rec.get("moved") or 0) + 1
@@ -4776,11 +4781,11 @@ class Plugwhen:
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
         said = self._preclim_said()
-        text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold)
-        if text:   # planned / skipped with the reason: once per departure (kind info)
+        text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold, v.departure_source)
+        if text:   # planned / skipped with the reason: once per departure (a skip with a cause as a warning, no phone)
             said[v.sub_id] = told_now
             self._store.async_delay_save(self._store_data, 1)
-            self._remember_message(v, text)
+            self._remember_message(v, text, vk.log_kind(out))
         if out["state"] == "skipped" and out["reason"] == "unavailable":
             if waiting is None:
                 waiting = {"dep": dep.isoformat(), "state": "waiting", "since": now.isoformat()}

@@ -280,13 +280,37 @@ def said_started(departure: datetime) -> dict[str, Any]:
     return {"dep": departure.isoformat(), "said": ["started"]}
 
 
+def said_from_store(raw: Any) -> dict[str, dict[str, Any]]:
+    """What was told per car, read back from the store after a restart (field 14.12.2026): only readable entries (a dict with
+    a departure that is a time); a broken or old one is dropped, never an error."""
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): r for k, r in raw.items()
+            if isinstance(r, dict) and isinstance(r.get("dep"), str) and _when(r.get("dep")) is not None}
+
+
+PLAN_TELL_AHEAD = timedelta(hours=36)   # field 14.12.2026: a learned departure further ahead is not told yet
+WARN_SKIP = ("not_plugged", "shared_plug", "temp_unknown", "not_home")   # user 14.12.2026: a cause to fix or to know: orange
+
+
+def log_kind(out: dict[str, Any]) -> str:
+    """The kind of the entry log_step writes: "warn" (orange in the latest messages, no phone message) for a skip whose cause
+    the user can fix or should know, else "info" (planned, too warm, driving)."""
+    return "warn" if out.get("state") == "skipped" and out.get("reason") in WARN_SKIP else "info"
+
+
 def log_step(out: dict[str, Any], said: dict[str, Any] | None, now: datetime, de: bool,
-             threshold_c: Any = DEFAULT_THRESHOLD_C) -> tuple[str | None, dict[str, Any] | None]:
+             threshold_c: Any = DEFAULT_THRESHOLD_C, source: str | None = None) -> tuple[str | None, dict[str, Any] | None]:
     """The entry to write for `out` (vorklima.decide) and the new `said`: "planned" once per departure (with the departure and
     the start time), "skipped" once per departure with the reason (only SKIP_TOLD). (None, said) when nothing is new.
-    The start, the stop and the end have their own texts (started_text, stopped_text, ended_text)."""
+    The start, the stop and the end have their own texts (started_text, stopped_text, ended_text).
+    A learned departure (`source`) more than PLAN_TELL_AHEAD ahead is not told as planned yet (field 14.12.2026)."""
+    if not isinstance(said, dict):
+        said = None
     state, reason, dep = out.get("state"), out.get("reason"), _when(out.get("departure"))
     if state == "planned":
+        if source == "learned" and dep is not None and dep - now > PLAN_TELL_AHEAD:
+            return None, said
         what = "planned"
     elif state == "skipped" and reason in SKIP_TOLD:
         what = "skipped"
