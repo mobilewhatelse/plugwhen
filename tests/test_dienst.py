@@ -409,6 +409,22 @@ class RepeatBlockedTests(unittest.TestCase):
         self.assertFalse(dn.repeat_blocked(None, 8.0, True))
 
 
+class GuardHoldsTests(unittest.TestCase):
+    """Review round 3, W2: does the linked guard intervene at this box now (its status attribute `interventions`)?"""
+
+    DEVS = [{"name": "KEBA", "service_current": "keba.set_current"}, {"name": "Pool", "current_entity": "number.pool"}]
+
+    def test_holds(self):
+        self.assertTrue(dn.guard_holds(["KEBA"], self.DEVS, "keba.set_current"))
+        self.assertFalse(dn.guard_holds(["Pool"], self.DEVS, "keba.set_current"))
+        self.assertFalse(dn.guard_holds([], self.DEVS, "keba.set_current"))
+        self.assertFalse(dn.guard_holds([], [], "keba.set_current"))                # the guard does not drive this box
+
+    def test_unknown(self):
+        self.assertIsNone(dn.guard_holds(None, self.DEVS, "keba.set_current"))     # an older guard without the attribute
+        self.assertIsNone(dn.guard_holds("KEBA", self.DEVS, "keba.set_current"))
+
+
 class ZeroStopTests(unittest.TestCase):
     """Review 14.12.2026, K2: 0 A once per stop, again only after it was let go while the sensor was gone."""
 

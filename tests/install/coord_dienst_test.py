@@ -452,6 +452,29 @@ class GuardRound2Tests(unittest.TestCase):
         self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
         self.assertEqual(ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 30), [(25, "set_current", 16)])
 
+    def w2(self, holds):
+        p, v, box, caps = setup({**self.NOSENSOR, dn.V_SVC_REPEAT: 15}, on=False)
+        p.entry.options[co.O_WAECHTER] = "guard"
+        p._guard_holds_box = lambda caps, now: holds
+        self.assertIn(("12:00", "set_current", 16), drive(p, v, box, at(11), at(12, 1)))
+        return p, ticks(p, v, caps, box, at(12) + timedelta(seconds=5), 60)
+
+    def test_w2_the_start_is_repeated_while_the_guard_does_not_hold_the_box(self):
+        # review round 3, W2: else the box's failsafe falls back to its fallback current after its time
+        _, seq = self.w2(False)
+        self.assertGreaterEqual(len(seq), 3)
+        self.assertTrue(all(c[1:] == ("set_current", 16) for c in seq))
+
+    def test_w2_no_repetition_while_the_guard_holds_the_box(self):
+        _, seq = self.w2(True)                                                      # C1 stays: the guard feeds the failsafe
+        self.assertEqual(seq, [])
+
+    def test_w2_guard_state_unknown_no_repetition_but_told_once(self):
+        p, seq = self.w2(None)
+        self.assertEqual(seq, [])
+        notes = [c for c in p.hass.services.calls if c[0] == "persistent_notification"]
+        self.assertEqual(len(notes), 1)
+
     def test_c2_a_throttle_inside_the_wait_is_not_overwritten(self):
         p, v, box, caps = setup({dn.V_SVC_REPEAT: 15})
         p.entry.options[co.O_WAECHTER] = "guard"
