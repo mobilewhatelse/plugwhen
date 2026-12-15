@@ -618,6 +618,44 @@ class OrderField1512Tests(unittest.TestCase):
         self.assertEqual(len(starts(p)), 1)
 
 
+class AlreadyLeftB2Tests(unittest.TestCase):
+    """Review 15.12.2026 B2: pre-climatising aims at the median (07:51, start 07:21). On a day the car leaves early (06:40) the
+    run at 07:21 must not write the orange "skipped: car not plugged in" for a departure that is gone."""
+
+    TUE = datetime(2026, 12, 15, tzinfo=TZ)
+
+    def car(self, **cfg):
+        p, v = plugwhen({"device_tracker.car": "not_home", "device_tracker.home": "home"}), car(**cfg)
+        v.departure = self.TUE.replace(hour=7, minute=51)
+        return p, v
+
+    def test_left_at_06_40_no_warning(self):
+        for cfg in ({}, {co.V_PRESENCE: "device_tracker.car"}):
+            with self.subTest(cfg=cfg):
+                p, v = self.car(**cfg)
+                v.pulls.add(self.TUE.replace(hour=6, minute=40))
+                v.plugged = False
+                for m in (21, 26, 31):
+                    out = run(p, v, self.TUE.replace(hour=7, minute=m))
+                self.assertEqual((out["state"], out["reason"]), ("skipped", "left"))
+                self.assertNotIn("warn", p.kinds)
+                self.assertEqual([t for t in p.kept if "übersprungen" in t], [])
+                self.assertEqual(starts(p), [])
+
+    def test_at_home_not_plugged_stays_orange(self):
+        p, v = self.car(**{co.V_PRESENCE: "device_tracker.home"})
+        v.pulls.add(self.TUE.replace(hour=6, minute=40))   # moved the car in the morning, stands at home unplugged
+        v.plugged = False
+        out = run(p, v, self.TUE.replace(hour=7, minute=21))
+        self.assertEqual(out["reason"], "not_plugged")
+        self.assertEqual(p.kinds, ["warn"])
+        p, v = self.car()   # not plugged in since yesterday: as before
+        v.pulls.add(datetime(2026, 12, 14, 19, 0, tzinfo=TZ))
+        v.plugged = False
+        self.assertEqual(run(p, v, self.TUE.replace(hour=7, minute=21))["reason"], "not_plugged")
+        self.assertEqual(p.kinds, ["warn"])
+
+
 class RestartFieldTests(unittest.TestCase):
     """Field 14.12.2026 (restarts 20:10 and 20:16): after every restart two entries "planned" - first for a departure three days
     ahead, then for tomorrow's. Before the first learning nothing is told, planned or started (the departure is not known yet);

@@ -460,6 +460,42 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(vk.ended_text(True), "Vorklimatisieren beendet: Auto abgesteckt oder losgefahren.")
         self.assertEqual(vk.ended_text(False), "Pre-climatising ended: car unplugged or left.")
 
+    def test_b2_already_left_today_is_no_warning(self):
+        # review 15.12.2026 B2: Tuesday departures 06:40, 07:50, 07:51, 07:55, 07:52 - median 07:51, start 07:21. The car was
+        # unplugged at 06:40 today and has left: no orange "not plugged in" for a departure that is gone, no entry at all
+        dep = DEP.replace(hour=7, minute=51)
+        now = dep - timedelta(minutes=30)
+        pulled = [dep.replace(hour=6, minute=40)]
+        for home in (False, None):
+            with self.subTest(home=home):
+                out = decide(now, departure=dep, pulled=pulled, plugged=False, home=home)
+                self.assertEqual((out["state"], out["reason"]), ("skipped", "left"))
+                self.assertEqual(vk.log_kind(out), "info")
+                self.assertEqual(vk.log_step(out, None, now, True), (None, None))
+        out = decide(now, departure=dep, pulled=pulled, plugged=False, home=False, driving=True)
+        self.assertEqual(out["reason"], "left")
+
+    def test_b2_a_cause_to_fix_stays_orange(self):
+        dep = DEP.replace(hour=7, minute=51)
+        now = dep - timedelta(minutes=30)
+        pulled = [dep.replace(hour=6, minute=40)]
+        # the car stands at home and is not plugged in (location says home): a cause to fix
+        out = decide(now, departure=dep, pulled=pulled, plugged=False, home=True)
+        self.assertEqual((out["reason"], vk.log_kind(out)), ("not_plugged", "warn"))
+        # unplugged yesterday evening, no pull today: as before
+        for home, reason in ((None, "not_plugged"), (False, "not_home")):
+            out = decide(now, departure=dep, pulled=[dep - timedelta(hours=12)], plugged=False, home=home)
+            self.assertEqual((out["reason"], vk.log_kind(out)), (reason, "warn"))
+        # unplugged at (or after) the start: as before
+        out = decide(now, departure=dep, pulled=[now], plugged=False, home=None)
+        self.assertEqual(out["reason"], "not_plugged")
+        # plugged in again after the pull: starts; no pulls given: as before
+        self.assertEqual(decide(now, departure=dep, pulled=pulled, plugged=True)["state"], "start")
+        self.assertEqual(decide(now, departure=dep, plugged=False, home=None)["reason"], "not_plugged")
+        # a shared plug without a location and unknown temperature stay what they were
+        self.assertEqual(decide(now, departure=dep, pulled=[dep - timedelta(hours=12)], shared_plug=True, home=None)["reason"],
+                         "shared_plug")
+
 
 def _at(day, hour, tz):
     m = int(round(float(hour) * 60.0))
