@@ -248,7 +248,7 @@ Only in *Direct* and *Via evcc* (evcc mode `now`); in *Learn* and *Off* only a h
 
 **When do I get the message *Charge done*?**
 Switch *Message: charge done* per car (default off): one message per finished charge through the car's notify services, for example "Charge done: 18.4 kWh, 62 % sun, car battery 85 %" (sun
-share only when measured, battery only when known). Nothing without notify services; during a pause it is dropped. A charge ended by unplugging before its target is no *Charge done*: it shows as a warning (orange) in *Latest messages*, "Charging interrupted: car unplugged, 71 % instead of the target 90 %", without a phone message and also with the switch off (0.11.0).
+share only when measured, battery only when known). Nothing without notify services; during a pause it is dropped. A charge ended by unplugging before its target is no *Charge done*: it shows as a warning (orange) in *Latest messages*, "Charging interrupted: car unplugged, 71 % instead of the target 90 %", without a phone message and also with the switch off (0.11.0). It counts as interrupted only if the plug went within a minute of the charging stop and the battery was then more than 1 % below the target of this charge; Plugwhen judges this by the state when the charge ended, not when the charge is closed 15 minutes later. If the wallbox stopped by itself while the car was plugged in (target reached, or the car's own limit below it), or the battery or the target is unknown, it is *Charge done*.
 
 **How are the costs computed?**
 Settings in the connections: *Energy price per kWh* and *Feed-in tariff per kWh* (empty price: no costs shown). One rule for every mode from the local charge log: grid kWh times
