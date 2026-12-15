@@ -280,6 +280,90 @@ class ChargeLogTests(unittest.TestCase):
             self.assertEqual(r["e"], r["s"])
             self.assertEqual(r["kwh"], 6.0)
 
+    # B1 (review 15.12.2026): the charge is judged by its state when it ended, not 15 minutes later when the row closes
+    @staticmethod
+    def run_end(log, steps):
+        """steps: (minute from 05:00, active, plugged, soc, target); returns the row that closed (or None)."""
+        row = None
+        for m, active, plugged, soc, target in steps:
+            r = log.step(at(23, 5, 0) + timedelta(minutes=m), active, 11.0 if active else 0.0, None, None,
+                         counter_kwh=10.0 + min(m, 117) * 0.18, soc=soc, plugged=plugged, target=target)
+            row = row or r
+        return row
+
+    def test_end_next_trip_done_then_unplugged_at_the_departure(self):
+        # Mon 07:00 departure, target 60 %; next trip stops 06:57 at 59.5 %, unplugged 07:00; afterwards the need is the next
+        # departure's (target 100 %) and the state of charge falls on the drive: plugged in when the charge ended
+        log = lp.ChargeLog()
+        steps = [(m, True, True, 40.0 + m / 6.0, 60.0) for m in range(0, 118)]
+        steps += [(m, False, True, 59.5, 100.0) for m in range(118, 120)]
+        steps += [(m, False, False, 59.5 - (m - 120) * 0.1, 100.0) for m in range(120, 140)]
+        row = self.run_end(log, steps)
+        self.assertIsNotNone(row)
+        self.assertEqual(log.last_end, {"unplugged": False, "soc": 59.5, "target": 60.0})
+
+    def test_end_wallbox_stops_plugged_and_unplugged_ten_minutes_later(self):
+        log = lp.ChargeLog()
+        steps = [(m, True, True, 80.0 + m / 10.0, 100.0) for m in range(0, 60)]
+        steps += [(m, False, True, 86.0, 100.0) for m in range(60, 70)]     # the car's own limit, below the weekly full
+        steps += [(m, False, False, 86.0, 100.0) for m in range(70, 90)]    # unplugged 10 minutes after the end
+        self.run_end(log, steps)
+        self.assertFalse(log.last_end["unplugged"])
+
+    def test_end_unplugged_in_the_middle_of_the_charge(self):
+        log = lp.ChargeLog()
+        steps = [(m, True, True, 50.0 + m / 6.0, 89.9) for m in range(0, 60)]
+        steps += [(m, False, False, 59.8, 100.0) for m in range(60, 80)]    # the plug goes with the power, target is the charge's
+        self.run_end(log, steps)
+        self.assertEqual(log.last_end, {"unplugged": True, "soc": 59.8, "target": 89.9})
+
+    def test_end_power_first_plug_seconds_later_is_unplugged(self):
+        log = lp.ChargeLog()
+        t0 = at(23, 5, 0)
+        for m in range(0, 30):
+            log.step(t0 + timedelta(minutes=m), True, 11.0, None, None, 10.0 + m * 0.18, soc=60.0, plugged=True, target=80.0)
+        stop = t0 + timedelta(minutes=30)
+        log.step(stop, False, 0.0, None, None, 15.4, soc=60.0, plugged=True, target=80.0)            # the power falls first
+        log.step(stop + timedelta(seconds=40), False, 0.0, None, None, 15.4, soc=60.0, plugged=False, target=80.0)
+        log.step(stop + timedelta(minutes=16), False, 0.0, None, None, 15.4, soc=58.0, plugged=False, target=100.0)
+        self.assertTrue(log.last_end["unplugged"])
+        self.assertEqual(log.last_end["soc"], 60.0)
+        # 61 s later: the wallbox had stopped by itself
+        log = lp.ChargeLog()
+        for m in range(0, 30):
+            log.step(t0 + timedelta(minutes=m), True, 11.0, None, None, 10.0 + m * 0.18, soc=60.0, plugged=True, target=80.0)
+        log.step(stop, False, 0.0, None, None, 15.4, soc=60.0, plugged=True, target=80.0)
+        log.step(stop + timedelta(seconds=61), False, 0.0, None, None, 15.4, soc=60.0, plugged=False, target=80.0)
+        log.step(stop + timedelta(minutes=16), False, 0.0, None, None, 15.4, soc=58.0, plugged=False, target=100.0)
+        self.assertFalse(log.last_end["unplugged"])
+
+    def test_end_a_pause_that_goes_on_forgets_its_stop(self):
+        log = lp.ChargeLog()
+        t0 = at(23, 5, 0)
+        log.step(t0, True, 11.0, None, None, 10.0, soc=50.0, plugged=True, target=80.0)
+        log.step(t0 + timedelta(minutes=5), False, 0.0, None, None, 11.0, soc=52.0, plugged=True, target=80.0)   # a pause
+        log.step(t0 + timedelta(minutes=10), True, 11.0, None, None, 11.0, soc=52.0, plugged=True, target=80.0)  # goes on
+        log.step(t0 + timedelta(minutes=40), True, 11.0, None, None, 16.5, soc=70.0, plugged=True, target=80.0)
+        log.step(t0 + timedelta(minutes=41), False, 0.0, None, None, 16.5, soc=70.0, plugged=False, target=80.0)
+        log.step(t0 + timedelta(minutes=60), False, 0.0, None, None, 16.5, soc=69.0, plugged=False, target=80.0)
+        self.assertTrue(log.last_end["unplugged"])
+        self.assertEqual(log.last_end["soc"], 70.0)
+
+    def test_end_unknown_plug_soc_or_target(self):
+        log = lp.ChargeLog()
+        self.run_end(log, [(m, m < 30, None, None, None) for m in range(0, 50)])
+        self.assertEqual(log.last_end, {"unplugged": False, "soc": None, "target": None})
+
+    def test_end_a_running_charge_from_0_10_2_reads(self):
+        # a running charge stored by 0.10.2 has no end state: it closes as before, nothing known ("done")
+        log = lp.ChargeLog({"open": {"s": "2026-11-23T05:00:00+01:00", "la": "2026-11-23T06:00:00+01:00", "e0": 10.0, "e1": 20.0,
+                                     "mx": 11.0, "int": {}}})
+        self.assertIsNotNone(log.step(at(23, 6, 20), False, 0.0, None, None, 20.0, soc=70.0, plugged=False, target=90.0))
+        self.assertFalse(log.last_end["unplugged"])
+        self.assertIsNone(log.last_end["target"])
+        again = lp.ChargeLog(log.to_dict())   # the end state never goes into the rows
+        self.assertNotIn("end", again.rows[0])
+
     def test_a_broken_store_starts_empty(self):
         for data in (None, [], {"rows": "x"}, {"rows": [{"s": "kaputt"}, 5], "open": {"s": None}}):
             log = lp.ChargeLog(data)
