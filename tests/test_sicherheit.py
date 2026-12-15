@@ -164,6 +164,18 @@ class NextTripTests(unittest.TestCase):
         self.assertEqual(chk(self.AT, self.P, planned, 28.0, charging=True, can_speed_up=False, trip=True).reason, "target_fell")
 
 
+    def test_b4_plugged_in_eight_minutes_before_the_departure(self):
+        # review 15.12.2026 B4 (documents the behaviour, not changed): in the last 10 minutes no new next trip is written; the
+        # safety check takes over ("charge now", phone message) once the rest is at least TIGHT_TRIP x hours x kW - in a next-trip
+        # wallbox not charging 0.8 x 8/60 h x 11 kW = 1.17 kWh; at least MIN_KWH (0.5 kWh)
+        now = MON_7 - timedelta(minutes=8)
+        self.assertEqual(chk(now, self.P, 100.0, soc_missing(1.2), charging=False, can_speed_up=True, trip=True).reason, "tight")
+        self.assertIsNone(chk(now, self.P, 100.0, soc_missing(1.1), charging=False, can_speed_up=True, trip=True))
+        # another wallbox (or next trip not in charge): TIGHT 0.6 x 8/60 h x 11 kW = 0.88 kWh
+        self.assertEqual(chk(now, self.P, 100.0, soc_missing(0.9), charging=False, trip=False).reason, "tight")
+        self.assertIsNone(chk(now, self.P, 100.0, soc_missing(0.4), charging=False, trip=False))
+
+
 class MixedModeTightTests(unittest.TestCase):
     """Review 01.12.2026 (Opus 1): in the mixed mode the wallbox is in Eco or Default until its latest start (`net_at`), then
     next trip takes over with the energy it was given (`net_kwh`). "tight" before that start was a false alarm in the afternoon."""

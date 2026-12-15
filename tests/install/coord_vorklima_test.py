@@ -721,6 +721,17 @@ class RestartFieldTests(unittest.TestCase):
                 self.assertEqual(len(p.kept), 1)
                 self.assertEqual(run(p, v, self.MON + timedelta(minutes=61))["state"], "started")
 
+    def test_b4_exactly_two_hours_waits_for_the_learning(self):
+        # review 15.12.2026 B4: the edge of SOON_BEFORE_LEARNING - under 2 h runs before the learning, exactly 2 h waits
+        for src in ("calendar", "entity"):
+            with self.subTest(src=src):
+                p, v = self.boot()
+                v.departure, v.departure_source = self.MON + co.vk.SOON_BEFORE_LEARNING, src
+                self.assertEqual(run(p, v, self.MON)["state"], "off")
+                self.assertEqual(p.kept, [])
+                self.assertEqual(run(p, v, self.MON + timedelta(minutes=1))["state"], "planned")
+                self.assertEqual(len(p.kept), 1)
+
     def test_a_calendar_trip_far_ahead_is_not_told_after_the_learning(self):
         p, v = self.boot()
         v.learned_once = True                                                      # learned, but the calendar trip is first

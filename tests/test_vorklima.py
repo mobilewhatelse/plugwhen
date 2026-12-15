@@ -460,6 +460,16 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(vk.ended_text(True), "Vorklimatisieren beendet: Auto abgesteckt oder losgefahren.")
         self.assertEqual(vk.ended_text(False), "Pre-climatising ended: car unplugged or left.")
 
+    def test_b4_exactly_36_hours_ahead_is_told(self):
+        # review 15.12.2026 B4: the edge of PLAN_TELL_AHEAD - exactly 36 h ahead is told, a minute more is not
+        at = DEP - vk.PLAN_TELL_AHEAD
+        for src in ("learned", "calendar", "entity"):
+            with self.subTest(src=src):
+                self.assertIsNotNone(vk.log_step(decide(at, source=src, learned_ok=True), None, at, True, source=src)[0])
+                early = at - timedelta(minutes=1)
+                self.assertEqual(vk.log_step(decide(early, source=src, learned_ok=True), None, early, True, source=src),
+                                 (None, None))
+
     def test_b2_already_left_today_is_no_warning(self):
         # review 15.12.2026 B2: Tuesday departures 06:40, 07:50, 07:51, 07:55, 07:52 - median 07:51, start 07:21. The car was
         # unplugged at 06:40 today and has left: no orange "not plugged in" for a departure that is gone, no entry at all
