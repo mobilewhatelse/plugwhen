@@ -214,7 +214,7 @@ Der Knopf je Auto lädt sofort mit voller Leistung bis zum Ziel (mindestens die 
 Der Wächter begrenzt weiter die Spitze.
 
 **Wann bekomme ich die Meldung *Ladung fertig*?**
-Schalter *Meldung: Ladung fertig* je Auto (standardmäßig aus): eine Meldung je beendeter Ladung über die Meldedienste des Autos, zum Beispiel „Ladung fertig: 18,4 kWh, 62 % Sonne, Auto-Akku 85 %“ (Sonne nur wenn gemessen, Akku nur wenn bekannt). Ohne Meldedienste keine; in einer Pause entfällt sie.
+Schalter *Meldung: Ladung fertig* je Auto (standardmäßig aus): eine Meldung je beendeter Ladung über die Meldedienste des Autos, zum Beispiel „Ladung fertig: 18,4 kWh, 62 % Sonne, Auto-Akku 85 %“ (Sonne nur wenn gemessen, Akku nur wenn bekannt). Ohne Meldedienste keine; in einer Pause entfällt sie. Eine Ladung, die durch Abstecken vor ihrem Ziel endet, ist kein *Ladung fertig*: Sie erscheint in den *Letzten Hinweisen* als Warnung (orange), „Laden unterbrochen: Auto abgesteckt, 71 % statt Ziel 90 %“, ohne Nachricht ans Handy und auch bei ausgeschaltetem Schalter (0.11.0).
 
 **Wie werden die Kosten gerechnet?**
 Einstellungen in den Verbindungen: *Strompreis je kWh* und *Einspeisevergütung je kWh* (leerer Preis: keine Kostenanzeige). Eine Rechnung für alle Betriebsarten aus dem lokalen Ladeprotokoll: Netz-kWh mal Preis plus Sonnen-kWh mal entgangene Einspeisevergütung; eine Ladung ohne Sonnenmessung zählt als Netz. Balken der letzten 8 Wochen

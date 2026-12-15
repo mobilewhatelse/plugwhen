@@ -24,6 +24,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 TRIP_HORIZON = timedelta(hours=24)   # a wallbox's "next trip" is a time of day: only for a departure within 24 hours
+TRIP_EDGE = timedelta(minutes=30)    # ... less this: a time of day just before now is "today, passed" (field 15.12.2026)
+TRIP_NEAR = timedelta(minutes=10)    # no new next trip this close before a departure (a start there gives nothing)
 MIN_KWH = 0.5
 TRIP_RESEND_KWH = 1.5   # the energy is written again only if the need differs this much from what charging explains
 LEAD_MIN_AHEAD = timedelta(minutes=1)   # a departure moved by the lead stays at least this far after now (minutes on the wallbox)
@@ -137,11 +139,17 @@ def manual_caps(found: dict[str, Any], switch: str | None, current: dict[str, An
 
 
 def trip_settings(charge_kwh: float | None, departure: datetime | None, now: datetime, unit: str | None,
-                  lead_min: int = 0) -> dict[str, Any] | None:
+                  lead_min: int = 0, written: bool = False) -> dict[str, Any] | None:
     """What to write into the wallbox's next-trip settings, or None (nothing needed in the next 24 hours: back to the sun mode).
     `lead_min`: the departure goes to the wallbox that much earlier, so it starts early enough for an expected throttling
-    (vorhalt.py). Never a time that has passed: the wallbox would take a time of day before now for tomorrow's."""
-    if not charge_kwh or charge_kwh < MIN_KWH or departure is None or not (now < departure <= now + TRIP_HORIZON):
+    (vorhalt.py). Never a time that has passed: the wallbox would take a time of day before now for tomorrow's.
+    Field 15.12.2026: right after a departure the next one at the same time tomorrow is nearly 24 hours ahead, its time of day
+    ("07:00" at 07:00:48) just before now - the Wattpilot charged at once. So only a departure up to TRIP_HORIZON - TRIP_EDGE
+    ahead, and no new next trip in the last TRIP_NEAR minutes before a departure (a start there gives nothing, the warning
+    "too late" says it); one `written` before for it keeps running."""
+    if not charge_kwh or charge_kwh < MIN_KWH or departure is None or not (now < departure <= now + TRIP_HORIZON - TRIP_EDGE):
+        return None
+    if departure - now < TRIP_NEAR and not written:
         return None
     energy = round(charge_kwh * 1000) if (unit or "").lower() == "wh" else round(charge_kwh, 1)
     # in real minutes (UTC): on the night the clock changes a wall-clock difference is an hour off (Sonnenausbau E 4, case 12)

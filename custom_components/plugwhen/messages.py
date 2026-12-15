@@ -240,6 +240,16 @@ def done_text(language: str | None, name: str, row: Any, soc: Any = None) -> tup
     return f"Plugwhen · {name}", ("Ladung fertig: " if de else "Charge done: ") + ", ".join(parts)
 
 
+def interrupted_text(language: str | None, soc: float | None, target: float | None) -> str:
+    """A charge cut by unplugging before its target (field 15.12.2026; user: a plan done right never leaves the car unplugged
+    before it) - a warning in "Latest messages", no phone message."""
+    now_t = "?" if soc is None else f"{float(soc):.0f}"
+    tgt = "?" if target is None else f"{float(target):.0f}"
+    if _lang(language) == "de":
+        return f"Laden unterbrochen: Auto abgesteckt, {now_t} % statt Ziel {tgt} %."
+    return f"Charging interrupted: car unplugged, {now_t} % instead of the target {tgt} %."
+
+
 def message_kind(key: str | None) -> str:
     """The kind of a message for the timeline of "Latest messages", from its sent key: ahead (heads-up), warn (the car will not
     be ready; also "pause-", a pause over the latest start, review 05.12.2026, N3), remind (plug in), safety, done, learn

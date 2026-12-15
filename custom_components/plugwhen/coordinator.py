@@ -53,7 +53,7 @@ from .inputs import availability_from_attributes, departure_from_state, load_fro
 from .plugs import BACKFILL_DAYS, PlugLog, Pulls, backfill_pulls
 from .learning import MobilityModel, WeekdayPlan
 from .horizon import SAME_TRIP_WINDOW, Trip, horizon_plan, with_calendar
-from .messages import ahead_digest, ahead_text, done_text, message_kind, notice_text, pause_text, tidy_messages, trip_route_text
+from .messages import ahead_digest, ahead_text, done_text, interrupted_text, message_kind, notice_text, pause_text, tidy_messages, trip_route_text
 from .need import MIN_SAMPLES, MODE_FLOOR, MODE_PLUS, Need, compute_need
 from .const import DEFAULT_RESERVE_MODE, RESERVE_AT, V_DAILY_CAP, V_DAYS_AHEAD, V_RESERVE_MODE
 from . import voraus, vorabend
@@ -731,21 +731,48 @@ class Plugwhen:
 
     # ---------- E2 "Charge done" (0.11.0) ----------
 
+    @staticmethod
+    def _charge_end(v: Vehicle) -> dict[str, Any]:
+        """How a charge that just ended ended (field 15.12.2026): "interrupted" - the car is unplugged before the target of the
+        plan (DONE_MARGIN below it counts as reached); the user: a plan done right never leaves the car unplugged before it, so
+        always a warning, before or after the departure. Otherwise "done" as before (target reached, the wallbox stopped while
+        plugged in, or nothing known)."""
+        target = getattr(v.need, "target_soc", None) if v.need is not None else None
+        if v.plugged is False and target is not None and v.soc is not None and float(v.soc) < float(target) - sicherheit.DONE_MARGIN:
+            return {"end": "interrupted", "target": target}
+        return {"end": "done", "target": target}
+
     async def _send_done(self, v: Vehicle, now: datetime) -> None:
-        """One message per finished charge (key: its start), through the car's notify services; switch off or no services: none."""
+        """One message per finished charge (key: its start), through the car's notify services; switch off or no services: none.
+        A charge interrupted by unplugging (field 15.12.2026): a warning in "Latest messages", always, never a phone message."""
         pending, v.done_pending = v.done_pending, []
-        services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
-        if not pending or not v.notify_done or not services:
+        if not pending:
             return
+        services = [x.strip() for x in str(v.cfg.get(V_NOTIFY) or "").split(",") if "." in x]
         sent = self._done_sent.setdefault(v.sub_id, [])
-        for row, soc in pending:
+        for item in pending:
+            try:
+                row, soc = item[0], item[1]
+                end = item[2] if len(item) > 2 and isinstance(item[2], dict) else {"end": "done"}
+                start = row.get("s")
+            except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+                continue   # a broken entry: no message, never an error
+            if end.get("end") == "interrupted":
+                key = f"cut:{start}"
+                if key not in sent:
+                    sent.append(key)
+                    del sent[:-DONE_KEEP]
+                    self._remember_message(v, interrupted_text(self._lang(), soc, end.get("target")), "warn")
+                    self._store.async_delay_save(self._store_data, 10)
+                continue
+            if not v.notify_done or not services:
+                continue
             text = done_text(self._lang(), v.name, row, soc)
             if text is None:
                 continue   # a broken row: no message, never an error
-            key = f"done:{row.get('s')}"
+            key = f"done:{start}"
             if key not in sent:
                 await self._deliver(v, services, text[0], text[1], key, sent, DONE_KEEP)
-
     async def _tick(self, _now: datetime | None = None) -> None:
         now = dt_util.now()
         if self.entry.options.get(O_SOLAR, True) and (self._solar_at is None or now - self._solar_at >= SOLAR_REFRESH):
@@ -916,8 +943,9 @@ class Plugwhen:
                 self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
                 if row is not None:
                     self._count_sun(v, row, now)   # 0.11.0: local daily count for the rough sun class (sonnenklasse.py)
-                if row is not None and v.notify_done:   # 0.11.0: told in the next run ("charge done"), with the battery then
-                    v.done_pending.append((row, None if v.soc_stale else v.soc))
+                if row is not None:   # 0.11.0: told in the next run ("charge done", with the switch), with the battery then;
+                    # unplugged before the target: a warning, also without the switch (field 15.12.2026)
+                    v.done_pending.append((row, None if v.soc_stale else v.soc, self._charge_end(v)))
                 busy = busy or row is not None or charges.open is not None
             windows = None
             if forecast:
@@ -2887,7 +2915,8 @@ class Plugwhen:
                         mine_trip.get("mix_state"), getattr(v, "sun_kw_now", None), now,
                         dt_util.parse_datetime(str((v.mix or {}).get("flip_at") or "")))
                     lead = self._trip_lead(v, mine_trip, in_trip and not surplus)
-                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), lead)
+                    ts = trip_settings(want, by, now, caps.get("trip_energy_unit"), lead,
+                                       written=bool(mine_trip.get("trip_written")))
                     if ts:
                         mine = self._direct.setdefault(v.sub_id, {})
                         kwh, soc = want, v.soc   # as planned now: a computation during a slow command must not mix in
