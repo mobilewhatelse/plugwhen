@@ -507,10 +507,19 @@ class LearnedDepartureTests(unittest.TestCase):
         now = self.THU.replace(hour=7, minute=50)
         self.assertEqual(self.dep(now, plan), datetime(2026, 12, 11, 7, 45, tzinfo=TZ))   # Friday
 
-    def test_weekend_skipped_and_without_preclim_the_early_one(self):
-        plan = _plan(7.0, None)
+    def test_weekend_skipped_and_without_preclim_the_typical_one(self):
+        plan = _plan(7.0, None)   # early and typical both 07:00 here
         now = datetime(2026, 12, 11, 8, 0, tzinfo=TZ)   # Friday after the departure
-        self.assertEqual(self.dep(now, plan), datetime(2026, 12, 14, 7, 0, tzinfo=TZ))   # Monday, the early one
+        self.assertEqual(self.dep(now, plan), datetime(2026, 12, 14, 7, 0, tzinfo=TZ))   # Monday
+
+    def test_without_preclim_the_typical_not_the_early_one(self):
+        # user 15.12.2026: pre-climatising aims at the typical departure; without a pre-climatising time the weekday's
+        # typical one (median), not the early one of the charging plan
+        from types import SimpleNamespace
+        plan = lambda wd: SimpleNamespace(departure_early=7.0, departure_hour=7.85, departure_preclim=None,  # noqa: E731
+                                          samples=5, drive_share=1.0)
+        now = self.THU.replace(hour=5)
+        self.assertEqual(self.dep(now, plan), self.THU.replace(hour=7, minute=51))
 
     def test_too_few_samples_or_rarely_driven_is_none(self):
         now = self.THU.replace(hour=5)

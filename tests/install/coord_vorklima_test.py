@@ -570,6 +570,54 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(p2.kept, [])
 
 
+class OrderField1512Tests(unittest.TestCase):
+    """Field 15.12.2026: 06:10 started (departure 06:40), 06:40 "planned: tomorrow 07:51", 06:55 "stopped: still plugged in".
+    The plan of the next departure comes only once the running one is over (stopped, ended, or its stop window past)."""
+
+    TUE = datetime(2026, 12, 15, tzinfo=TZ)
+
+    @staticmethod
+    def plan(wd):
+        pre = {1: 6 + 40 / 60, 2: 7 + 51 / 60}.get(wd)
+        return SimpleNamespace(departure_early=6.0, departure_hour=7.0, departure_preclim=pre, samples=5, drive_share=1.0)
+
+    def car(self, **cfg):
+        p, v = plugwhen(), car(**{co.V_PRECLIM_LEARNED: True, **cfg})
+        v.model = SimpleNamespace(plan=self.plan)
+        v.departure, v.departure_source = self.TUE.replace(hour=6), "learned"
+        return p, v
+
+    def at(self, h, m):
+        return self.TUE.replace(hour=h, minute=m)
+
+    def test_the_stop_comes_before_the_next_plan(self):
+        p, v = self.car(**{co.V_PRECLIM_STOP_ENTITY: "button.car_stop"})
+        for h, m in ((6, 0), (6, 10), (6, 40), (6, 45), (6, 50)):
+            run(p, v, self.at(h, m))
+        self.assertFalse([t for t in p.kept if "morgen" in t])                    # nothing for tomorrow while it runs
+        run(p, v, self.at(6, 55))
+        self.assertEqual(p.kept[-2:], ["Vorklimatisieren gestoppt: Auto nach der Abfahrtszeit noch angesteckt.",
+                                       "Vorklimatisieren geplant: Abfahrt morgen 07:51, Start morgen 07:21."])
+
+    def test_without_a_stop_action_after_its_window(self):
+        p, v = self.car()
+        for h, m in ((6, 10), (6, 40), (6, 50), (7, 5)):
+            run(p, v, self.at(h, m))
+        self.assertFalse([t for t in p.kept if "morgen" in t])
+        run(p, v, self.at(7, 10))                                                  # departure + 30 min: the start is over
+        self.assertEqual(p.kept[-1], "Vorklimatisieren geplant: Abfahrt morgen 07:51, Start morgen 07:21.")
+
+    def test_unplugged_ends_first_then_the_plan(self):
+        p, v = self.car()
+        run(p, v, self.at(6, 10))
+        run(p, v, self.at(6, 40))
+        v.plugged = False
+        run(p, v, self.at(6, 45))
+        self.assertEqual(p.kept[-2:], ["Vorklimatisieren beendet: Auto abgesteckt oder losgefahren.",
+                                       "Vorklimatisieren geplant: Abfahrt morgen 07:51, Start morgen 07:21."])
+        self.assertEqual(len(starts(p)), 1)
+
+
 class RestartFieldTests(unittest.TestCase):
     """Field 14.12.2026 (restarts 20:10 and 20:16): after every restart two entries "planned" - first for a departure three days
     ahead, then for tomorrow's. Before the first learning nothing is told, planned or started (the departure is not known yet);

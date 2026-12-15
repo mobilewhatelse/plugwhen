@@ -188,9 +188,21 @@ class PreclimRuleTest(unittest.TestCase):
         m = self.model(weekday_days(0, [hm(7, 45), hm(7, 52), hm(7, 48), hm(7, 50), hm(7, 47)]))   # spread 7 min
         self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 48))
 
-    def test_varying_weekday_takes_the_earliest(self):
+    def test_varying_weekday_takes_the_typical_departure(self):
+        # user 15.12.2026: the typical departure (median), no longer the earliest when they vary (was 07:20)
         m = self.model(weekday_days(0, [hm(7, 45), hm(7, 20), hm(7, 48), hm(7, 50), hm(7, 47)]))   # spread 30 min
-        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 20))
+        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 47))
+
+    def test_field_15_12_one_early_morning_does_not_set_the_time(self):
+        # field 15.12.2026: started 06:10 for 06:40, the car left 07:51; one early Tuesday among typical ones at about 07:51
+        m = self.model(weekday_days(1, [hm(6, 40), hm(7, 50), hm(7, 51), hm(7, 55), hm(7, 52)]))
+        self.assertAlmostEqual(m.plan(1).departure_preclim, hm(7, 51))
+        self.assertAlmostEqual(m.plan(1).departure_typical, hm(7, 51))   # the display shows the same time
+
+    def test_an_even_number_takes_the_lower_middle(self):
+        # a real departure time, not the mean of two (07:30 and 07:50 would give 07:40, a time nobody left at)
+        m = self.model(weekday_days(0, [hm(7, 30), hm(7, 50), hm(7, 45), hm(7, 55)]))
+        self.assertAlmostEqual(m.plan(0).departure_preclim, hm(7, 45))
 
     def test_exactly_15_minutes_is_still_steady(self):
         m = self.model(weekday_days(0, [hm(7, 35), hm(7, 50), hm(7, 40)]))
