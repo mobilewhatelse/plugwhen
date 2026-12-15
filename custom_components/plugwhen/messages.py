@@ -291,8 +291,8 @@ def kind_from_text(text: str | None) -> str:
     return "info"
 
 
-# User 15.12.2026: the stored latest messages are tidied when loaded (tidy_messages).
-TIDY_SAME = 24 * 3600   # the same text and kind again within this many seconds: only the newest stays
+# User 15.12.2026: the stored latest messages are tidied when loaded (tidy_messages): the same text and kind again on the
+# same calendar day (review 15.12.2026 B3, before: within 24 hours) - only the newest stays.
 _SKIP_HEADS = ("vorklimatisieren übersprungen", "pre-climatising skipped")
 _SKIP_WARN = ("nicht angesteckt", "nicht zu hause", "stecker-sensor mit einem anderen auto geteilt", "außentemperatur unbekannt",
               "not plugged in", "not at home", "plug sensor shared", "outdoor temperature unknown")
@@ -305,7 +305,9 @@ def _skip_warn(text: Any) -> bool:
 
 def tidy_messages(stored: Any) -> tuple[dict[str, Any], bool]:
     """The latest messages per car as loaded, tidied (user 15.12.2026): an older entry with the same text and kind as a newer
-    one kept within TIDY_SAME is dropped (the newest stays); a pre-climatising skip with a cause to fix or to know, stored as a
+    one kept on the same calendar day is dropped (the newest stays). Review 15.12.2026 B3: the day of the entry's own time
+    (stored as local time with its offset), not 24 hours - many texts are the same every day ("Vorklimatisieren beendet: ...")
+    and an entry of yesterday must stay. An entry with and one without a time zone are never merged. A pre-climatising skip with a cause to fix or to know, stored as a
     note (no kind or info), becomes a warning (as written since 0.11.0). Order and age stay, other cars and texts are not
     touched, a broken entry stays as it is. Returns (messages, changed); a second call changes nothing."""
     if not isinstance(stored, dict):
@@ -332,7 +334,7 @@ def tidy_messages(stored: Any) -> tuple[dict[str, Any], bool]:
                 continue
             key = (e["text"], str(e.get("k") or kind_from_text(e["text"])))
             newer = seen.setdefault(key, [])
-            if any(abs((n - t).total_seconds()) < TIDY_SAME for n in newer if (n.tzinfo is None) == (t.tzinfo is None)):
+            if any(n.date() == t.date() for n in newer if (n.tzinfo is None) == (t.tzinfo is None)):
                 changed = True
                 continue
             newer.append(t)
