@@ -219,6 +219,35 @@ def guard_states(paused: bool = False, predictive: str = "on", mode: str = "acti
     return states, attrs
 
 
+class TripEdgeField1512Tests(unittest.TestCase):
+    """Field 15.12.2026: right after the (early, learned) departure of 07:00 the plan went on to tomorrow 07:00 and Plugwhen
+    wrote 07:00:48 "07:00" and 12600 Wh in next trip - the Wattpilot charged at once, 07:01-07:12, until it was unplugged."""
+
+    NOW = datetime(2026, 12, 15, 7, 0, 48, tzinfo=TZ)
+
+    def car(self, dep):
+        v = car(charge_kwh=12.6)
+        v.departure, v.soc, v.throttle = dep, 69.0, lead(0)
+        return v
+
+    def test_tomorrow_same_time_is_not_written_right_after_the_departure(self):
+        p = plugwhen({MODE: "Eco", TIME: "06:00:00", ENERGY: "0.0"})
+        v = self.car(datetime(2026, 12, 16, 7, 0, tzinfo=TZ))
+        run(p._direct_step(v, self.NOW))
+        self.assertEqual(times(p), [])
+        self.assertNotIn(ENERGY, [e for e, _x in p.written])
+        self.assertEqual(p.states[MODE], "Eco")                       # no next trip: the wallbox does not start
+        run(p._direct_step(v, self.NOW.replace(minute=31, second=0)))   # half an hour later: written for tomorrow
+        self.assertEqual(times(p), ["07:00:00"])
+
+    def test_no_next_trip_minutes_before_a_departure(self):
+        p = plugwhen({MODE: "Eco", TIME: "06:00:00", ENERGY: "0.0"})
+        v = self.car(self.NOW.replace(minute=8, second=0))   # 7 minutes ahead, nothing written for it before
+        run(p._direct_step(v, self.NOW.replace(second=0)))
+        self.assertEqual(times(p), [])
+        self.assertEqual(p.states[MODE], "Eco")
+
+
 class Registry(unittest.TestCase):
     def setUp(self):
         self._saved = (er.async_get, er.async_entries_for_config_entry)

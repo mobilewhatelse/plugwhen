@@ -130,6 +130,21 @@ class TripTest(unittest.TestCase):
         self.assertIsNone(trip_settings(8.0, None, NOW, "Wh"))
         self.assertIsNone(trip_settings(8.0, NOW - timedelta(hours=1), NOW, "Wh"))
 
+    def test_field_15_12_a_departure_nearly_24_hours_ahead_is_not_written(self):
+        # field 15.12.2026: 07:00:48 the departure of tomorrow 07:00 was written as "07:00" - a time of day just before now;
+        # the Wattpilot charged at once (07:01-07:12) until it was unplugged
+        now = datetime(2026, 12, 15, 7, 0, 48, tzinfo=CET)
+        dep = datetime(2026, 12, 16, 7, 0, tzinfo=CET)
+        self.assertIsNone(trip_settings(12.6, dep, now, "Wh"))
+        self.assertIsNone(trip_settings(12.6, dep, now.replace(minute=29), "Wh"))
+        self.assertEqual(trip_settings(12.6, dep, now.replace(minute=30, second=0), "Wh"), {"time": "07:00:00", "energy": 12600})
+
+    def test_no_new_start_minutes_before_the_departure(self):
+        # a start in the last minutes gives nothing (the warning "too late" says it); one written before keeps running
+        self.assertIsNone(trip_settings(8.0, NOW + timedelta(minutes=9), NOW, "kWh"))
+        self.assertEqual(trip_settings(8.0, NOW + timedelta(minutes=9), NOW, "kWh", written=True)["time"], "18:09:00")
+        self.assertEqual(trip_settings(8.0, NOW + timedelta(minutes=10), NOW, "kWh")["time"], "18:10:00")
+
     def test_departure_earlier_by_the_lead(self):
         """Start lead for an expected throttling (vorhalt.py): the energy stays, the time comes earlier."""
         dep = datetime(2026, 11, 13, 6, 0, tzinfo=CET)

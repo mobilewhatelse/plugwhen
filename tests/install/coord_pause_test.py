@@ -660,8 +660,33 @@ class DoneTests(Patched):
         self.assertEqual(phone(p), [])
         self.assertEqual(v.done_pending, [])
 
+    def test_field_15_12_unplugged_before_the_target_is_no_done(self):
+        # field 15.12.2026: 1.7 kWh charged 07:01-07:12, unplugged at 71 % with the target at 89.9 % - "Ladung fertig" was wrong
+        p = plugwhen()
+        v = car(p)
+        v.notify_done = True
+        v.done_pending = [(dict(self.ROW, kwh=1.7, sun_pct=None), 71.0, True)]
+        run(p._send_done(v, T0))
+        self.assertEqual(phone(p)[0]["message"], "Ladung beendet (abgesteckt): 1,7 kWh, Auto-Akku 71 %")
+        self.assertEqual(p._store_data()["done"], {"sub": [f"cut:{T0.isoformat()}"]})
+        self.assertEqual(p._messages["sub"][0]["k"], "info")   # not the green tick of a finished charge
+
+    def test_cut_only_when_unplugged_with_energy_still_needed(self):
+        p = plugwhen()
+        v = car(p)
+        v.plugged, v.need = False, SimpleNamespace(charge_kwh=12.6)
+        self.assertTrue(p._charge_cut(v))
+        v.need = SimpleNamespace(charge_kwh=0.2)        # the target reached (within half a kWh)
+        self.assertFalse(p._charge_cut(v))
+        v.plugged, v.need = True, SimpleNamespace(charge_kwh=12.6)   # still plugged in: the wallbox stopped, as before
+        self.assertFalse(p._charge_cut(v))
+        v.plugged, v.need = False, None                  # nothing known: as before
+        self.assertFalse(p._charge_cut(v))
+
     def test_texts(self):
         self.assertEqual(done_text("de", "A", {"kwh": 5})[1], "Ladung fertig: 5,0 kWh")
+        self.assertEqual(done_text("de", "A", {"kwh": 1.7}, 71, cut=True)[1], "Ladung beendet (abgesteckt): 1,7 kWh, Auto-Akku 71 %")
+        self.assertEqual(done_text("en", "A", {"kwh": 1.7}, 71, cut=True)[1], "Charge ended (unplugged): 1.7 kWh, car battery 71 %")
         self.assertEqual(done_text("en", "A", {"kwh": 18.44, "sun_pct": 62}, 85.4)[1], "Charge done: 18.4 kWh, 62 % sun, car battery 85 %")
         self.assertEqual(done_text("de", "A", {"kwh": 7.25}, 70)[1], "Ladung fertig: 7,2 kWh, Auto-Akku 70 %")
         self.assertIsNone(done_text("de", "A", None))
