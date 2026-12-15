@@ -294,7 +294,9 @@ class MixedModeTests(unittest.TestCase):
         sat = DEP + timedelta(days=1)
         v.departure = sat
         v.charge_plan = {"status": "planned", "quarter_kinds": {at(10, 15, FRI) + i * Q: "sun" for i in range(8)}, "windows": []}
-        self.assertEqual(drive(p, v, at(7, 5, FRI), at(10, 30, FRI)), [("10:15", "Eco")])
+        # field 15.12.2026: Saturday 07:00 is more than 23.5 hours ahead until 07:30 - the sun mode, then next trip again
+        # (before: next trip went on, with "07:00" a time of day just before now)
+        self.assertEqual(drive(p, v, at(7, 5, FRI), at(10, 30, FRI)), [("07:05", "Eco"), ("07:30", "NextTrip"), ("10:15", "Eco")])
         self.assertEqual(v.mix["state"], "sun")
 
     def test_a_noon_surplus_in_the_base_setting_is_no_one_way(self):

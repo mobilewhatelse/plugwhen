@@ -22,7 +22,7 @@ from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.util import dt as dt_util  # noqa: E402
 
 from custom_components.plugwhen import coordinator as co, ladeprotokoll as lp  # noqa: E402
-from custom_components.plugwhen.messages import boost_text, done_text  # noqa: E402
+from custom_components.plugwhen.messages import boost_text, done_text, interrupted_text  # noqa: E402
 from custom_components.plugwhen.need import Need  # noqa: E402
 from custom_components.plugwhen.pause import Pause  # noqa: E402
 
@@ -660,33 +660,74 @@ class DoneTests(Patched):
         self.assertEqual(phone(p), [])
         self.assertEqual(v.done_pending, [])
 
-    def test_field_15_12_unplugged_before_the_target_is_no_done(self):
-        # field 15.12.2026: 1.7 kWh charged 07:01-07:12, unplugged at 71 % with the target at 89.9 % - "Ladung fertig" was wrong
-        p = plugwhen()
-        v = car(p)
-        v.notify_done = True
-        v.done_pending = [(dict(self.ROW, kwh=1.7, sun_pct=None), 71.0, True)]
-        run(p._send_done(v, T0))
-        self.assertEqual(phone(p)[0]["message"], "Ladung beendet (abgesteckt): 1,7 kWh, Auto-Akku 71 %")
-        self.assertEqual(p._store_data()["done"], {"sub": [f"cut:{T0.isoformat()}"]})
-        self.assertEqual(p._messages["sub"][0]["k"], "info")   # not the green tick of a finished charge
+    def end_car(self, p, *, plugged=False, need=12.6, must=12.6, dep=None, passed=None):
+        v = car(p, soc=71.0)
+        v.notify_done, v.plugged = True, plugged
+        v.need = Need(km=182, kwh=40, target_soc=89.9, charge_kwh=need, reachable=True, source="learned")
+        v.need_must = Need(km=41, kwh=9, target_soc=89.9, charge_kwh=must, reachable=True, source="learned")
+        v.departure, v.departure_passed = dep, passed
+        return v
 
-    def test_cut_only_when_unplugged_with_energy_still_needed(self):
+    def test_field_15_12_unplugged_after_the_departure_is_ended_info(self):
+        # field 15.12.2026: departure (early) 07:00, charged 07:01-07:12, unplugged 07:12 at 71 % with the target 89.9 %
         p = plugwhen()
-        v = car(p)
-        v.plugged, v.need = False, SimpleNamespace(charge_kwh=12.6)
-        self.assertTrue(p._charge_cut(v))
-        v.need = SimpleNamespace(charge_kwh=0.2)        # the target reached (within half a kWh)
-        self.assertFalse(p._charge_cut(v))
-        v.plugged, v.need = True, SimpleNamespace(charge_kwh=12.6)   # still plugged in: the wallbox stopped, as before
-        self.assertFalse(p._charge_cut(v))
-        v.plugged, v.need = False, None                  # nothing known: as before
-        self.assertFalse(p._charge_cut(v))
+        now = datetime(2026, 12, 15, 7, 12, tzinfo=TZ)
+        v = self.end_car(p, dep=datetime(2026, 12, 16, 7, 0, tzinfo=TZ), passed=datetime(2026, 12, 15, 7, 0, tzinfo=TZ))
+        end = p._charge_end(v, now)
+        self.assertEqual(end["end"], "ended")
+        v.done_pending = [(dict(self.ROW, kwh=1.7, sun_pct=None), 71.0, end)]
+        run(p._send_done(v, now))
+        self.assertEqual(phone(p)[0]["message"], "Ladung beendet (abgesteckt): 1,7 kWh, Auto-Akku 71 %")
+        self.assertEqual(p._messages["sub"][0]["k"], "info")   # not the green tick, not orange
+
+    def test_unplugged_long_before_the_departure_is_a_warning(self):
+        p = plugwhen()
+        now = datetime(2026, 12, 15, 22, 0, tzinfo=TZ)
+        v = self.end_car(p, dep=datetime(2026, 12, 16, 7, 0, tzinfo=TZ), passed=datetime(2026, 12, 15, 7, 0, tzinfo=TZ))
+        end = p._charge_end(v, now)
+        self.assertEqual(end["end"], "interrupted")
+        v.done_pending = [(dict(self.ROW, kwh=3.0, sun_pct=None), 71.0, end)]
+        run(p._send_done(v, now))
+        self.assertEqual(phone(p), [])                           # no phone message
+        self.assertEqual(p._messages["sub"][0]["text"], "Laden unterbrochen: Auto abgesteckt, 71 % statt Ziel 90 %.")
+        self.assertEqual(p._messages["sub"][0]["k"], "warn")     # orange
+
+    def test_interrupted_but_enough_for_the_next_departure_is_a_notice(self):
+        p = plugwhen()
+        now = datetime(2026, 12, 15, 22, 0, tzinfo=TZ)
+        v = self.end_car(p, must=0.0, dep=datetime(2026, 12, 16, 7, 0, tzinfo=TZ))
+        end = p._charge_end(v, now)
+        self.assertEqual(end["end"], "interrupted_ok")
+        v.done_pending = [(dict(self.ROW), 71.0, end)]
+        run(p._send_done(v, now))
+        self.assertEqual(p._messages["sub"][0]["text"],
+                         "Laden unterbrochen: Auto abgesteckt, 71 % statt Ziel 90 %. Für die nächste Abfahrt reicht es.")
+        self.assertEqual(p._messages["sub"][0]["k"], "info")
+
+    def test_unplugged_shortly_before_the_departure_is_ended(self):
+        p = plugwhen()
+        now = datetime(2026, 12, 16, 6, 40, tzinfo=TZ)               # 20 minutes before 07:00: leaving
+        v = self.end_car(p, dep=datetime(2026, 12, 16, 7, 0, tzinfo=TZ))
+        self.assertEqual(p._charge_end(v, now)["end"], "ended")
+
+    def test_target_reached_or_still_plugged_is_done(self):
+        p = plugwhen()
+        now = datetime(2026, 12, 15, 22, 0, tzinfo=TZ)
+        dep = datetime(2026, 12, 16, 7, 0, tzinfo=TZ)
+        self.assertEqual(p._charge_end(self.end_car(p, need=0.2, dep=dep), now)["end"], "done")
+        self.assertEqual(p._charge_end(self.end_car(p, plugged=True, dep=dep), now)["end"], "done")
+        v = self.end_car(p, dep=dep)
+        v.need = None                                               # nothing known: as before
+        self.assertEqual(p._charge_end(v, now)["end"], "done")
 
     def test_texts(self):
         self.assertEqual(done_text("de", "A", {"kwh": 5})[1], "Ladung fertig: 5,0 kWh")
         self.assertEqual(done_text("de", "A", {"kwh": 1.7}, 71, cut=True)[1], "Ladung beendet (abgesteckt): 1,7 kWh, Auto-Akku 71 %")
         self.assertEqual(done_text("en", "A", {"kwh": 1.7}, 71, cut=True)[1], "Charge ended (unplugged): 1.7 kWh, car battery 71 %")
+        self.assertEqual(interrupted_text("en", 71.0, 89.9, False),
+                         "Charging interrupted: car unplugged, 71 % instead of the target 90 %.")
+        self.assertEqual(interrupted_text("en", 71.0, 89.9, True),
+                         "Charging interrupted: car unplugged, 71 % instead of the target 90 %. Enough for the next departure.")
         self.assertEqual(done_text("en", "A", {"kwh": 18.44, "sun_pct": 62}, 85.4)[1], "Charge done: 18.4 kWh, 62 % sun, car battery 85 %")
         self.assertEqual(done_text("de", "A", {"kwh": 7.25}, 70)[1], "Ladung fertig: 7,2 kWh, Auto-Akku 70 %")
         self.assertIsNone(done_text("de", "A", None))
