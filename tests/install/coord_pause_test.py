@@ -666,13 +666,18 @@ class DoneTests(Patched):
         v.need = Need(km=182, kwh=40, target_soc=89.9, charge_kwh=12.6, reachable=True, source="learned")
         return v
 
+    @staticmethod
+    def end_state(*, plugged=False, soc=71.0, target=89.9):
+        """B1 (review 15.12.2026): the state when the charge ended (ChargeLog.last_end), see coord_ladeende_test."""
+        return {"unplugged": not plugged, "soc": soc, "target": target}
+
     def test_field_15_12_unplugged_before_the_target_is_a_warning(self):
         # field 15.12.2026: departure (early) 07:00, charged 07:01-07:12, unplugged 07:12 at 71 % with the target 89.9 %.
         # User 15.12.: a plan done right never leaves the car unplugged before its target - always a warning (orange), also
         # after the departure (then the plan charged too late or too little); never "Ladung fertig"
         p = plugwhen()
         v = self.end_car(p)
-        end = p._charge_end(v)
+        end = p._charge_end(self.end_state())
         self.assertEqual(end, {"end": "interrupted", "target": 89.9})
         v.done_pending = [(dict(self.ROW, kwh=1.7, sun_pct=None), 71.0, end)]
         run(p._send_done(v, T0))
@@ -688,20 +693,16 @@ class DoneTests(Patched):
         p = plugwhen()
         v = self.end_car(p)
         v.notify_done = False
-        v.done_pending = [(dict(self.ROW), 71.0, p._charge_end(v))]
+        v.done_pending = [(dict(self.ROW), 71.0, p._charge_end(self.end_state()))]
         run(p._send_done(v, T0))
         self.assertEqual(p._messages["sub"][0]["k"], "warn")
 
     def test_target_reached_or_still_plugged_is_done(self):
         p = plugwhen()
-        self.assertEqual(p._charge_end(self.end_car(p, soc=89.0))["end"], "done")     # within DONE_MARGIN (1 %)
-        self.assertEqual(p._charge_end(self.end_car(p, plugged=True))["end"], "done")  # the wallbox stopped: as before
-        v = self.end_car(p)
-        v.need = None                                                                 # nothing known: as before
-        self.assertEqual(p._charge_end(v)["end"], "done")
-        v = self.end_car(p)
-        v.soc = None
-        self.assertEqual(p._charge_end(v)["end"], "done")
+        self.assertEqual(p._charge_end(self.end_state(soc=89.0))["end"], "done")       # within DONE_MARGIN (1 %)
+        self.assertEqual(p._charge_end(self.end_state(plugged=True))["end"], "done")   # the wallbox stopped: as before
+        self.assertEqual(p._charge_end(self.end_state(target=None))["end"], "done")    # nothing known: as before
+        self.assertEqual(p._charge_end(self.end_state(soc=None))["end"], "done")
 
     def test_texts(self):
         self.assertEqual(done_text("de", "A", {"kwh": 5})[1], "Ladung fertig: 5,0 kWh")

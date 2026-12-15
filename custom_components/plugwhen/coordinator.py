@@ -732,14 +732,23 @@ class Plugwhen:
     # ---------- E2 "Charge done" (0.11.0) ----------
 
     @staticmethod
-    def _charge_end(v: Vehicle) -> dict[str, Any]:
+    def _charge_end(state: Any) -> dict[str, Any]:
         """How a charge that just ended ended (field 15.12.2026): "interrupted" - the car is unplugged before the target of the
         plan (DONE_MARGIN below it counts as reached); the user: a plan done right never leaves the car unplugged before it, so
-        always a warning, before or after the departure. Otherwise "done" as before (target reached, the wallbox stopped while
-        plugged in, or nothing known)."""
-        target = getattr(v.need, "target_soc", None) if v.need is not None else None
-        if v.plugged is False and target is not None and v.soc is not None and float(v.soc) < float(target) - sicherheit.DONE_MARGIN:
-            return {"end": "interrupted", "target": target}
+        always a warning, before or after the departure. Otherwise "done" (target reached, the wallbox stopped while plugged
+        in, or nothing known).
+
+        B1 (review 15.12.2026): `state` is ChargeLog.last_end - the state when the charge ended (unplugged within a minute of
+        the stop, the state of charge then, the target of THIS charge), not the one 15 minutes later when the row closes (the car
+        gone, the need already the next departure's, the state of charge fallen on the drive)."""
+        st = state if isinstance(state, dict) else {}
+        target, soc = st.get("target"), st.get("soc")
+        try:
+            if st.get("unplugged") is True and target is not None and soc is not None \
+                    and float(soc) < float(target) - sicherheit.DONE_MARGIN:
+                return {"end": "interrupted", "target": target}
+        except (TypeError, ValueError):
+            pass
         return {"end": "done", "target": target}
 
     async def _send_done(self, v: Vehicle, now: datetime) -> None:
@@ -939,13 +948,19 @@ class Plugwhen:
                 # 0.10.3 (review): a plug sensor two cars share says "plugged in" for both: the charge is only this car's if its
                 # state of charge rises (ChargeLog decides at the end; evcc's plugged state is per car and never shared)
                 row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
-                                   soc=v.soc, shared=self._shares_plug(v))
+                                   soc=v.soc, shared=self._shares_plug(v), plugged=v.plugged,
+                                   target=getattr(v.need, "target_soc", None) if v.need is not None else None,
+                                   end_soc=None if v.soc_stale else v.soc)   # B1: the state when the charge ends
                 self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
                 if row is not None:
                     self._count_sun(v, row, now)   # 0.11.0: local daily count for the rough sun class (sonnenklasse.py)
                 if row is not None:   # 0.11.0: told in the next run ("charge done", with the switch), with the battery then;
                     # unplugged before the target: a warning, also without the switch (field 15.12.2026)
-                    v.done_pending.append((row, None if v.soc_stale else v.soc, self._charge_end(v)))
+                    # B1 (review 15.12.2026): judged by the state when the charge ended (ChargeLog.last_end), not now
+                    end_state = charges.last_end or {}
+                    end = self._charge_end(end_state)
+                    soc_told = end_state.get("soc") if end["end"] == "interrupted" else (None if v.soc_stale else v.soc)
+                    v.done_pending.append((row, soc_told, end))
                 busy = busy or row is not None or charges.open is not None
             windows = None
             if forecast:

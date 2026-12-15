@@ -40,6 +40,7 @@ VERSION = 1   # 0.11.0 adds the key "curve" per car (ladekurve.py) and stays ver
 KEEP_DAYS = 400               # like the device check of the peak guard (KEEP_DAYS = 400)
 MAX_STEP_S = 900              # a power value holds at most 15 minutes; a longer silence is a gap, not a measurement
 END_GRACE_S = 900             # a charge that pauses shorter than this goes on (the Wattpilot stops now and then to plan again)
+UNPLUG_AT_END_S = 60          # B1 (review 15.12.2026): the plug went this soon after the charge stopped - unplugged during the charge
 MIN_CHARGE_KW = 0.3           # below this the wallbox does not charge
 MIN_CHARGE_KWH = 0.2          # shorter charges are not kept
 SUN_FLOOR_KWH = 0.02          # a sun part below this is a measurement lag (the grid meter a second behind the wallbox), not sun
@@ -192,20 +193,28 @@ class ChargeLog:
         d = data if isinstance(data, dict) else {}
         self.rows: list[dict[str, Any]] = [r for r in d.get("rows") or [] if isinstance(r, dict) and _parse(r.get("s"))]
         self.open: dict[str, Any] | None = d.get("open") if isinstance(d.get("open"), dict) and _parse(d["open"].get("s")) else None
+        self.last_end: dict[str, Any] | None = None   # how the charge that closed last ended (not stored, see finish)
 
     def to_dict(self) -> dict[str, Any]:
         return {"rows": self.rows, "open": self.open}
 
     def step(self, t: datetime, active: bool, charge_kw: float | None, pv_kw: float | None, grid_kw: float | None,
              counter_kwh: float | None = None, info: Callable[[], dict[str, Any]] | dict[str, Any] | None = None,
-             phases: int | None = None, soc: Any = None, shared: bool = False) -> dict[str, Any] | None:
+             phases: int | None = None, soc: Any = None, shared: bool = False, plugged: bool | None = None,
+             target: Any = None, end_soc: Any = "same") -> dict[str, Any] | None:
         """One sample. `active`: the wallbox charges now. `info` (a dict or a function giving one) is read once, at the start of
         a charge: departure, need, mode, the wallbox's own next-trip settings. Returns the row of a charge that just ended.
 
         0.10.3 (review): `shared` = the car's plug sensor is also another car's (both read "plugged in", so both look active).
         Then `soc` (this car's state of charge) is noted while the charge runs (lowest and highest value, the grace time after
         it included), and the charge becomes a row only if it rose by at least SHARED_SOC_RISE_PCT: otherwise the other car was
-        at the wallbox and this car gets no row (no sun share, no learned start power from someone else's charge)."""
+        at the wallbox and this car gets no row (no sun share, no learned start power from someone else's charge).
+
+        B1 (review 15.12.2026): `plugged`, `soc` and `target` (the target of the need now) describe how the charge ends. While it
+        runs the state of charge and the target are noted ("ee"), the first sample without charging ("st") and the first one
+        unplugged ("up"); the row closes END_GRACE_S later, when the car may be gone and the need already the next departure's.
+        `last_end` (set by finish) tells the state when the charge ended: unplugged within UNPLUG_AT_END_S of the stop or not.
+        `end_soc` (default: `soc`) is the state of charge for that, e.g. None while the car's value is too old."""
         o = self.open
         counter = _num(counter_kwh)
         if o is None:
@@ -217,8 +226,10 @@ class ChargeLog:
             self.open = {"s": t.isoformat(), "la": t.isoformat(), "e0": counter, "e1": counter, "mx": max(0.0, _num(charge_kw) or 0.0),
                          "ph": phases, "info": {k: v for k, v in (extra or {}).items() if v is not None}, "int": integ.to_dict()}
             self._soc_seen(self.open, soc, shared)
+            self._end_seen(self.open, t, True, plugged, soc if end_soc == "same" else end_soc, target)
             return None
         self._soc_seen(o, soc, shared)
+        self._end_seen(o, t, active, plugged, soc if end_soc == "same" else end_soc, target)
         integ = Integrator(o.get("int"))
         t0 = _parse(integ.last[0]) if integ.last else None
         # a long silence that ends while the wallbox does not charge is the end (or a pause) of the charge, not a measuring gap
@@ -241,6 +252,44 @@ class ChargeLog:
         return self.finish()
 
     @staticmethod
+    def _end_seen(o: dict[str, Any], t: datetime, active: bool, plugged: bool | None, soc: Any, target: Any) -> None:
+        """B1: the state when the charge ends. Charging: the state of charge and the target of this charge, a pause forgotten.
+        Not charging: the first such sample is the stop (the state of charge then, the target stays the charge's); the first
+        unplugged one is noted. Never raises (a broken entry only means nothing is known)."""
+        try:
+            ee = o.get("ee") if isinstance(o.get("ee"), dict) else {}
+            q = _num(soc)
+            if active:
+                tgt = _num(target)
+                ee = {"q": q if q is not None else ee.get("q"), "tg": tgt if tgt is not None else ee.get("tg")}
+                o["ee"] = ee
+                o.pop("st", None)
+                o.pop("up", None)
+                return
+            if not o.get("ee"):
+                return   # a running charge from before (0.10.2) or a broken one: nothing known about its end
+            if "st" not in o:
+                o["st"] = t.isoformat()
+                if q is not None:
+                    ee["q"] = q
+                    o["ee"] = ee
+            if plugged is False and "up" not in o:
+                o["up"] = t.isoformat()
+        except (TypeError, ValueError, AttributeError):
+            o.pop("ee", None)
+
+    def _end_state(self, o: dict[str, Any]) -> dict[str, Any]:
+        ee = o.get("ee") if isinstance(o.get("ee"), dict) else {}
+        st, up, la = _parse(o.get("st")), _parse(o.get("up")), _parse(o.get("la"))
+        unplugged = False
+        try:
+            if ee and st is not None and up is not None and la is not None and (st - la).total_seconds() <= MAX_STEP_S:
+                unplugged = 0 <= (up - st).total_seconds() <= UNPLUG_AT_END_S
+        except TypeError:   # one with and one without a time zone: nothing known
+            unplugged = False
+        return {"unplugged": unplugged, "soc": _num(ee.get("q")), "target": _num(ee.get("tg"))}
+
+    @staticmethod
     def _soc_seen(o: dict[str, Any], soc: Any, shared: bool) -> None:
         """0.10.3: at a shared plug sensor the lowest state of charge so far ("q0") and the largest rise above it ("qu"): a real
         rise, a fall (the car driving meanwhile, a sensor jump down) is none."""
@@ -259,8 +308,10 @@ class ChargeLog:
         """End the running charge at its last sign of life; the row (or None for a charge too small to keep, or at a shared plug
         sensor for a charge in which this car's state of charge did not rise: the other car's)."""
         o, self.open = self.open, None
+        self.last_end = None
         if o is None:
             return None
+        self.last_end = self._end_state(o)
         if o.get("sh") and (_num(o.get("qu")) or 0.0) < SHARED_SOC_RISE_PCT - 1e-9:
             return None
         s = Integrator(o.get("int")).s

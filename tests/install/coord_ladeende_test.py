@@ -107,7 +107,7 @@ class EndTests(unittest.TestCase):
         def plan(m):
             if m < 60:
                 return 11.0, True, 50.0 + m / 6.0, 89.9
-            return 0.0, False, 59.0, 60.0
+            return 0.0, False, 59.8 if m == 60 else 58.4, 60.0   # unplugged at 59.8 %, then driven
         p, v = self.drive(plan)
         end = v.done_pending[0][2]
         self.assertEqual(end, {"end": "interrupted", "target": 89.9})
