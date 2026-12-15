@@ -10,7 +10,7 @@ Per weekday the model keeps the last `MAX_DAYS` records and answers:
 * `km_typical` (median) and `km_high` (80th percentile, nearest rank) of the kilometres,
 * `drive_share`: on how many of these days the car was used at all,
 * `departure_hour`: the usual time of the first trip (median over the days it was used, to the minute),
-* `departure_preclim`: the departure pre-climatising aims at (last five departures: the median, the earliest if they vary),
+* `departure_preclim`: the departure pre-climatising aims at (the typical one: median of the last five departures),
 * `home_charge_share`: of the energy charged on days with charging, the share that came from the home wallbox
   (the car also sees charging the wallbox does not),
 * the consumption in kWh per km (median of the last `MAX_CONSUMPTION` values, a default without data).
@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import date
-from statistics import median
+from statistics import median, median_low
 from typing import Any
 
 try:  # inside Home Assistant the module lives in a package, the tests import it flat
@@ -45,7 +45,6 @@ NIGHT_END_HOUR = 4.0         # a first trip before 4:00 is the way home of the e
 MIN_CHARGE_DAYS = 2
 PRECLIM_LAST = 5             # pre-climatising looks at the last five departures of the weekday ...
 PRECLIM_MIN_OWN = 3          # ... with fewer than three of its own (Monday to Friday) at those of Monday to Friday
-PRECLIM_SPREAD_MIN = 15      # differ they by more than this many minutes: the earliest of them, else the median
 HIGH_QUANTILE = 0.8
 
 # consumption and outdoor temperature (only with an outdoor temperature; without one everything stays as before)
@@ -127,15 +126,15 @@ def minutes_hour(hour: float) -> float:
 def preclim_departure(values: list[float] | list[tuple[float, bool]]) -> float | None:
     """The departure pre-climatising aims at, from departures in time order (a value, or (value, from a plug pull)): with at
     least PRECLIM_MIN_OWN minute values from a plug pull only those count (hour values of mornings without a pull are left
-    out). Of the last PRECLIM_LAST the median, or the earliest when they differ by more than PRECLIM_SPREAD_MIN minutes (a
-    cabin warm a little early beats a cold one)."""
+    out). The typical departure: the median of the last PRECLIM_LAST, with an even number the lower of the two middle ones
+    (a time the car really left at). User 15.12.2026: before, the earliest when they differed by more than 15 minutes - one
+    early morning set the time for every day (started 06:10 for 06:40, the car left 07:51)."""
     pairs = [v if isinstance(v, tuple) else (v, False) for v in values]
     exact = [h for h, e in pairs if e]
     last = (exact if len(exact) >= PRECLIM_MIN_OWN else [h for h, _ in pairs])[-PRECLIM_LAST:]
     if len(last) < MIN_DEPARTURE_DAYS:
         return None
-    spread = round((max(last) - min(last)) * 60.0)
-    return minutes_hour(min(last) if spread > PRECLIM_SPREAD_MIN else median(last))
+    return minutes_hour(median_low(last))
 
 
 def quantile_low(values: list[float], q: float = 1.0 - HIGH_QUANTILE) -> float:

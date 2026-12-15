@@ -4717,8 +4717,8 @@ class Plugwhen:
 
     def _preclim_departure(self, v: Vehicle, now: datetime | None = None) -> datetime | None:
         """The departure pre-climatising aims at (0.11.0). A learned one: the next weekday's pre-climatising time after `now`
-        (learning.preclim_departure: of the last five departures the median, the earliest when they vary by more than
-        15 minutes; only minute values from a plug pull once there are three), not the early departure the charging plan aims
+        (learning.preclim_departure: the typical departure, the median of the last five, user 15.12.2026; only minute
+        values from a plug pull once there are three), not the early departure the charging plan aims
         at - and not on the day of that one (review B1: once the early departure is over it is "tomorrow", while today's
         pre-climatising time is still to come; vorklima.learned_departure). One from the entity or the calendar stays as it
         is (known limitation: an entity holding the wallbox departure time Plugwhen writes itself is read back, not blocked)."""
@@ -4792,6 +4792,8 @@ class Plugwhen:
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
         said = self._preclim_said()
         text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold, v.departure_source)
+        if text and vk.still_running(rec, now, dep):
+            text = None   # field 15.12.2026: the next departure's plan only after the running one is over (stop/end first)
         if text:   # planned / skipped with the reason: once per departure (a skip with a cause as a warning, no phone)
             said[v.sub_id] = told_now
             self._store.async_delay_save(self._store_data, 1)

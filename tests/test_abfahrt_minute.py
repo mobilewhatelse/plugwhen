@@ -5,8 +5,8 @@ started at 06:30, 45 minutes too early. Rule:
 
 * a day on which the plug was pulled shortly before the first trip: the minute of that pull counts,
 * a day without such a pull (the car was not plugged in that morning): the hour of the odometer as before,
-* pre-climatising: of the last (up to) 5 departures of the weekday the median, or the earliest one if they differ by more
-  than 15 minutes; a weekday with fewer than 3 departures takes those of Monday to Friday; with at least 3 minute values
+* pre-climatising: of the last (up to) 5 departures of the weekday the median (the typical departure; until 15.12.2026
+  the earliest one if they differed by more than 15 minutes); a weekday with fewer than 3 departures takes those of Monday to Friday; with at least 3 minute values
   from a real plug pull in that pool only those count (hour values of mornings without a pull are left out),
 * the charging target keeps the early departure (20th percentile), now from the minute values as well.
 
@@ -255,7 +255,7 @@ class PreclimRuleTest(unittest.TestCase):
     def test_other_hours_stay_hour_values(self):
         recs = [DayRecord(MON + timedelta(weeks=i), km=30.0, first_move_hour=h, plug_pull=e) for i, (h, e) in enumerate(
             [(6.0, False), (hm(7, 50), True), (10.0, False)])]
-        self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, 6.0)   # 06:00 07:50 10:00: the earliest
+        self.assertAlmostEqual(self.model(recs).plan(0).departure_preclim, hm(7, 50))   # 06:00 07:50 10:00: the median (was the earliest)
 
     def test_only_minute_values_of_the_same_weekday(self):
         recs = [DayRecord(MON + timedelta(days=1, weeks=i), km=30.0, first_move_hour=6.0) for i in range(4)]   # Tuesdays 06
@@ -273,8 +273,8 @@ class FieldDecember2026Test(unittest.TestCase):
     Friday has one departure of its own (04.12. 07:49), fewer than 3: Monday to Friday counts. It has six minute values
     from a plug pull (Tue 01. 06:40, Wed 02. 07:51, Thu 03. 07:31, Fri 04. 07:49, Mon 07. 07:48, Thu 10. 11:48), at least
     3: only these count, the hour values of Tue 08. and Wed 09. (07:00, not plugged in) are left out. The last five:
-    07:51 07:31 07:49 07:48 11:48, spread > 15 min: the earliest, 07:31 -> pre-climatising 30 min before = 07:01 (was 06:30).
-    The late Thursday is not treated apart: it only widens the spread (the minimum stays 07:31).
+    07:51 07:31 07:49 07:48 11:48: the median 07:49 -> pre-climatising 30 min before = 07:19 (was 06:30; until 15.12.2026
+    the earliest, 07:31). The late Thursday is not treated apart: in the median it does not move the time.
 
     Known limitation (not blocked): a departure entity set to the wallbox's departure time that Plugwhen writes itself is
     read back as the departure, as before; the plug pulls never read it."""
@@ -287,7 +287,7 @@ class FieldDecember2026Test(unittest.TestCase):
 
     def test_friday_plan(self):
         p = self.model(records()).plan(4)
-        self.assertAlmostEqual(p.departure_preclim, hm(7, 31))           # start 07:01, not 06:30
+        self.assertAlmostEqual(p.departure_preclim, hm(7, 49))           # the median (user 15.12.: was the earliest, 07:31)
         self.assertIsNone(p.departure_hour)    # one Friday of its own is too little for the charging plan (as before)
 
     def test_the_minute_values_are_marked(self):
@@ -298,7 +298,7 @@ class FieldDecember2026Test(unittest.TestCase):
 
     def test_kept_over_a_restart(self):
         m = self.model(records())
-        self.assertAlmostEqual(MobilityModel.from_dict(m.to_dict()).plan(4).departure_preclim, hm(7, 31))
+        self.assertAlmostEqual(MobilityModel.from_dict(m.to_dict()).plan(4).departure_preclim, hm(7, 49))
 
     def test_friday_plan_with_the_two_mornings_plugged_in(self):
         pulls = dict(PULLS)
@@ -309,8 +309,8 @@ class FieldDecember2026Test(unittest.TestCase):
         recs = [r for r in recs if r.day != D(2026, 12, 10)]   # without the late Thursday
         p = self.model(recs).plan(4)
         # Mon-Fri by date: Tue 01. 06:40, Wed 02. 07:51, Thu 03. 07:31, Fri 04. 07:49, Mon 07. 07:48, Tue 08. 07:48, Wed 09. 07:50
-        # -> the last five are 07:31 07:49 07:48 07:48 07:50, spread 19 min > 15 -> the earliest 07:31 (start 07:01)
-        self.assertAlmostEqual(p.departure_preclim, hm(7, 31))
+        # -> the last five are 07:31 07:49 07:48 07:48 07:50 -> the median 07:48 (user 15.12.: was the earliest, 07:31)
+        self.assertAlmostEqual(p.departure_preclim, hm(7, 48))
         recs = [r for r in recs if r.day != D(2026, 12, 3)]    # and without Thursday 03.: 07:51 07:49 07:48 07:48 07:50
         self.assertAlmostEqual(self.model(recs).plan(4).departure_preclim, hm(7, 49))   # steady: median 07:49, start 07:19
 
@@ -404,7 +404,7 @@ class FieldDataTest(unittest.TestCase):
 
     def test_weekend_keeps_its_own(self):
         m = field_model(D(2026, 12, 11))
-        self.assertEqual(m.plan(5).departure_preclim, 10.0)       # no minute values on Saturdays: as before
+        self.assertEqual(m.plan(5).departure_preclim, 12.0)       # no minute values on Saturdays: the median hour (was the earliest, 10:00)
 
 
 

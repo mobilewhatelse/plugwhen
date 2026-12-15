@@ -159,15 +159,15 @@ def learned_departure(now: datetime, plan: Callable[[int], Any], at: Callable[[d
                       min_samples: int, min_share: float) -> datetime | None:
     """The departure pre-climatising aims at for a learned source (review B1, 0.11.0 end state): from the model itself, the first
     one after `now` of today and the next `days` days at the weekday's pre-climatising time (`departure_preclim`, without one
-    the early departure). Not taken from the day of the early departure the charging plan aims at: once that one is over it is
+    the typical departure `departure_hour`, user 15.12.2026). Not taken from the day of the early departure the charging plan aims at: once that one is over it is
     "tomorrow" already, while today's pre-climatising time (later) is still to come. Same conditions as the learned departure
     (enough samples, a weekday the car is driven on). `plan(weekday)` gives the weekday's plan, `at(day, hour, tz)` the time."""
     for d in range(days + 1):
         day = (now + timedelta(days=d)).date()
         p = plan(day.weekday())
         hour = p.departure_preclim
-        if hour is None:
-            hour = p.departure_early if p.departure_early is not None else p.departure_hour
+        if hour is None:   # user 15.12.2026: the typical departure, not the early one of the charging plan
+            hour = p.departure_hour if p.departure_hour is not None else p.departure_early
         if hour is None or (p.samples or 0) < min_samples or (p.drive_share or 0.0) < min_share:
             continue
         dep = at(day, hour, now.tzinfo)
@@ -381,6 +381,18 @@ def stop_reason(now: datetime, done: dict[str, Any], enabled: bool) -> str:
         return "switched_off"
     dep = _when(done.get("dep"))
     return "still_plugged" if dep is not None and now >= dep + STOP_AFTER else "moved"
+
+
+def still_running(done: dict[str, Any] | None, now: datetime, departure: datetime | None) -> bool:
+    """A start of Plugwhen's for another departure than `departure` is still running (field 15.12.2026): started, not
+    stopped, the car not gone, and its stop window (departure + STOP_AFTER + STOP_WINDOW) not over. While it runs the next
+    departure is not told yet, so the stop or the end comes first."""
+    if not done or done.get("state") != "started" or done.get("stopped") or done.get("left"):
+        return False
+    dep = _when(done.get("dep"))
+    if dep is None or same_departure(departure, dep):
+        return False
+    return now < dep + STOP_AFTER + STOP_WINDOW
 
 
 def stopped_text(reason: str, de: bool) -> str:

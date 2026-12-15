@@ -181,11 +181,12 @@ class PreclimDepartureTest(unittest.TestCase):
         v.departure, v.departure_source = datetime(2026, 12, 14, 7, 46, tzinfo=TZ), "learned"   # the early one (charging)
         self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), datetime(2026, 12, 14, 7, 48, tzinfo=TZ))
 
-    def test_varying_takes_the_earliest(self):
+    def test_varying_takes_the_typical(self):
+        # user 15.12.2026: the median of the last five, no longer the earliest (was 07:20)
         v = car()
         v.model = model_with_mondays([hm(7, 45), hm(7, 20), hm(7, 48), hm(7, 50), hm(7, 47)])
         v.departure, v.departure_source = datetime(2026, 12, 14, 7, 45, tzinfo=TZ), "learned"
-        self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), datetime(2026, 12, 14, 7, 20, tzinfo=TZ))
+        self.assertEqual(plugwhen(v)._preclim_departure(v, datetime(2026, 12, 13, 20, 0, tzinfo=TZ)), datetime(2026, 12, 14, 7, 47, tzinfo=TZ))
 
     def test_entity_and_calendar_stay(self):
         v = car()
