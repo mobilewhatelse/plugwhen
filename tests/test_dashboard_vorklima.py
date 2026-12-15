@@ -105,6 +105,9 @@ class PreclimDashboardTests(unittest.TestCase):
         self.assertIn("tried again", render(en, {"status": "skipped", "reason": "unavailable"}))
         self.assertIn("temperature unknown", render(en, {"status": "skipped", "reason": "temp_unknown"}))
         self.assertIn("planned at 07:00", render(en, {"status": "planned", "start_at": "2026-12-15T07:00:00+01:00"}))
+        # review 15.12.2026 B2: the car has left already
+        self.assertIn("Auto ist schon unterwegs", render(content, {"status": "skipped", "reason": "left"}))
+        self.assertIn("car has already left", render(en, {"status": "skipped", "reason": "left"}))
 
 
 if __name__ == "__main__":

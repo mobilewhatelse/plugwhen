@@ -4773,6 +4773,19 @@ class Plugwhen:
                                    min_share=MIN_DRIVE_SHARE)
         return own if own is not None else dep
 
+    @staticmethod
+    def _pulls_on(v: Vehicle, dep: datetime | None) -> list[datetime]:
+        """B2 (review 15.12.2026): the plug pulls noted on the local day of `dep` (Pulls keeps them as hours per day, to the
+        minute), as times in the departure's time zone. Nothing known: an empty list (behaviour as before)."""
+        if dep is None:
+            return []
+        try:
+            hours = (getattr(v, "pulls", None) and v.pulls.days.get(dep.date().isoformat())) or []
+            return [dep.replace(hour=int(h), minute=int(round((h - int(h)) * 60)) % 60, second=0, microsecond=0)
+                    for h in hours if isinstance(h, (int, float)) and 0 <= h < 24]
+        except (TypeError, ValueError, AttributeError):
+            return []
+
     async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
         cfg = v.cfg
         dep = self._preclim_departure(v, now)
@@ -4830,7 +4843,8 @@ class Plugwhen:
                         source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
                         lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
                         driving=loc.get("state") == "driving", action_state=action_state, done=rec,
-                        shared_plug=seen is None and self._shares_plug(v))   # review 14.12.2026, K3
+                        shared_plug=seen is None and self._shares_plug(v),   # review 14.12.2026, K3
+                        pulled=self._pulls_on(v, dep))   # review 15.12.2026 B2: left already today, no warning
         # review M2: a missing action is tried again in every run until the departure; one message once it is missing
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None

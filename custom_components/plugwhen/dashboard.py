@@ -179,7 +179,7 @@ TEXT = {
         pc_no_departure="keine Abfahrt aus Entität oder Kalender", pc_learned_departure="nur gelernte Abfahrt",
         pc_after_departure="Abfahrt vorbei", pc_not_home="Auto nicht zu Hause", pc_not_plugged="Stecker steckt nicht",
         pc_driving="Auto fährt", pc_unavailable="Aktion nicht verfügbar, neuer Versuch im nächsten Lauf", pc_warm="wärmer als die Schwelle",
-        pc_temp_unknown="Temperatur unbekannt", pc_shared_plug="Stecker-Sensor mit anderem Auto geteilt, kein Standort",
+        pc_temp_unknown="Temperatur unbekannt", pc_shared_plug="Stecker-Sensor mit anderem Auto geteilt, kein Standort", pc_left="Auto ist schon unterwegs",
         pc_setting_off="In den Einstellungen des Autos aus.",
         pc_no_action="Keine Start-Aktion in den Einstellungen des Autos gewählt.",
         pc_stopped="Vorklimatisieren gestoppt.", pc_paused="Pause: Vorklimatisieren ruht.",
@@ -342,7 +342,7 @@ TEXT = {
         pc_no_departure="no departure from the entity or the calendar", pc_learned_departure="learned departure only",
         pc_after_departure="departure passed", pc_not_home="car not home", pc_not_plugged="not plugged in",
         pc_driving="car is driving", pc_unavailable="action not available, tried again in the next run", pc_warm="warmer than the threshold",
-        pc_temp_unknown="temperature unknown", pc_shared_plug="plug sensor shared with another car, no location",
+        pc_temp_unknown="temperature unknown", pc_shared_plug="plug sensor shared with another car, no location", pc_left="car has already left",
         pc_setting_off="Off in the car's settings.",
         pc_no_action="No start action chosen in the car's settings.",
         pc_stopped="Pre-climatising stopped.", pc_paused="Pause: pre-climatising rests.",
@@ -797,7 +797,7 @@ def _vehicle_section(ids: dict[str, str], t: dict[str, str], name: str, multi: b
 
 
 _PC_REASONS = ("no_departure", "learned_departure", "after_departure", "not_home", "not_plugged", "driving", "unavailable", "warm",
-               "temp_unknown", "shared_plug")
+               "temp_unknown", "shared_plug", "left")
 
 
 def _preclim_cards(ids: dict[str, str], t: dict[str, str]) -> list[dict[str, Any]]:

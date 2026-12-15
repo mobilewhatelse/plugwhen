@@ -59,7 +59,7 @@ CALL_TIMEOUT_S = 30                             # review M1: a car's cloud that 
 
 STATES = ["off", "planned", "start", "started", "stopped", "failed", "skipped"]
 REASONS = ["switched_off", "setting_off", "paused", "no_action", "unsupported", "no_departure", "learned_departure",
-           "after_departure", "not_home", "not_plugged", "driving", "unavailable", "warm", "temp_unknown", "shared_plug"]
+           "after_departure", "not_home", "not_plugged", "driving", "unavailable", "warm", "temp_unknown", "shared_plug", "left"]
 
 _START = {"button": "press", "switch": "turn_on", "climate": "turn_on", "input_boolean": "turn_on", "script": "turn_on"}
 _STOP = {"button": "press", "switch": "turn_off", "climate": "turn_off", "input_boolean": "turn_off", "script": "turn_on"}
@@ -183,14 +183,30 @@ def _clamp(value: Any, lo: float, hi: float, default: float) -> float:
         return default
 
 
+def left_before(pulled: Any, start_at: datetime) -> bool:
+    """B2: a plug pull on the local day of `start_at`, before it. Times that cannot be compared count as none."""
+    for t in pulled or []:
+        try:
+            u = t.astimezone(start_at.tzinfo) if t.tzinfo is not None and start_at.tzinfo is not None else t
+            if u.date() == start_at.date() and u < start_at:
+                return True
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, temp_c: float | None, departure: datetime | None,
            source: str | None, learned_ok: bool, lead_min: Any, home: bool | None, plugged: bool | None, driving: bool,
-           action_state: str, done: dict[str, Any] | None, shared_plug: bool = False) -> dict[str, Any]:
+           action_state: str, done: dict[str, Any] | None, shared_plug: bool = False,
+           pulled: list[datetime] | None = None) -> dict[str, Any]:
     """What to do now: {"state", "reason", "start_at", "departure", "temp_c"}. state "start" = call the action now.
     `action_state`: "ok", "missing" (nothing set), "unsupported" (cannot be called), "unavailable" (entity not there).
     `done`: the record of the last start ({"dep", "state": started|failed, ...}), kept over a restart. `shared_plug`: the plug
     sensor is set for another car too and no location says where this one is (review 14.12.2026, K3): "plugged in" does not
-    say that this car is at the wallbox, nothing is started."""
+    say that this car is at the wallbox, nothing is started.
+    `pulled`: the plug pulls of the car (plugs.Pulls). Review 15.12.2026 B2: unplugged on the day of the start before it, not
+    plugged in again and no location saying "home": the car has left already (an early departure while pre-climatising aims at
+    the median) - skipped "left", no cause to fix (no entry). At home and not plugged in stays "not_plugged" (orange)."""
     mode = mode if mode in MODES else DEFAULT_MODE
     lead = timedelta(minutes=_clamp(lead_min, LEAD_MIN, LEAD_MAX, DEFAULT_LEAD_MIN))
     out: dict[str, Any] = {"state": "off", "reason": None, "start_at": None,
@@ -218,6 +234,8 @@ def decide(now: datetime, *, enabled: bool, mode: str | None, threshold_c: Any, 
     out["start_at"] = start_at.isoformat()
     if now < start_at:
         return {**out, "state": "planned"}
+    if plugged is not True and home is not True and left_before(pulled, start_at):
+        return skipped("left")
     if driving:
         return skipped("driving")
     if home is False:
