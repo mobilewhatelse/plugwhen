@@ -281,6 +281,44 @@ class TidyTests(unittest.TestCase):
                entry(2, "Bitte anstecken: Auto nicht angesteckt.", "remind")]
         self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
 
+    # B3 (review 15.12.2026): the texts are the same every day ("Vorklimatisieren beendet: ...", "geplant: Abfahrt morgen
+    # 07:51 ..."); only the same text and kind on the same calendar day (local time) are one entry
+    END = "Vorklimatisieren beendet: Auto abgesteckt oder losgefahren."
+
+    @staticmethod
+    def at(day: int, h: int, m: int, tz=TZ) -> dict:
+        return {"t": datetime(2026, 12, day, h, m, tzinfo=tz).isoformat(timespec="minutes"), "text": TidyTests.END, "k": "info"}
+
+    def test_b3_the_same_text_on_the_next_day_stays(self):
+        from messages import tidy_messages
+        car = [self.at(15, 7, 20), self.at(14, 7, 45)]                            # Tue 07:20, Mon 07:45 (23 h 35 min)
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+
+    def test_b3_twice_on_the_same_day_is_one(self):
+        from messages import tidy_messages
+        car = [self.at(15, 18, 0), self.at(15, 7, 20), self.at(14, 7, 45)]
+        self.assertEqual(tidy_messages({"a": car}), ({"a": [car[0], car[2]]}, True))
+
+    def test_b3_a_chain_of_days_stays_complete(self):
+        from messages import tidy_messages
+        car = [self.at(15, 7, 25), self.at(14, 7, 30), self.at(13, 7, 35), self.at(12, 7, 40), self.at(11, 7, 45)]   # Tue..Fri
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+
+    def test_b3_exactly_24_hours_and_midnight(self):
+        from messages import tidy_messages
+        car = [self.at(15, 7, 45), self.at(14, 7, 45)]                            # exactly 24 h: two days
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+        car = [self.at(15, 0, 10), self.at(14, 23, 50)]                           # 20 minutes, but two days
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+        car = [self.at(14, 23, 59), self.at(14, 0, 0)]                            # the whole day: one
+        self.assertEqual(tidy_messages({"a": car})[0]["a"], [car[0]])
+
+    def test_b3_aware_and_naive_never_merged(self):
+        from messages import tidy_messages
+        naive = {"t": "2026-12-15T07:10", "text": self.END, "k": "info"}
+        car = [self.at(15, 7, 20), naive]
+        self.assertEqual(tidy_messages({"a": car}), ({"a": car}, False))
+
     def test_broken_entries_are_no_error(self):
         from messages import tidy_messages
         car = ["x", {"text": self.PLAN}, {"t": "kaputt", "text": self.PLAN, "k": "info"}, entry(0, self.PLAN, "info")]
