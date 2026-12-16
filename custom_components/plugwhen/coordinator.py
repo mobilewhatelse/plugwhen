@@ -4765,13 +4765,31 @@ class Plugwhen:
         values from a plug pull once there are three), not the early departure the charging plan aims
         at - and not on the day of that one (review B1: once the early departure is over it is "tomorrow", while today's
         pre-climatising time is still to come; vorklima.learned_departure). One from the entity or the calendar stays as it
-        is (known limitation: an entity holding the wallbox departure time Plugwhen writes itself is read back, not blocked)."""
-        dep = v.departure
-        if dep is None or v.departure_source != "learned" or v.model is None:
-            return dep
-        own = vk.learned_departure(now or dt_util.now(), v.model.plan, at_hour, days=LOOKAHEAD_DAYS, min_samples=MIN_SAMPLES,
+        is (known limitation: an entity holding the wallbox departure time Plugwhen writes itself is read back, not blocked),
+        except a learned one on an earlier day (_preclim_target)."""
+        return self._preclim_target(v, now)[0]
+
+    def _preclim_target(self, v: Vehicle, now: datetime | None = None) -> tuple[datetime | None, str | None]:
+        """(departure, source) pre-climatising aims at. Field 16.12.2026: a calendar/entity departure tomorrow hid today's
+        learned pre-climatising time (still to come), nothing started today. A learned time on an EARLIER calendar day than the
+        calendar/entity departure, after `now`, counts first (only with learned departures allowed), with the source "learned"
+        for decide, moved and the texts; on the same day the calendar/entity wins as before."""
+        dep, src = v.departure, v.departure_source
+        if dep is None or v.model is None:
+            return dep, src
+        if src != "learned" and not (src in ("entity", "calendar") and v.cfg.get(V_PRECLIM_LEARNED)):
+            return dep, src
+        now = now or dt_util.now()
+        own = vk.learned_departure(now, v.model.plan, at_hour, days=LOOKAHEAD_DAYS, min_samples=MIN_SAMPLES,
                                    min_share=MIN_DRIVE_SHARE)
-        return own if own is not None else dep
+        if own is None:
+            return dep, src
+        if src == "learned":
+            return own, src
+        day = dep.astimezone(own.tzinfo).date() if dep.tzinfo is not None and own.tzinfo is not None else dep.date()
+        if own > now and own.date() < day:
+            return own, "learned"
+        return dep, src
 
     @staticmethod
     def _pulls_on(v: Vehicle, dep: datetime | None) -> list[datetime]:
@@ -4788,7 +4806,7 @@ class Plugwhen:
 
     async def _preclim_run(self, v: Vehicle, now: datetime) -> None:
         cfg = v.cfg
-        dep = self._preclim_departure(v, now)
+        dep, src = self._preclim_target(v, now)   # field 16.12.2026: src "learned" when today's learned time comes first
         eid = str(cfg.get(V_PRECLIM_ENTITY) or "").strip()
         st = self.hass.states.get(eid) if eid else None
         act = vk.action(eid, cfg.get(V_PRECLIM_SERVICE), attrs=dict(st.attributes) if st is not None else None)
@@ -4812,7 +4830,7 @@ class Plugwhen:
             if rec.get("state") == "started" and not rec.get("stopped"):
                 self._remember_message(v, vk.ended_text(de))
         running = bool(rec and rec.get("state") == "started" and not rec.get("stopped"))
-        soon = (dep is not None and v.departure_source in ("entity", "calendar") and dep - now < vk.SOON_BEFORE_LEARNING)
+        soon = (dep is not None and src in ("entity", "calendar") and dep - now < vk.SOON_BEFORE_LEARNING)
         if not v.learned_once and not running and not soon:
             # field 14.12.2026: right after a start, before the first learning, the departure is not known yet (the learning
             # can replace a calendar trip days ahead): nothing is told, planned, moved or started; the next run after the
@@ -4820,7 +4838,7 @@ class Plugwhen:
             v.preclim = {"state": "off", "reason": None, "start_at": None, "departure": None, "temp_c": None}
             return
         if rec and rec.get("state") == "started" and not rec.get("stopped"):
-            if vk.moved(dep, v.departure_source, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
+            if vk.moved(dep, src, rec):   # review W2: counted, a stop only after MOVED_RUNS runs
                 rec["moved"] = int(rec.get("moved") or 0) + 1
             else:
                 rec.pop("moved", None)
@@ -4829,7 +4847,7 @@ class Plugwhen:
                          attrs=dict(stop_st.attributes) if stop_st is not None else None)
         enabled = v.preclim_on and mode != "off"
         if vk.should_stop(now, done=rec, enabled=enabled, departure=dep,
-                          source=v.departure_source, plugged=v.plugged, home=home, has_stop=stop is not None):
+                          source=src, plugged=v.plugged, home=home, has_stop=stop is not None):
             rec["stopped"] = True
             self._store.async_delay_save(self._store_data, 1)
             error = await self._preclim_call(stop, de)
@@ -4840,7 +4858,7 @@ class Plugwhen:
                                            else f"Pre-climatising could not be stopped: {error}"), "warn")
         out = vk.decide(now, enabled=v.preclim_on, mode=mode, threshold_c=v.preclim_threshold,
                         temp_c=self._preclim_temp(now) if mode == "cold" else None, departure=dep,
-                        source=v.departure_source, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
+                        source=src, learned_ok=bool(cfg.get(V_PRECLIM_LEARNED)),
                         lead_min=cfg.get(V_PRECLIM_LEAD, vk.DEFAULT_LEAD_MIN), home=home, plugged=v.plugged,
                         driving=loc.get("state") == "driving", action_state=action_state, done=rec,
                         shared_plug=seen is None and self._shares_plug(v),   # review 14.12.2026, K3
@@ -4849,7 +4867,7 @@ class Plugwhen:
         # vk.UNAVAILABLE_TELL long, at most one phone message per departure
         waiting = rec if rec and rec.get("state") == "waiting" and vk.same_departure(dep, rec.get("dep")) else None
         said = self._preclim_said()
-        text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold, v.departure_source)
+        text, told_now = vk.log_step(out, said.get(v.sub_id), now, de, v.preclim_threshold, src)
         if text and vk.still_running(rec, now, dep):
             text = None   # field 15.12.2026: the next departure's plan only after the running one is over (stop/end first)
         if text:   # planned / skipped with the reason: once per departure (a skip with a cause as a warning, no phone)
@@ -4871,7 +4889,7 @@ class Plugwhen:
                     waiting["dep"], phone=True)
         elif out["state"] == "start":
             told = bool(waiting and waiting.get("told"))
-            rec = {"dep": dep.isoformat(), "state": "started", "at": now.isoformat(), "src": v.departure_source}
+            rec = {"dep": dep.isoformat(), "state": "started", "at": now.isoformat(), "src": src}
             if told:
                 rec["told"] = True
             store[v.sub_id] = rec   # kept before the call: a restart meanwhile never starts twice
