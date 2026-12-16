@@ -757,5 +757,72 @@ class RestartFieldTests(unittest.TestCase):
         self.assertEqual(starts(p2), [])                                           # never a second start
 
 
+class LearnedTodayBeforeCalendarTests(unittest.TestCase):
+    """Field 16.12.2026: Wednesday, learned pre-climatising time 07:44 (start 07:14), a calendar trip tomorrow 07:30. At 07:01
+    the departure source was "calendar" and only tomorrow's start was planned: today's learned time was never looked at.
+    A learned time on an earlier day than the calendar/entity departure, still to come, counts first; on the same day the
+    calendar/entity wins as before."""
+    WED = datetime(2026, 12, 16, 7, 1, tzinfo=TZ)
+    CAL = datetime(2026, 12, 17, 7, 30, tzinfo=TZ)
+    TODAY = datetime(2026, 12, 16, 7, 44, tzinfo=TZ)
+
+    @staticmethod
+    def model():
+        def plan(wd):
+            return SimpleNamespace(departure_early=7.5, departure_hour=7.5, departure_preclim=7 + 44 / 60, samples=5, drive_share=1.0)
+        return SimpleNamespace(plan=plan)
+
+    def setup(self, dep=None, src="calendar", learned=True):
+        p, v = plugwhen(), car(**{co.V_PRECLIM_LEARNED: learned})
+        v.model = self.model()
+        v.departure, v.departure_source = dep or self.CAL, src
+        return p, v
+
+    def test_learned_today_before_the_calendar_tomorrow(self):
+        for src in ("calendar", "entity"):
+            with self.subTest(src=src):
+                p, v = self.setup(src=src)
+                out = run(p, v, self.WED)
+                self.assertEqual(out["state"], "planned")
+                self.assertEqual(out["departure"], self.TODAY.isoformat())
+                self.assertEqual(out["start_at"], datetime(2026, 12, 16, 7, 14, tzinfo=TZ).isoformat())
+                self.assertEqual(run(p, v, datetime(2026, 12, 16, 7, 14, tzinfo=TZ))["state"], "started")
+                self.assertEqual(len(starts(p)), 1)
+
+    def test_calendar_on_the_same_day_wins(self):
+        p, v = self.setup(dep=datetime(2026, 12, 16, 8, 30, tzinfo=TZ))
+        out = run(p, v, self.WED)
+        self.assertEqual(out["departure"], datetime(2026, 12, 16, 8, 30, tzinfo=TZ).isoformat())
+        self.assertEqual(out["start_at"], datetime(2026, 12, 16, 8, 0, tzinfo=TZ).isoformat())
+
+    def test_learned_today_over_then_the_calendar_tomorrow(self):
+        p, v = self.setup()
+        out = run(p, v, datetime(2026, 12, 16, 7, 50, tzinfo=TZ))
+        self.assertEqual(out["state"], "planned")
+        self.assertEqual(out["departure"], self.CAL.isoformat())
+
+    def test_learned_departures_not_allowed_the_calendar_stays(self):
+        p, v = self.setup(learned=False)
+        out = run(p, v, self.WED)
+        self.assertEqual(out["departure"], self.CAL.isoformat())
+        self.assertEqual(out["state"], "planned")
+
+    def test_after_today_s_start_tomorrow_is_planned_no_second_start(self):
+        p, v = self.setup()
+        self.assertEqual(run(p, v, datetime(2026, 12, 16, 7, 14, tzinfo=TZ))["state"], "started")
+        for minute in (20, 30, 40):   # still today's trip: no second start
+            self.assertEqual(run(p, v, datetime(2026, 12, 16, 7, minute, tzinfo=TZ))["state"], "started")
+        out = run(p, v, datetime(2026, 12, 16, 7, 50, tzinfo=TZ))   # today's time over: tomorrow's calendar trip
+        self.assertEqual(out["state"], "planned")
+        self.assertEqual(out["departure"], self.CAL.isoformat())
+        run(p, v, datetime(2026, 12, 16, 8, 20, tzinfo=TZ))
+        self.assertTrue(any("geplant" in k and "07:30" in k for k in p.kept), p.kept)
+        self.assertEqual(len(starts(p)), 1)
+        self.assertEqual(run(p, v, datetime(2026, 12, 17, 7, 1, tzinfo=TZ))["state"], "started")
+        self.assertEqual(len(starts(p)), 2)
+        self.assertEqual(run(p, v, datetime(2026, 12, 17, 7, 10, tzinfo=TZ))["state"], "started")
+        self.assertEqual(len(starts(p)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
