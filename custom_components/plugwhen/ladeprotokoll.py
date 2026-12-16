@@ -12,7 +12,8 @@ times of departures and charges tell when somebody leaves home. The log is kept 
   sensor there is no measurement ("keine Messung"), never a guess.
 * `ChargeLog`: one row per charge (start, end, energy, mean and highest power, phases, mode, sun and grid, the departure it was
   for, and whether the wallbox decided the start itself in its own next-trip mode). A charge that runs across a restart stays
-  one charge; one that ended while Home Assistant was down ends at its last sign of life.
+  one charge; one that ended while Home Assistant was down ends at its last sign of life. The safety check's "charge now" (and a
+  charge that starts within END_GRACE_S of the end of the row before) continues that row (field 16.12.2026: no second row).
 * `WindowLog`: per sun window of the plan (`horizon.sun_windows`) the forecast as it was before the window began against the
   surplus measured in it (and the PV, the house load). The planning uses only the house load in the day from it (the deduction
   from the solar forecast, `calibrate.day_load_from_windows`); forecast and surplus are for the display and the review.
@@ -40,6 +41,8 @@ VERSION = 1   # 0.11.0 adds the key "curve" per car (ladekurve.py) and stays ver
 KEEP_DAYS = 400               # like the device check of the peak guard (KEEP_DAYS = 400)
 MAX_STEP_S = 900              # a power value holds at most 15 minutes; a longer silence is a gap, not a measurement
 END_GRACE_S = 900             # a charge that pauses shorter than this goes on (the Wattpilot stops now and then to plan again)
+CONTINUE_MAX_S = 3 * 3600     # the safety recharge continues the row before only if that ended at most this long before (the
+                              # safety check starts three hours before a departure, sicherheit.LEAD_H)
 UNPLUG_AT_END_S = 60          # B1 (review 15.12.2026): the plug went this soon after the charge stopped - unplugged during the charge
 MIN_CHARGE_KW = 0.3           # below this the wallbox does not charge
 MIN_CHARGE_KWH = 0.2          # shorter charges are not kept
@@ -194,6 +197,7 @@ class ChargeLog:
         self.rows: list[dict[str, Any]] = [r for r in d.get("rows") or [] if isinstance(r, dict) and _parse(r.get("s"))]
         self.open: dict[str, Any] | None = d.get("open") if isinstance(d.get("open"), dict) and _parse(d["open"].get("s")) else None
         self.last_end: dict[str, Any] | None = None   # how the charge that closed last ended (not stored, see finish)
+        self.merged = False   # the charge that closed last continued the row before (no row, no message of its own)
 
     def to_dict(self) -> dict[str, Any]:
         return {"rows": self.rows, "open": self.open}
@@ -201,7 +205,7 @@ class ChargeLog:
     def step(self, t: datetime, active: bool, charge_kw: float | None, pv_kw: float | None, grid_kw: float | None,
              counter_kwh: float | None = None, info: Callable[[], dict[str, Any]] | dict[str, Any] | None = None,
              phases: int | None = None, soc: Any = None, shared: bool = False, plugged: bool | None = None,
-             target: Any = None, end_soc: Any = "same") -> dict[str, Any] | None:
+             target: Any = None, end_soc: Any = "same", cont: bool = False) -> dict[str, Any] | None:
         """One sample. `active`: the wallbox charges now. `info` (a dict or a function giving one) is read once, at the start of
         a charge: departure, need, mode, the wallbox's own next-trip settings. Returns the row of a charge that just ended.
 
@@ -214,7 +218,11 @@ class ChargeLog:
         runs the state of charge and the target are noted ("ee"), the first sample without charging ("st") and the first one
         unplugged ("up"); the row closes END_GRACE_S later, when the car may be gone and the need already the next departure's.
         `last_end` (set by finish) tells the state when the charge ended: unplugged within UNPLUG_AT_END_S of the stop or not.
-        `end_soc` (default: `soc`) is the state of charge for that, e.g. None while the car's value is too old."""
+        `end_soc` (default: `soc`) is the state of charge for that, e.g. None while the car's value is too old.
+
+        Field 16.12.2026: `cont` = the safety check's "charge now" runs. A charge that starts then (within CONTINUE_MAX_S of the
+        end of the row before), or any charge that starts within END_GRACE_S of it, continues that row: when it ends the energy
+        is added and the end moved, `merged` is True and the row before is returned (no second "charge done")."""
         o = self.open
         counter = _num(counter_kwh)
         if o is None:
@@ -225,6 +233,9 @@ class ChargeLog:
             extra = info() if callable(info) else (info or {})
             self.open = {"s": t.isoformat(), "la": t.isoformat(), "e0": counter, "e1": counter, "mx": max(0.0, _num(charge_kw) or 0.0),
                          "ph": phases, "info": {k: v for k, v in (extra or {}).items() if v is not None}, "int": integ.to_dict()}
+            before = self._continues(t, cont)
+            if before is not None:
+                self.open["cont"] = before
             self._soc_seen(self.open, soc, shared)
             self._end_seen(self.open, t, True, plugged, soc if end_soc == "same" else end_soc, target)
             return None
@@ -250,6 +261,54 @@ class ChargeLog:
         if (t - last).total_seconds() < END_GRACE_S:
             return None
         return self.finish()
+
+    def _continues(self, t: datetime, cont: bool) -> str | None:
+        """The start ("s") of the row a charge starting at `t` continues, or None (field 16.12.2026)."""
+        if not self.rows:
+            return None
+        last = self.rows[-1]
+        end = _parse(last.get("e"))
+        if end is None or not last.get("s"):
+            return None
+        try:
+            gap = (t - end).total_seconds()
+        except TypeError:   # one with and one without a time zone: a row of its own
+            return None
+        if gap < 0:
+            return None
+        if gap < END_GRACE_S or (cont and gap <= CONTINUE_MAX_S):
+            return str(last["s"])
+        return None
+
+    @staticmethod
+    def _merge(prev: dict[str, Any], row: dict[str, Any]) -> None:
+        """Add the charge `row` to the row before it (`prev`, changed in place): energy, end, mean power over both charging
+        times, highest power and phases, sun and grid, gaps; info of the first charge stays, "cont" counts the continuations."""
+        k1, k2 = _num(prev.get("kwh")) or 0.0, _num(row.get("kwh")) or 0.0
+        kwh = k1 + k2
+        h = sum(k / a for k, a in ((k1, _num(prev.get("avg_kw"))), (k2, _num(row.get("avg_kw")))) if k and a)
+        prev["kwh"] = _r(kwh, 1)
+        prev["e"] = row.get("e") or prev.get("e")
+        if h > 0:
+            prev["avg_kw"] = _r(kwh / h, 1)
+        mx = max(_num(prev.get("max_kw")) or 0.0, _num(row.get("max_kw")) or 0.0)
+        if mx:
+            prev["max_kw"] = _r(mx, 1)
+        ph = max(int(prev.get("ph") or 0), int(row.get("ph") or 0))
+        if ph:
+            prev["ph"] = ph
+        parts = [x for x in (prev, row) if x.get("sun_kwh") is not None and x.get("grid_kwh") is not None]
+        if parts and kwh > 0:
+            sun = sum(_num(x.get("sun_kwh")) or 0.0 for x in parts)
+            grid = sum(_num(x.get("grid_kwh")) or 0.0 for x in parts)
+            meas = sum((_num(x.get("kwh")) or 0.0) * (_num(x.get("meas_pct")) or 0.0) / 100.0 for x in parts)
+            prev.update(sun_kwh=_r(sun, 2), grid_kwh=_r(grid, 2),
+                        sun_pct=round(sun / (sun + grid) * 100.0) if sun + grid >= 0.05 else 0,
+                        meas_pct=min(100, round(meas / kwh * 100.0)))
+        gap = (_num(prev.get("gap_min")) or 0.0) + (_num(row.get("gap_min")) or 0.0)
+        if gap:
+            prev["gap_min"] = round(gap)
+        prev["cont"] = int(prev.get("cont") or 0) + 1
 
     @staticmethod
     def _end_seen(o: dict[str, Any], t: datetime, active: bool, plugged: bool | None, soc: Any, target: Any) -> None:
@@ -309,6 +368,7 @@ class ChargeLog:
         sensor for a charge in which this car's state of charge did not rise: the other car's)."""
         o, self.open = self.open, None
         self.last_end = None
+        self.merged = False
         if o is None:
             return None
         self.last_end = self._end_state(o)
@@ -339,7 +399,12 @@ class ChargeLog:
         if s["gap_s"] >= 60:
             row["gap_min"] = round(s["gap_s"] / 60.0)
         row.update(o.get("info") or {})
-        self.rows.append({k: v for k, v in row.items() if v is not None})
+        row = {k: v for k, v in row.items() if v is not None}
+        if o.get("cont") and self.rows and self.rows[-1].get("s") == o.get("cont"):   # field 16.12.2026: the row before goes on
+            self._merge(self.rows[-1], row)
+            self.merged = True
+            return self.rows[-1]
+        self.rows.append(row)
         return self.rows[-1]
 
     def trim(self, now: datetime) -> None:

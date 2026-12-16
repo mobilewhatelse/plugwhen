@@ -130,6 +130,35 @@ class EndTests(unittest.TestCase):
             p, v = self.drive(plan)
             self.assertEqual(v.done_pending[0][2]["end"], "done", (soc, target))
 
+    def test_the_safety_recharge_is_no_second_charge(self):
+        # field 16.12.2026: charge done 06:35, row closed 06:51 ("charge done"), then the safety check's "charge now" for two
+        # minutes - before the fix a second row and a second "charge done" at 07:11
+        v = car()
+        kw = {"now": 0.0, "counter": 100.0}
+        p = plugwhen(v, kw)
+        kwh0 = None
+        for m in range(0, 140):
+            if m < 60:
+                k = 11.0
+            elif m == 77:
+                v.safety = {"reason": "tight", "since": "", "departure": ""}   # set by _safety_step after the row closed
+                k = 0.0
+            elif 78 <= m < 81:
+                k = 11.0
+            else:
+                k = 0.0
+            kw["now"] = k
+            kw["counter"] += k / 60.0
+            v.plugged, v.charging, v.soc, v.need = True, k > 0, 80.0 + min(m, 60) / 5.0, need(93.0)
+            p._meter_step(T0 + timedelta(minutes=m))
+            if v.done_pending and kwh0 is None:
+                kwh0 = v.done_pending[0][0]["kwh"]                       # the first row as it was told
+        rows = p.protokoll.car("sub")[0].rows
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(v.done_pending), 1)                         # only the first one
+        self.assertAlmostEqual(rows[0]["kwh"], kwh0 + 11.0 * 2 / 60, delta=0.1)   # energy of both (the counter from the first sample)
+        self.assertEqual(rows[0]["cont"], 1)
+
     def test_charge_end_rule(self):
         self.assertEqual(co.Plugwhen._charge_end({"unplugged": True, "soc": 71.0, "target": 89.9}),
                          {"end": "interrupted", "target": 89.9})

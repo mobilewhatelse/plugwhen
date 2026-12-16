@@ -105,6 +105,8 @@ SHARED_COMPACT = 0.75        # at a shared wallbox a plan charges with at least 
 SENT_KEEP = 8                # warnings remembered per vehicle (so that a restart does not repeat them)
 DONE_KEEP = 8                # "charge done" messages remembered per vehicle (start times, kept apart from the warnings)
 BOOST_MAX = timedelta(hours=12)   # "charge now" by the button ends at the latest after this long (it never stays on by mistake)
+BOOST_MARGIN = 1.0   # the button charges to its target, this many percent below counts as reached (cars often stop at 99 %); the
+                     # safety check's wider sicherheit.DONE_MARGIN (3 %, the noise of the plan, 16.12.2026) is not for the button
 PARTNER_DOMAIN = "viertelstunden_waechter"   # the quarter-hour peak guard: its pause and Plugwhen's belong together
 MESSAGES_KEEP = 10           # messages kept per vehicle for the dashboard (a message swiped away on the phone stays readable)
 
@@ -701,7 +703,7 @@ class Plugwhen:
             return "no_control"
         if v.boost is not None:
             return "running"   # pressed twice: nothing changes
-        if v.soc is not None and v.soc >= self.boost_target(v) - sicherheit.DONE_MARGIN:
+        if v.soc is not None and v.soc >= self.boost_target(v) - BOOST_MARGIN:
             return "full"
         v.boost = now
         self._diag_action(v, now, "Jetzt laden gedrueckt")
@@ -714,7 +716,7 @@ class Plugwhen:
         """Ends "Charge now": target reached, unplugged, the mode changed to one that does not switch, or after BOOST_MAX."""
         if v.boost is None:
             return
-        reached = v.soc is not None and v.soc >= self.boost_target(v) - sicherheit.DONE_MARGIN
+        reached = v.soc is not None and v.soc >= self.boost_target(v) - BOOST_MARGIN
         if v.mode in ("direct", "evcc") and v.plugged is not False and not reached and now - v.boost < BOOST_MAX:
             return
         v.boost = None
@@ -950,8 +952,11 @@ class Plugwhen:
                 row = charges.step(now, active, c, pv, grid, counter, lambda v=v: self._charge_info(v, now), ph,
                                    soc=v.soc, shared=self._shares_plug(v), plugged=v.plugged,
                                    target=getattr(v.need, "target_soc", None) if v.need is not None else None,
-                                   end_soc=None if v.soc_stale else v.soc)   # B1: the state when the charge ends
+                                   end_soc=None if v.soc_stale else v.soc,   # B1: the state when the charge ends
+                                   cont=v.safety is not None)   # field 16.12.2026: the safety recharge continues the row before
                 self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
+                if row is not None and charges.merged:
+                    row = None   # field 16.12.2026: the safety recharge continued the row before - told and counted already
                 if row is not None:
                     self._count_sun(v, row, now)   # 0.11.0: local daily count for the rough sun class (sonnenklasse.py)
                 if row is not None:   # 0.11.0: told in the next run ("charge done", with the switch), with the battery then;

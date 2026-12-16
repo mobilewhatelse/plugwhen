@@ -176,6 +176,55 @@ class ChargeLogTests(unittest.TestCase):
         self.assertEqual(r["e"], "2026-11-21T11:00+01:00")   # the last sign of life, not the moment it was noticed
         self.assertNotIn("sun_pct", r)                        # no grid sensor: no measurement, no guess
 
+    def test_the_safety_recharge_continues_the_row_before(self):
+        """Field 16.12.2026: the charge ended 06:35, its row closed 06:51 (END_GRACE_S) with a "charge done" message; the safety
+        check then switched to "charge now" (06:51:53-06:54:01) and that opened a second row with a second message at 07:11.
+        The safety recharge continues the row before: one row, energy added, the end moved."""
+        log = lp.ChargeLog()
+        first = charge(log, at(16, 5, 35, 12), 60, 6.0, None, 6.2, counter0=100.0)   # 05:35-06:35, row closes 06:51
+        self.assertEqual(len(first), 1)
+        kwh0 = first[0]["kwh"]
+        log.step(at(16, 6, 52, 12), True, 11.0, None, 11.2, counter_kwh=106.0, cont=True)
+        log.step(at(16, 6, 53, 12), True, 11.0, None, 11.2, counter_kwh=106.2, cont=True)
+        log.step(at(16, 6, 54, 12), True, 11.0, None, 11.2, counter_kwh=106.4, cont=True)
+        done = [r for r in (log.step(at(16, 6, 54, 12) + timedelta(minutes=m), False, 0.0, None, 0.2, counter_kwh=106.4, cont=True)
+                            for m in (1, 10, 16)) if r]
+        self.assertEqual(len(log.rows), 1)
+        self.assertEqual(len(done), 1)
+        self.assertTrue(log.merged)
+        r = log.rows[0]
+        self.assertEqual(r["s"], first[0]["s"])
+        self.assertEqual(r["e"], "2026-12-16T06:54+01:00")
+        self.assertAlmostEqual(r["kwh"], kwh0 + 0.4, places=1)
+        self.assertEqual(r["cont"], 1)
+        self.assertEqual(r["max_kw"], 11.0)
+        self.assertAlmostEqual(r["sun_kwh"] + r["grid_kwh"], r["kwh"], places=1)
+
+    def test_a_new_charge_soon_after_the_row_closed_continues_it(self):
+        # a charge that starts within END_GRACE_S of the end of the row before (e.g. the row was closed by a restart) goes on
+        log = lp.ChargeLog()
+        charge(log, at(16, 1, 0, 12), 30, 6.0, None, None)                  # 01:00-01:30
+        log.rows[-1]["e"] = "2026-12-16T01:50+01:00"                        # as if closed late
+        charge(log, at(16, 2, 0, 12), 30, 6.0, None, None)                  # 10 minutes after its end
+        self.assertEqual(len(log.rows), 1)
+        self.assertAlmostEqual(log.rows[0]["kwh"], 6.0, delta=0.3)
+
+    def test_without_the_safety_recharge_a_later_charge_is_a_row_of_its_own(self):
+        log = lp.ChargeLog()
+        charge(log, at(16, 1, 0, 12), 30, 6.0, None, None)
+        rows = charge(log, at(16, 2, 0, 12), 30, 6.0, None, None)
+        self.assertEqual(len(log.rows), 2)
+        self.assertFalse(log.merged)
+        self.assertNotIn("cont", rows[0])
+
+    def test_the_safety_recharge_long_after_the_row_before_is_a_row_of_its_own(self):
+        log = lp.ChargeLog()
+        charge(log, at(15, 20, 0, 12), 30, 6.0, None, None)                 # the evening before
+        log.step(at(16, 6, 0, 12), True, 11.0, None, None, cont=True)
+        log.step(at(16, 6, 10, 12), True, 11.0, None, None, cont=True)
+        log.step(at(16, 6, 30, 12), False, 0.0, None, None, cont=True)
+        self.assertEqual(len(log.rows), 2)
+
     def test_the_counter_counts_before_the_integral(self):
         log = lp.ChargeLog()
         rows = charge(log, at(21, 10, 0), 60, 4.0, None, None, counter0=1000.0)

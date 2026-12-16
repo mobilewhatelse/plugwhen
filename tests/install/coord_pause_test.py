@@ -699,7 +699,7 @@ class DoneTests(Patched):
 
     def test_target_reached_or_still_plugged_is_done(self):
         p = plugwhen()
-        self.assertEqual(p._charge_end(self.end_state(soc=89.0))["end"], "done")       # within DONE_MARGIN (1 %)
+        self.assertEqual(p._charge_end(self.end_state(soc=89.0))["end"], "done")       # within DONE_MARGIN (3 %)
         self.assertEqual(p._charge_end(self.end_state(plugged=True))["end"], "done")   # the wallbox stopped: as before
         self.assertEqual(p._charge_end(self.end_state(target=None))["end"], "done")    # nothing known: as before
         self.assertEqual(p._charge_end(self.end_state(soc=None))["end"], "done")

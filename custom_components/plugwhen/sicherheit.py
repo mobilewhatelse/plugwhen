@@ -6,6 +6,8 @@ Plugwhen's own plan. This check does not:
 
 * **Promise.** While the car is plugged in, the highest target Plugwhen planned for a departure is kept. If the planned target falls
   below it without the battery having got there, something is wrong (a setting changed by the user resets the promise).
+  Field 16.12.2026: the planned target swings by a few points with every new computation (89.6 to 93.8 % in one night); the
+  promise rises only on a jump of at least PROMISE_RISE points (a calendar trip, more range, a full charge), not with that noise.
 * **From LEAD_H hours before every departure** (every day, weeks do not matter) it compares the promise with reality: still missing
   energy that only just fits into the time left at the wallbox's power, a planned target that fell, or a wallbox that does not charge
   although it should. Then Plugwhen switches the wallbox to "charge now" (the wallbox's grid mode, start, or evcc "now") and sends a
@@ -24,9 +26,13 @@ TIGHT = 0.6             # missing energy above this share of what still fits int
 TIGHT_TRIP = 0.8        # ... for a wallbox that was given the departure and the energy ("next trip"): it starts late on
                         # purpose, so the check waits longer before it takes over (18.11.2026: an alarm every such night)
 STALL_MIN = 10          # a planned window without charging this long: charge now
-DROP_PCT = 2.0          # the planned target fell this much below the promise: charge now
-DONE_MARGIN = 1.0       # the promise counts as kept this many percent below it (cars often stop at 99 %; the weekly full
-                        # charge is booked as done there too, and its target then falls back on purpose)
+PROMISE_RISE = 3.0      # the promise for the same departure rises only when the planned target lies this many points above it:
+                        # the hourly new computation moves the target by up to about +-2 points (field 16.12.2026)
+DROP_PCT = 5.0          # the planned target fell this much below the promise: charge now. Above the noise of the plan (it swung
+                        # 89.6 to 93.8 %, 4.2 points, in the night of 16.12.2026, and the promise may sit at the top of it after a
+                        # real rise); a real fall (16.11.2026: 100 -> 40 %) is far larger
+DONE_MARGIN = 3.0       # the promise counts as kept this many percent below it (the noise of the plan; cars often stop at 99 %;
+                        # the weekly full charge is booked as done there too, and its target then falls back on purpose)
 SAME_DEPARTURE = timedelta(hours=3)   # a departure that moved by up to this much is still the same one
 QUIET = timedelta(hours=3)            # after a message to the user no further one for this long (the wallbox is still switched)
 
@@ -50,6 +56,9 @@ def update_promise(promise: Promise | None, departure: datetime | None, target: 
                    now: datetime, still_expected: bool = True) -> Promise | None:
     """The promise for the coming departure, kept while the car stays plugged in.
 
+    For the same departure the promise rises only when the target lies at least PROMISE_RISE points above it (then to that
+    target): the noise of the hourly new computation must not push it up step by step to its highest value (field 16.12.2026).
+
     `still_expected` = the promised departure is still one Plugwhen expects. False when the user took it away (a calendar
     trip deleted or moved, a departure entity changed): then the promise goes with it. Otherwise a planned departure that
     suddenly lies later is not believed, the promise stays as it was (never raised by the later departure's target)."""
@@ -61,7 +70,8 @@ def update_promise(promise: Promise | None, departure: datetime | None, target: 
         if promise is not None and still_expected and departure > promise.departure and now < promise.departure:
             return promise   # a later departure is planned while the promised one is still ahead: the promise stays
         return Promise(departure, float(target))
-    return Promise(max(departure, promise.departure), max(promise.target, float(target)))
+    rise = float(target) >= promise.target + PROMISE_RISE - 1e-9
+    return Promise(max(departure, promise.departure), float(target) if rise else promise.target)
 
 
 def missing_kwh(target: float, soc: float | None, capacity_kwh: float, efficiency: float) -> float:

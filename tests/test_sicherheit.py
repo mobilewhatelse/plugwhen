@@ -58,6 +58,33 @@ class PromiseTests(unittest.TestCase):
         p = s.update_promise(s.Promise(MON_7, 100.0), tue, 55.0, True, SUN_EVENING, still_expected=False)
         self.assertEqual(p, s.Promise(tue, 55.0))
 
+    def test_noise_of_the_planned_target_does_not_raise_the_promise(self):
+        # field 16.12.2026: the planned target swung by the hourly new computation (89.6 to 93.8 %); the promise followed the
+        # highest value (93.8) and the safety check alarmed at 06:51 with the car at 92 %, exactly at the plan of the night
+        p = None
+        for i, target in enumerate((92.4, 93.5, 93.8, 92.4, 92.7)):
+            p = s.update_promise(p, MON_7, target, True, SUN_EVENING + timedelta(hours=7 + i))
+        self.assertEqual(p, s.Promise(MON_7, 92.4))
+        self.assertEqual(s.PROMISE_RISE, 3.0)
+
+    def test_a_real_rise_lifts_the_promise(self):
+        p = s.Promise(MON_7, 80.0)
+        p = s.update_promise(p, MON_7, 80.0 + s.PROMISE_RISE - 0.1, True, SUN_EVENING)   # still noise
+        self.assertEqual(p.target, 80.0)
+        p = s.update_promise(p, MON_7, 83.5, True, SUN_EVENING)                          # a calendar trip, more range
+        self.assertEqual(p.target, 83.5)
+        p = s.update_promise(p, MON_7, 82.0, True, SUN_EVENING)                          # falls back: the promise stays
+        self.assertEqual(p.target, 83.5)
+        p = s.update_promise(p, MON_7, 100.0, True, SUN_EVENING)                         # full charge
+        self.assertEqual(p.target, 100.0)
+        p = s.update_promise(p, MON_7, 55.0, True, SUN_EVENING + timedelta(hours=5))     # the weekly full fell back on purpose
+        self.assertEqual(p.target, 100.0)
+
+    def test_a_new_departure_starts_with_the_current_target(self):
+        tue = MON_7 + timedelta(days=1)
+        p = s.update_promise(s.Promise(MON_7, 93.8), tue, 91.0, True, MON_7 + timedelta(hours=4))
+        self.assertEqual(p, s.Promise(tue, 91.0))
+
 
 class StallTests(unittest.TestCase):
     def test_counts_only_a_wallbox_that_says_it_does_not_charge(self):
@@ -80,7 +107,27 @@ class CheckTests(unittest.TestCase):
         # review 16.11.: at 99 % the weekly full charge is done and its target falls back on purpose; 0.7 kWh "missing" to the
         # promised 100 % raised "target fell" in the last hours before every such departure
         self.assertIsNone(chk(MON_7 - timedelta(hours=1, minutes=30), s.Promise(MON_7, 100.0), 55.0, 99.0, charging=True))
-        self.assertEqual(chk(MON_7 - timedelta(hours=1, minutes=30), s.Promise(MON_7, 100.0), 55.0, 98.0).reason, "target_fell")
+        self.assertIsNone(chk(MON_7 - timedelta(hours=1, minutes=30), s.Promise(MON_7, 100.0), 55.0, 97.5))   # within DONE_MARGIN
+        self.assertEqual(chk(MON_7 - timedelta(hours=1, minutes=30), s.Promise(MON_7, 100.0), 55.0, 96.0).reason, "target_fell")
+
+    def test_the_morning_of_16_12_is_no_alarm(self):
+        # 06:51, the car at 92 %, the plan of the night: with the old rules the promise was the peak 93.8 % and DONE_MARGIN 1 %
+        now = MON_7 - timedelta(minutes=9)
+        self.assertIsNone(chk(now, s.Promise(MON_7, 92.4), 92.7, 92.0))
+        self.assertIsNone(chk(now, s.Promise(MON_7, 93.8), 92.7, 92.0))   # also had the promise come to the peak by a real rise
+
+    def test_noise_of_the_planned_target_is_no_fallen_target(self):
+        # the plan swings by about 4 points (89.6 to 93.8 %); with the promise at the top and charging still to do, the low end
+        # of the swing is no "target fell"
+        now = MON_7 - timedelta(hours=2)
+        self.assertIsNone(chk(now, s.Promise(MON_7, 93.8), 89.6, 85.0, charging=True))
+        self.assertEqual(chk(now, s.Promise(MON_7, 93.8), 93.8 - s.DROP_PCT - 0.5, 85.0, charging=True).reason, "target_fell")
+
+    def test_a_real_need_after_a_rise_still_alarms(self):
+        # the promise rose by a calendar trip (80 -> 100 %), the wallbox does not charge
+        p = s.update_promise(s.Promise(MON_7, 80.0), MON_7, 100.0, True, SUN_EVENING)
+        self.assertEqual(chk(MON_7 - timedelta(hours=2), p, 100.0, 70.0, stalled=12).reason, "stalled")
+        self.assertEqual(chk(MON_7 - timedelta(hours=2), p, 80.0, 70.0).reason, "target_fell")
 
     def test_nothing_before_three_hours(self):
         self.assertIsNone(chk(MON_7 - timedelta(hours=4), s.Promise(MON_7, 100.0), 40.0, 28.0))
@@ -167,13 +214,20 @@ class NextTripTests(unittest.TestCase):
     def test_b4_plugged_in_eight_minutes_before_the_departure(self):
         # review 15.12.2026 B4 (documents the behaviour, not changed): in the last 10 minutes no new next trip is written; the
         # safety check takes over ("charge now", phone message) once the rest is at least TIGHT_TRIP x hours x kW - in a next-trip
-        # wallbox not charging 0.8 x 8/60 h x 11 kW = 1.17 kWh; at least MIN_KWH (0.5 kWh)
+        # wallbox not charging 0.8 x 8/60 h x 11 kW = 1.17 kWh; at least MIN_KWH (0.5 kWh). Since 16.12.2026 a rest within
+        # DONE_MARGIN (3 %) counts as kept: shown with a small battery (20 kWh), where 1.2 kWh are 5.4 %
         now = MON_7 - timedelta(minutes=8)
-        self.assertEqual(chk(now, self.P, 100.0, soc_missing(1.2), charging=False, can_speed_up=True, trip=True).reason, "tight")
-        self.assertIsNone(chk(now, self.P, 100.0, soc_missing(1.1), charging=False, can_speed_up=True, trip=True))
+
+        def small(kwh, **more):
+            return s.check(now, self.P, 100.0, 100.0 - kwh * EFF / 20.0 * 100.0, plugged=True, charging=False, stalled_min=0.0,
+                           capacity_kwh=20.0, efficiency=EFF, max_kw=KW, **more)
+        self.assertEqual(small(1.2, can_speed_up=True, trip=True).reason, "tight")
+        self.assertIsNone(small(1.1, can_speed_up=True, trip=True))
         # another wallbox (or next trip not in charge): TIGHT 0.6 x 8/60 h x 11 kW = 0.88 kWh
-        self.assertEqual(chk(now, self.P, 100.0, soc_missing(0.9), charging=False, trip=False).reason, "tight")
-        self.assertIsNone(chk(now, self.P, 100.0, soc_missing(0.4), charging=False, trip=False))
+        self.assertEqual(small(0.9, trip=False).reason, "tight")
+        self.assertIsNone(small(0.4, trip=False))
+        # with 66 kWh the same 1.2 kWh are 1.6 %: within DONE_MARGIN, kept
+        self.assertIsNone(chk(now, self.P, 100.0, soc_missing(1.2), charging=False, can_speed_up=True, trip=True))
 
 
 class MixedModeTightTests(unittest.TestCase):
@@ -209,6 +263,8 @@ class DoneTests(unittest.TestCase):
         p = s.Promise(MON_7, 100.0)
         self.assertFalse(s.charge_now_done(MON_7 - timedelta(hours=1), p, 80.0, True))
         self.assertTrue(s.charge_now_done(MON_7 - timedelta(hours=1), p, 99.5, True))
+        self.assertTrue(s.charge_now_done(MON_7 - timedelta(hours=1), p, 100.0 - s.DONE_MARGIN, True))
+        self.assertFalse(s.charge_now_done(MON_7 - timedelta(hours=1), p, 100.0 - s.DONE_MARGIN - 0.5, True))
         self.assertTrue(s.charge_now_done(MON_7, p, 80.0, True))
         self.assertTrue(s.charge_now_done(MON_7 - timedelta(hours=1), p, 80.0, False))
         self.assertTrue(s.charge_now_done(MON_7 - timedelta(hours=1), None, 80.0, True))
