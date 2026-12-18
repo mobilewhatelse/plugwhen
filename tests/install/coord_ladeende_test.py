@@ -159,6 +159,82 @@ class EndTests(unittest.TestCase):
         self.assertAlmostEqual(rows[0]["kwh"], kwh0 + 11.0 * 2 / 60, delta=0.1)   # energy of both (the counter from the first sample)
         self.assertEqual(rows[0]["cont"], 1)
 
+    # P1 (review 18.12.2026): a charge the safety check's "charge now" started continues the row before (merged). Before the
+    # fix the coordinator dropped it without looking at its end: unplugged before the target -> no "Laden unterbrochen".
+    def merged(self, last_soc: float, after: int = 200) -> tuple[co.Plugwhen, co.Vehicle, list]:
+        """Plan charge 05:00-06:00 to 80 % (target 80, done, row closes ~06:14); 06:30 the safety check, 06:31-07:00 "charge now"
+        towards 90 % (the need now), unplugged 07:01 at `last_soc`; steps until minute `after`."""
+        v = car()
+        v.cfg[co.V_NOTIFY] = "notify.phone"
+        v.notify_done = True
+        kw = {"now": 0.0, "counter": 100.0}
+        p = plugwhen(v, kw)
+        calls: list = []
+
+        async def call(domain, name, data, blocking=False):
+            calls.append(data)
+        p.hass.services = SimpleNamespace(async_call=call)
+        for m in range(0, after):
+            if m < 60:
+                k, plugged, soc, target = 11.0, True, 50.0 + m / 2.0, 80.0
+            elif m < 90:
+                k, plugged, soc, target = 0.0, True, 80.0, 80.0
+            elif m <= 120:
+                if m == 90:
+                    v.safety = {"reason": "tight", "since": "", "departure": ""}
+                k = 0.0 if m == 90 else 11.0
+                plugged, soc, target = True, 80.0 + (m - 90) * (last_soc - 80.0) / 30.0, 90.0
+            else:
+                k, plugged, soc, target = 0.0, False, last_soc, 90.0
+            kw["now"] = k
+            kw["counter"] += k / 60.0
+            v.plugged, v.charging, v.soc, v.need = plugged, k > 0, soc, need(target)
+            p._meter_step(T0 + timedelta(minutes=m))
+        return p, v, calls
+
+    def warns(self, p: co.Plugwhen) -> list[dict]:
+        return [x for x in p._messages.get("sub", []) if x.get("k") == "warn"]
+
+    def test_merged_charge_unplugged_before_the_target_warns_once(self):
+        p, v, calls = self.merged(86.0)
+        rows = p.protokoll.car("sub")[0].rows
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["cont"], 1)                             # the safety charge continued the row before
+        ends = [x[2]["end"] for x in v.done_pending]
+        self.assertEqual(ends, ["done", "interrupted"])
+        pending = list(v.done_pending)
+        asyncio.run(p._send_done(v, T0 + timedelta(hours=3)))
+        w = self.warns(p)
+        self.assertEqual(len(w), 1)
+        self.assertEqual(w[0]["text"], "Laden unterbrochen: Auto abgesteckt, 86 % statt Ziel 90 %.")
+        self.assertEqual(len(calls), 1)                                  # "charge done" for the plan charge, once
+        # no double alarm: the same items again, more steps, another run
+        v.done_pending = pending
+        asyncio.run(p._send_done(v, T0 + timedelta(hours=4)))
+        for m in range(200, 260):
+            p._meter_step(T0 + timedelta(minutes=m))
+        asyncio.run(p._send_done(v, T0 + timedelta(hours=5)))
+        self.assertEqual(len(self.warns(p)), 1)
+        self.assertEqual(len(calls), 1)
+
+    def test_merged_charge_that_reaches_the_target_is_no_warning_and_no_second_done(self):
+        p, v, calls = self.merged(90.0)
+        self.assertEqual([x[2]["end"] for x in v.done_pending], ["done"])
+        asyncio.run(p._send_done(v, T0 + timedelta(hours=3)))
+        self.assertEqual(self.warns(p), [])
+        self.assertEqual(len(calls), 1)                                  # one "charge done", not two
+        self.assertTrue(calls[0]["message"].startswith("Ladung fertig"))
+
+    def test_not_merged_interrupted_key_unchanged(self):
+        def plan(m):
+            if m < 60:
+                return 11.0, True, 50.0 + m / 6.0, 89.9
+            return 0.0, False, 59.8, 60.0
+        p, v = self.drive(plan)
+        start = v.done_pending[0][0]["s"]
+        self.told(p, v)
+        self.assertEqual(p._done_sent["sub"], [f"cut:{start}"])
+
     def test_charge_end_rule(self):
         self.assertEqual(co.Plugwhen._charge_end({"unplugged": True, "soc": 71.0, "target": 89.9}),
                          {"end": "interrupted", "target": 89.9})
