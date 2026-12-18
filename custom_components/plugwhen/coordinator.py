@@ -769,7 +769,8 @@ class Plugwhen:
             except (TypeError, ValueError, IndexError, KeyError, AttributeError):
                 continue   # a broken entry: no message, never an error
             if end.get("end") == "interrupted":
-                key = f"cut:{start}"
+                # P1 (review 18.12.2026): a continued row ("cont" = how often) is a new end of the same row: its own key
+                key = f"cut:{start}#{row.get('cont')}" if row.get("cont") else f"cut:{start}"
                 if key not in sent:
                     sent.append(key)
                     del sent[:-DONE_KEEP]
@@ -956,7 +957,13 @@ class Plugwhen:
                                    cont=v.safety is not None)   # field 16.12.2026: the safety recharge continues the row before
                 self._curve_step(v, now, proto, active, c, ph, charges.open is not None)   # 0.11.0: only written down
                 if row is not None and charges.merged:
-                    row = None   # field 16.12.2026: the safety recharge continued the row before - told and counted already
+                    # field 16.12.2026: the safety recharge continued the row before - told and counted already. P1 (review
+                    # 18.12.2026): unplugged before the target it is still a warning (no second "charge done")
+                    merged_end = charges.last_end or {}
+                    end = self._charge_end(merged_end)
+                    if end["end"] == "interrupted":
+                        v.done_pending.append((dict(row), merged_end.get("soc"), end))   # a copy: the key keeps this "cont"
+                    row = None
                 if row is not None:
                     self._count_sun(v, row, now)   # 0.11.0: local daily count for the rough sun class (sonnenklasse.py)
                 if row is not None:   # 0.11.0: told in the next run ("charge done", with the switch), with the battery then;
