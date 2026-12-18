@@ -160,9 +160,13 @@ class SafetyCoordinatorTests(unittest.TestCase):
         act(p, v, AT_4)
         self.assertEqual(p.written, [])
         self.assertFalse(v.safety["switched"])
+        self.assertTrue(v.safety["unreachable"])
         data, = phone(p)
-        self.assertIn("bitte Laden starten", data["title"])
-        self.assertIn("konnte die Wallbox nicht", data["message"])
+        # field 17.12.2026: an unavailable wallbox entity is said as such, not as "could not switch"
+        self.assertIn("Wallbox nicht erreichbar", data["title"])
+        self.assertIn("nicht erreichbar", data["message"])
+        self.assertIn("selbst starten", data["message"])
+        self.assertNotIn("hat auf", data["message"])
 
     def test_charge_now_also_over_a_change_by_hand(self):
         # the car must be charged: the safety check overrides a mode the user set by hand
