@@ -154,9 +154,12 @@ def charge_now_done(now: datetime, promise: Promise | None, soc: float | None, p
     return soc is not None and soc >= promise.target - DONE_MARGIN
 
 
-def alarm_text(language: str | None, a: Alarm, name: str, switched: bool = True) -> tuple[str, str]:
+def alarm_text(language: str | None, a: Alarm, name: str, switched: bool = True,
+               unreachable: bool = False) -> tuple[str, str]:
     """The message that Plugwhen switched to "charge now" and why - or, if the wallbox did not take it, that the user must
-    start charging."""
+    start charging. `unreachable` (only without `switched`): the wallbox's entity could not be read, so it says that instead
+    of "could not switch" (field 17.12.2026)."""
+    lost = unreachable and not switched
     de = (language or "").lower().startswith("de")
     why = {
         "target_fell": ("das geplante Ziel war plötzlich niedriger als zugesagt", "the planned target suddenly fell below the promise"),
@@ -166,13 +169,19 @@ def alarm_text(language: str | None, a: Alarm, name: str, switched: bool = True)
     h, m = int(a.hours_left), int(round((a.hours_left - int(a.hours_left)) * 60))
     if de:
         kwh = f"{a.missing_kwh:.1f}".replace(".", ",")
-        return (f"Plugwhen · {name}: lädt jetzt" if switched else f"Plugwhen · {name}: bitte Laden starten",
+        return (f"Plugwhen · {name}: lädt jetzt" if switched
+                else f"Plugwhen · {name}: Wallbox nicht erreichbar" if lost else f"Plugwhen · {name}: bitte Laden starten",
                 f"Sicherheitsprüfung: {why[0]}. Es fehlen noch {kwh} kWh bis {a.target:.0f} % "
                 f"(jetzt {a.soc:.0f} %), Abfahrt in {h} h {m:02d} min. "
                 + ("Plugwhen hat auf „Jetzt laden“ geschaltet." if switched
-                   else "Plugwhen konnte die Wallbox nicht auf „Jetzt laden“ schalten – bitte das Laden selbst starten."))
-    return (f"Plugwhen · {name}: charging now" if switched else f"Plugwhen · {name}: please start charging",
+                   else "Die Wallbox ist gerade nicht erreichbar. Ist das Auto angesteckt, bitte das Laden selbst starten."
+                   if lost else
+                   "Plugwhen konnte die Wallbox nicht auf „Jetzt laden“ schalten – bitte das Laden selbst starten."))
+    return (f"Plugwhen · {name}: charging now" if switched
+            else f"Plugwhen · {name}: wallbox not reachable" if lost else f"Plugwhen · {name}: please start charging",
             f"Safety check: {why[1]}. {a.missing_kwh:.1f} kWh missing to {a.target:.0f} % (now {a.soc:.0f} %), departure in "
             f"{h} h {m:02d} min. "
             + ("Plugwhen switched to “charge now”." if switched
-               else "Plugwhen could not switch the wallbox to “charge now” – please start charging yourself."))
+               else "The wallbox is not reachable right now. If the car is plugged in, please start charging yourself."
+               if lost else
+               "Plugwhen could not switch the wallbox to “charge now” – please start charging yourself."))

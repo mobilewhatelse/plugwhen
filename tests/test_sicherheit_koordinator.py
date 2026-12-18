@@ -118,6 +118,19 @@ class FieldCase17Dec(unittest.TestCase):
         self.assertEqual(v.safety["reason"], "tight")
         self.assertEqual(len(p.out), 1)
 
+    def test_the_message_says_the_wallbox_is_not_reachable(self):
+        p, v = plug(), car()
+        minute(p, v, DEP - timedelta(hours=5), True)
+        v.plugged = None
+        now = DEP - timedelta(minutes=30)
+        p._promise_step(v, now)
+        asyncio.run(p._safety_step(v, now))
+        v.safety.update(switched=False, unreachable=True)   # as _direct_step marks an unavailable wallbox entity
+        asyncio.run(p._safety_tell(v, now))
+        self.assertEqual(len(p.out), 1)
+        self.assertIn("Wallbox nicht erreichbar", p.out[0][1])
+        self.assertIn("(nicht erreichbar)", p.diag[-1])
+
     def test_no_plug_source_at_all_as_before(self):
         p, v = plug(), car(plug_sensor=False)
         minute(p, v, DEP - timedelta(minutes=30), None)

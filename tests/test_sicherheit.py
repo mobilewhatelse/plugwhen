@@ -295,6 +295,22 @@ class TextTests(unittest.TestCase):
         self.assertIn("please start charging", title)
         self.assertIn("could not switch", msg)
 
+    def test_says_so_when_the_wallbox_is_not_reachable(self):
+        # field 17.12.2026: the wallbox was unavailable, "could not switch" sounded like a fault of Plugwhen
+        a = s.Alarm("tight", 20.0, 80.0, 50.0, 1.5)
+        title, msg = s.alarm_text("de", a, "Auto", switched=False, unreachable=True)
+        self.assertIn("Wallbox nicht erreichbar", title)
+        self.assertIn("Sicherheitsprüfung:", msg)
+        self.assertIn("nicht erreichbar", msg)
+        self.assertNotIn("konnte die Wallbox nicht", msg)
+        title, msg = s.alarm_text("en", a, "Car", switched=False, unreachable=True)
+        self.assertIn("wallbox not reachable", title)
+        self.assertIn("not reachable", msg)
+        self.assertNotIn("could not switch", msg)
+        # switched wins: then the wallbox was reachable after all
+        title, _msg = s.alarm_text("de", a, "Auto", switched=True, unreachable=True)
+        self.assertIn("lädt jetzt", title)
+
 
 class PlugUnknownTests(unittest.TestCase):
     """Field 17.12.2026 15:59: the car was on the road (plugged False all afternoon), the wallbox went unavailable for 28 s one

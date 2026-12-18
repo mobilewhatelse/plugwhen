@@ -2876,7 +2876,7 @@ class Plugwhen:
         try:
             charge_now = v.safety is not None or v.boost is not None   # the safety check or the button "Charge now"
             if charge_now and mode in ("direct", "evcc"):   # charge now until the target, the departure or the unplugging
-                switched = False
+                switched, unreachable = False, False   # unreachable: the wallbox's entity cannot be read (field 17.12.2026)
                 r = await self._amps_step(v, caps, now, False)   # first the full current back, or "charge now" charges with 6 A
                 done += [r] if r else []
                 if mode == "evcc":
@@ -2891,14 +2891,17 @@ class Plugwhen:
                     r = await self._own(v, caps["mode"], caps["mode_grid"], now, force=True)
                     st = self.hass.states.get(caps["mode"])
                     switched = bool(r) or bool(st is not None and st.state == caps["mode_grid"])
+                    unreachable = st is None or st.state in _BAD
                 elif variant == "switch" and caps.get("switch"):
                     r = await self._own(v, caps["switch"], "on", now, force=True)
                     st = self.hass.states.get(caps["switch"])
                     switched = bool(r) or bool(st is not None and st.state == "on")
+                    unreachable = st is None or st.state in _BAD
                 elif variant == dn.VARIANT:
                     r, switched = None, False
                     mine = self._direct.setdefault(v.sub_id, {})
-                    if self._svc_reachable(caps):   # review 14.12.2026, K1: nothing blind, one warning per series of errors
+                    unreachable = not self._svc_reachable(caps)
+                    if not unreachable:   # review 14.12.2026, K1: nothing blind, one warning per series of errors
                         try:
                             r = await self._svc_onoff(v, caps, mine, now, True, force=True, full=True)
                             switched = bool(r) or self._svc_started(v, caps, mine)   # K5: checked, as the other variants
@@ -2917,6 +2920,7 @@ class Plugwhen:
                 done += [r] if r else []
                 if v.safety is not None:
                     v.safety["switched"] = switched
+                    v.safety["unreachable"] = bool(unreachable and not switched)
             elif mode == "direct" and variant:
                 mine_trip = self._direct.setdefault(v.sub_id, {})
                 # review 2 (01.12.2026), B: mode/buttons/switch too, once the execution core switched (a running net or window)
@@ -3160,7 +3164,8 @@ class Plugwhen:
             return
         switched = bool(v.safety.get("switched"))
         if not switched:
-            self._diag_action(v, now, "Sicherheitspruefung: Wallbox nicht umgeschaltet")
+            self._diag_action(v, now, "Sicherheitspruefung: Wallbox nicht umgeschaltet"
+                              + (" (nicht erreichbar)" if v.safety.get("unreachable") else ""))
         key = f"safety-{v.safety['departure'][:10]}-{alarm.reason}" + ("" if switched else "-failed")
         sent = self._sent.setdefault(v.sub_id, [])
         told = "ok" if switched else "failed"
@@ -3168,7 +3173,8 @@ class Plugwhen:
         if key in sent or (last is not None and now - last < sicherheit.QUIET):
             return   # once per departure and reason, and never again within a few hours (field test 16.11.: seven messages in 18 minutes)
         v.safety_told[told] = now
-        title, message = sicherheit.alarm_text(self.hass.config.language, alarm, v.name, switched)
+        title, message = sicherheit.alarm_text(self.hass.config.language, alarm, v.name, switched,
+                                               unreachable=bool(v.safety.get("unreachable")))
         try:   # always also in Home Assistant's notifications, so it is there without a phone service and stays until read
             await self.hass.services.async_call("persistent_notification", "create", {
                 "title": title, "message": message, "notification_id": f"{DOMAIN}_safety_{v.sub_id}"}, blocking=False)
