@@ -4137,19 +4137,24 @@ class Plugwhen:
             planned_kwh=planned,
         )
         # safety check: keep the promise for the coming departure, and note when a planned window runs without charging
+        self._promise_step(v, now)
+        running = self._stall_window(v, now)
+        # only a wallbox that says it does not charge counts: one that is not reachable (Wi-Fi restart at night) says nothing
+        known = (self._is_on(v.cfg.get(V_CHARGING)) is not None) if v.cfg.get(V_CHARGING) else v.evcc_live is not None
+        v.stall_since = sicherheit.stall_start(v.stall_since, now, running, v.plugged, known, v.charging)
+
+    def _promise_step(self, v: Vehicle, now: datetime) -> None:
+        """The safety check's promise for the coming departure (sicherheit.update_promise)."""
         still = True   # is the promised departure still expected? A calendar trip the user deleted or a changed entity is not
         if v.promise is not None and v.promise_source == "calendar":
             still = self._trip_at(v, v.promise.departure) is not None
         elif v.promise is not None and v.promise_source == "entity":
             still = False
-        promise = sicherheit.update_promise(v.promise, v.departure, v.need_must.target_soc, v.plugged, now, still)
+        target = v.need_must.target_soc if v.need_must is not None else None
+        promise = sicherheit.update_promise(v.promise, v.departure, target, v.plugged, now, still)
         if promise is None or v.promise is None or promise.departure != v.promise.departure:
             v.promise_source = v.departure_source if promise is not None else None
         v.promise = promise
-        running = self._stall_window(v, now)
-        # only a wallbox that says it does not charge counts: one that is not reachable (Wi-Fi restart at night) says nothing
-        known = (self._is_on(v.cfg.get(V_CHARGING)) is not None) if v.cfg.get(V_CHARGING) else v.evcc_live is not None
-        v.stall_since = sicherheit.stall_start(v.stall_since, now, running, v.plugged, known, v.charging)
 
     def _stall_window(self, v: Vehicle, now: datetime) -> bool:
         """Does a planned window run in which the car should charge (for the safety check's stall)? In the mode direct only a grid
