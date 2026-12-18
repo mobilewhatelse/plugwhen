@@ -296,5 +296,59 @@ class TextTests(unittest.TestCase):
         self.assertIn("could not switch", msg)
 
 
+class PlugUnknownTests(unittest.TestCase):
+    """Field 17.12.2026 15:59: the car was on the road (plugged False all afternoon), the wallbox went unavailable for 28 s one
+    minute before a departure at 16:00. "Plugged unknown" was taken like "plugged in": a new promise, "tight", a false alarm."""
+
+    DEP = datetime(2026, 12, 17, 16, 0, tzinfo=TZ)
+
+    def test_a_gap_after_an_unplugged_afternoon_makes_no_promise(self):
+        p = None
+        now = datetime(2026, 12, 17, 13, 0, tzinfo=TZ)
+        while now < self.DEP - timedelta(minutes=1):
+            p = s.update_promise(p, self.DEP, 83.0, False, now, plug_source=True)
+            self.assertIsNone(p)
+            now += timedelta(minutes=1)
+        p = s.update_promise(p, self.DEP, 83.0, None, now, plug_source=True)   # 15:59: the wallbox is not readable
+        self.assertIsNone(p)
+        self.assertIsNone(chk(now, p, 83.0, 40.0, plugged=None))
+
+    def test_a_promise_made_while_plugged_stays_unchanged_and_may_still_alarm(self):
+        now = self.DEP - timedelta(hours=2)
+        p = s.update_promise(None, self.DEP, 83.0, True, now, plug_source=True)
+        self.assertEqual(p, s.Promise(self.DEP, 83.0))
+        later = self.DEP - timedelta(minutes=30)
+        q = s.update_promise(p, self.DEP, 95.0, None, later, plug_source=True)   # not raised while unknown either
+        self.assertEqual(q, p)
+        a = chk(later, q, 83.0, 40.0, plugged=None)
+        self.assertIsNotNone(a)   # as before: a car that may be plugged in is not given up
+        self.assertEqual(a.reason, "tight")
+
+    def test_without_any_plug_source_as_before(self):
+        now = self.DEP - timedelta(hours=2)
+        self.assertEqual(s.update_promise(None, self.DEP, 83.0, None, now), s.Promise(self.DEP, 83.0))
+        self.assertEqual(s.update_promise(None, self.DEP, 83.0, None, now, plug_source=False), s.Promise(self.DEP, 83.0))
+
+    def test_a_new_departure_while_unknown_makes_no_new_promise(self):
+        p = s.Promise(self.DEP, 83.0)
+        now = self.DEP - timedelta(hours=1)
+        tomorrow = self.DEP + timedelta(days=1)
+        self.assertEqual(s.update_promise(p, tomorrow, 50.0, None, now, plug_source=True), p)
+        self.assertEqual(s.update_promise(p, tomorrow, 50.0, None, now, still_expected=False, plug_source=True), p)
+        earlier = self.DEP - timedelta(minutes=30)   # an earlier departure is not believed while the plug is unknown either
+        self.assertEqual(s.update_promise(p, earlier, 90.0, None, now - timedelta(hours=1), plug_source=True), p)
+
+    def test_a_past_promise_goes_while_unknown(self):
+        p = s.Promise(self.DEP, 83.0)
+        after = self.DEP + s.SAME_DEPARTURE
+        self.assertIsNone(s.update_promise(p, self.DEP + timedelta(days=1), 50.0, None, after, plug_source=True))
+
+    def test_known_again_works_as_before(self):
+        p = s.update_promise(None, self.DEP, 83.0, None, self.DEP - timedelta(hours=1), plug_source=True)
+        self.assertIsNone(p)
+        p = s.update_promise(p, self.DEP, 83.0, True, self.DEP - timedelta(minutes=50), plug_source=True)
+        self.assertEqual(p, s.Promise(self.DEP, 83.0))
+
+
 if __name__ == "__main__":
     unittest.main()
