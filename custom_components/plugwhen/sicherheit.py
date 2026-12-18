@@ -53,7 +53,7 @@ class Alarm:
 
 
 def update_promise(promise: Promise | None, departure: datetime | None, target: float | None, plugged: bool | None,
-                   now: datetime, still_expected: bool = True) -> Promise | None:
+                   now: datetime, still_expected: bool = True, plug_source: bool = False) -> Promise | None:
     """The promise for the coming departure, kept while the car stays plugged in.
 
     For the same departure the promise rises only when the target lies at least PROMISE_RISE points above it (then to that
@@ -61,11 +61,20 @@ def update_promise(promise: Promise | None, departure: datetime | None, target: 
 
     `still_expected` = the promised departure is still one Plugwhen expects. False when the user took it away (a calendar
     trip deleted or moved, a departure entity changed): then the promise goes with it. Otherwise a planned departure that
-    suddenly lies later is not believed, the promise stays as it was (never raised by the later departure's target)."""
-    if plugged is False or departure is None or target is None:
+    suddenly lies later is not believed, the promise stays as it was (never raised by the later departure's target).
+
+    `plug_source` = the car has a plug source (a plug sensor or an evcc vehicle). If it has one but `plugged` is None (the
+    wallbox is not reachable right now), nothing new is promised: a promise made while plugged in stays as it was (neither
+    raised, moved nor dropped), none is made (field 17.12.2026: the car was on the road, the wallbox was unavailable for 28 s
+    one minute before a departure, a new promise and a false alarm followed). Without any plug source as before."""
+    if plugged is False:
         return None
     if promise is not None and now >= promise.departure + SAME_DEPARTURE:
         promise = None   # that departure is over
+    if plugged is None and plug_source:
+        return promise
+    if departure is None or target is None:
+        return None
     if promise is None or abs((departure - promise.departure).total_seconds()) > SAME_DEPARTURE.total_seconds():
         if promise is not None and still_expected and departure > promise.departure and now < promise.departure:
             return promise   # a later departure is planned while the promised one is still ahead: the promise stays

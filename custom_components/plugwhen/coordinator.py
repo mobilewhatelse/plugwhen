@@ -4151,7 +4151,10 @@ class Plugwhen:
         elif v.promise is not None and v.promise_source == "entity":
             still = False
         target = v.need_must.target_soc if v.need_must is not None else None
-        promise = sicherheit.update_promise(v.promise, v.departure, target, v.plugged, now, still)
+        # field 17.12.2026: a plug source that cannot be read right now (wallbox unavailable, evcc without the car) is no
+        # "plugged in" - no new promise then; only a car without any plug source works as before
+        source = bool(v.cfg.get(V_PLUGGED) or v.cfg.get(V_EVCC_VEHICLE))
+        promise = sicherheit.update_promise(v.promise, v.departure, target, v.plugged, now, still, plug_source=source)
         if promise is None or v.promise is None or promise.departure != v.promise.departure:
             v.promise_source = v.departure_source if promise is not None else None
         v.promise = promise
