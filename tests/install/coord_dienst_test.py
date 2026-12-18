@@ -389,6 +389,7 @@ class ReviewFixTests(unittest.TestCase):
             drive(p, v, box, at(11, 10), at(11, 40))
         self.assertLessEqual(warn.call_count, 1)
         self.assertFalse(v.safety["switched"])
+        self.assertFalse(v.safety["unreachable"])   # reachable, but the service failed: "could not switch" as before
 
     def test_k1_charge_now_with_an_offline_box_sends_nothing(self):
         p, v, box, _ = setup()
@@ -397,6 +398,7 @@ class ReviewFixTests(unittest.TestCase):
         v.safety = {"switched": None}
         self.assertEqual(drive(p, v, box, at(11, 10), at(11, 20)), [])
         self.assertFalse(v.safety["switched"])
+        self.assertTrue(v.safety["unreachable"])   # field 17.12.2026: the message then says "wallbox not reachable"
 
     def test_k2_zero_is_held_again_after_a_short_loss_of_the_sensor(self):
         p, v, box, caps = setup({**ZERO, dn.V_SVC_REPEAT: 15})
